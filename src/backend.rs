@@ -1825,9 +1825,30 @@ impl Backend {
         Ok(())
     }
 
-    /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
-    /// (offline too), and saved again from a fresh look in the background.
+    /// 曲の歌詞: ネットワーク（ダウンロード曲は保存分）の結果に、利用者の LyricSlide の歌詞を足したもの。
     async fn lyrics_for(&self, t: &Track) -> LyricsSet {
+        // LyricSlide はネットワークのキャッシュを通さず毎回ファイルから読む（編集をすぐ反映するため）。
+        // ネットワークが全て失敗しても表示できるよう、結果に後から足す。
+        let (mut set, local) = tokio::join!(self.remote_lyrics_for(t), self.lyricslide(t));
+        set.set_local(local);
+        set
+    }
+
+    /// `<data dir>/lyricslide/*.json` にある、利用者自作の歌詞。
+    async fn lyricslide(&self, t: &Track) -> Option<lyrics::Lyrics> {
+        // 秒単位の補正と最終行の長さに曲の長さを使う。
+        let secs = match t.duration.or_else(|| crate::downloads::duration(&t.id)) {
+            Some(d) => Some(d),
+            None => self.stream_duration(&t.id).await,
+        };
+        let song_ms = secs.map_or(0, |s| s.saturating_mul(1000).min(i32::MAX as u32) as i32);
+        let (dir, id) = (self.data_dir.join(lyrics::LYRICSLIDE_DIR), t.id.clone());
+        tokio::task::spawn_blocking(move || lyrics::load_lyricslide(&dir, &id, song_ms)).await.ok().flatten()
+    }
+
+    /// A song's lyrics from the network. A downloaded song's are kept: shown at once from
+    /// what was saved (offline too), and saved again from a fresh look in the background.
+    async fn remote_lyrics_for(&self, t: &Track) -> LyricsSet {
         if crate::downloads::path(&t.id).is_none() {
             return self.fetch_lyrics(t).await;
         }

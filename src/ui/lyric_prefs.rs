@@ -53,6 +53,11 @@ impl Prefs {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
             }
+            // LyricSlide（自作の歌詞）は、優先順を保存済みの利用者でも先頭に入れる。
+            if *p == Provider::LyricSlide {
+                order.insert(0, (*p, true));
+                continue;
+            }
             let at = Provider::ALL[..di]
                 .iter()
                 .rev()
@@ -239,6 +244,21 @@ mod tests {
         let i = |q: Provider| p.order.iter().position(|(x, _)| *x == q).unwrap();
         assert!(i(Provider::LrclibSynced) < i(Provider::BLyricsRich));
         assert!(!p.order[i(Provider::BLyricsRich)].1);
+    }
+
+    /// 保存済みの優先順を持つ利用者でも、LyricSlide は先頭に入る。
+    #[test]
+    fn lyricslide_goes_first_for_a_stored_order_too() {
+        for stored in ["", "lrclib-synced,d_bLyrics-richsynced", "d_bLyrics-richsynced,unison-richsynced"] {
+            let p = Prefs::load(&|k| (k == "lyric_providers").then(|| stored.to_owned()));
+            assert_eq!(p.order[0], (Provider::LyricSlide, true), "{stored}");
+            assert_eq!(p.order.len(), Provider::ALL.len());
+        }
+        // 一度保存された位置と、オフにしたことは守る。
+        let p = Prefs::load(&|k| (k == "lyric_providers").then(|| "lrclib-synced,d_lyricslide".to_owned()));
+        let at = p.order.iter().position(|(x, _)| *x == Provider::LyricSlide).unwrap();
+        assert!(at > 0 && !p.order[at].1);
+        assert_eq!(p.order.iter().filter(|(x, _)| *x == Provider::LyricSlide).count(), 1);
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

@@ -804,7 +804,9 @@ fn lyrics_file(video_id: &str) -> Option<PathBuf> {
 /// The lyrics saved for a downloaded song, every source that had them.
 pub fn saved_lyrics(video_id: &str) -> Option<LyricsSet> {
     path(video_id)?;
-    let set: LyricsSet = serde_json::from_slice(&std::fs::read(lyrics_file(video_id)?).ok()?).ok()?;
+    let mut set: LyricsSet = serde_json::from_slice(&std::fs::read(lyrics_file(video_id)?).ok()?).ok()?;
+    // LyricSlide は毎回ファイルから読むので、保存分に残っていても使わない。
+    set.set_local(None);
     (!set.sources.is_empty()).then_some(set)
 }
 
@@ -813,6 +815,10 @@ pub fn saved_lyrics(video_id: &str) -> Option<LyricsSet> {
 /// are empty.
 pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
     let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return };
+    // LyricSlide（利用者のローカルファイル）は保存しない。
+    let mut set = set.clone();
+    set.set_local(None);
+    let set = &set;
     if set.sources.is_empty() {
         return;
     }

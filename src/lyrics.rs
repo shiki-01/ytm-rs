@@ -28,6 +28,8 @@ const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 /// YouTube sources).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Provider {
+    /// 自作の歌詞（LyricSlide のエクスポート JSON）。ネットワークからは取得しない。
+    LyricSlide,
     BLyricsRich,
     UnisonRich,
     BinimumRich,
@@ -55,7 +57,8 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 15] = [
+    pub const ALL: [Provider; 16] = [
+        Provider::LyricSlide,
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
@@ -76,6 +79,7 @@ impl Provider {
     /// The extension's key for it (also how the order is stored).
     pub fn key(self) -> &'static str {
         match self {
+            Provider::LyricSlide => "lyricslide",
             Provider::BLyricsRich => "bLyrics-richsynced",
             Provider::UnisonRich => "unison-richsynced",
             Provider::BinimumRich => "binimum-richsynced",
@@ -100,6 +104,7 @@ impl Provider {
 
     pub fn name(self) -> &'static str {
         match self {
+            Provider::LyricSlide => "LyricSlide",
             Provider::BLyricsRich | Provider::BLyricsSynced => "Better Lyrics",
             Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain => "Unison",
             Provider::BinimumRich | Provider::BinimumSynced => "BiniLyrics",
@@ -121,7 +126,8 @@ impl Provider {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
             Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich => SyncKind::Word,
-            Provider::BLyricsSynced
+            Provider::LyricSlide
+            | Provider::BLyricsSynced
             | Provider::UnisonSynced
             | Provider::BinimumSynced
             | Provider::LrclibSynced
@@ -242,6 +248,15 @@ impl LyricsSet {
     pub fn credit_unison(&mut self, video_id: &str) {
         for l in self.sources.iter_mut().filter(|l| l.provider.is_unison() && l.unison.is_none()) {
             l.unison = Some(UnisonCredit { video_id: video_id.to_owned(), submitter: None });
+        }
+    }
+
+    /// LyricSlide の歌詞を `local` に差し替える。保存済みやキャッシュに残っていた分は捨て、
+    /// 最新のファイル内容だけを先頭（`Provider::ALL` の順）に置く。
+    pub fn set_local(&mut self, local: Option<Lyrics>) {
+        self.sources.retain(|l| l.provider != Provider::LyricSlide);
+        if let Some(l) = local {
+            self.sources.insert(0, l);
         }
     }
 }
@@ -643,6 +658,147 @@ fn from_unison(data: &Value, video_id: &str, dur_ms: i32) -> Vec<Lyrics> {
         submitter: s(&sub["displayName"]).zip(s(&sub["keyId"])),
     };
     lyrics.into_iter().map(|l| Lyrics { unison: Some(credit.clone()), ..l }).collect()
+}
+
+// ------------------------------------------------------------------- LyricSlide
+
+/// LyricSlide の JSON を置くフォルダ: `<data dir>/lyricslide`。`lyrics/` はダウンロード曲用。
+pub const LYRICSLIDE_DIR: &str = "lyricslide";
+
+/// 行の開始時刻のキー。`timestamp` が今の形式で、残りは古いデータ向け（拡張機能と同じ順で見る）。
+const SLIDE_START_KEYS: [&str; 5] = ["timestamp", "at", "timeMs", "ms", "time"];
+
+/// LyricSlide の1曲分。時刻は単位の補正前のまま持つ。
+#[derive(Debug)]
+struct SlideEntry {
+    video_id: String,
+    updated_at: f64,
+    /// (開始時刻, 終了時刻, 歌詞)
+    lines: Vec<(f64, Option<f64>, String)>,
+}
+
+/// JSON の数値。拡張機能の `Number()` に合わせて数字の文字列も受け付け、有限でなければ `None`。
+fn slide_num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|n| n.is_finite())
+}
+
+fn slide_entry(v: &Value) -> Option<SlideEntry> {
+    let video_id = v["videoId"].as_str().filter(|id| !id.is_empty())?.to_owned();
+    let lines = v["lines"]
+        .as_array()
+        .map(|lines| {
+            lines
+                .iter()
+                .filter(|l| l.is_object())
+                .map(|l| {
+                    // `??` と同じく、null でない最初のキーを使う。数値にならなければ 0。
+                    let start = SLIDE_START_KEYS.iter().map(|k| &l[*k]).find(|x| !x.is_null()).and_then(slide_num).unwrap_or(0.0);
+                    let text = match &l["text"] {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        _ => String::new(),
+                    };
+                    (start, slide_num(&l["endTimestamp"]), text)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(SlideEntry { video_id, updated_at: slide_num(&v["updatedAt"]).unwrap_or(0.0), lines })
+}
+
+/// 1ファイルの中身: オブジェクト1件か、その配列。
+fn slide_entries(text: &str) -> serde_json::Result<Vec<SlideEntry>> {
+    // Windows のエディタが付ける BOM は serde_json が読めない。
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    Ok(match &v {
+        Value::Array(items) => items.iter().filter_map(slide_entry).collect(),
+        Value::Object(_) => slide_entry(&v).into_iter().collect(),
+        _ => vec![],
+    })
+}
+
+/// 1曲分を行単位の歌詞にする。`song_ms` は曲の長さ（不明なら 0）。
+fn slide_lines(e: &SlideEntry, song_ms: i32) -> Vec<Line> {
+    let mut raw: Vec<(f64, Option<f64>, String)> = e
+        .lines
+        .iter()
+        .filter(|(_, _, t)| !t.trim().is_empty())
+        .map(|(start, end, t)| (start.max(0.0), *end, t.replace("\r\n", " ").replace(['\r', '\n'], " ").trim().to_owned()))
+        .collect();
+    // 拡張機能と同じ補正: 最大の開始時刻が曲の秒数の2倍 + 5 以下なら秒単位で書かれている。
+    let max_start = raw.iter().map(|(s, _, _)| *s).fold(0.0, f64::max);
+    if song_ms > 0 && max_start > 0.0 && max_start <= f64::from(song_ms) / 1000.0 * 2.0 + 5.0 {
+        for (start, end, _) in &mut raw {
+            *start *= 1000.0;
+            *end = end.map(|e| e * 1000.0);
+        }
+    }
+    raw.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let ms = |x: f64| x.round().clamp(0.0, f64::from(i32::MAX)) as i32;
+    let starts: Vec<i32> = raw.iter().map(|(s, _, _)| ms(*s)).collect();
+    raw.iter()
+        .enumerate()
+        .map(|(i, (_, end, text))| {
+            let start = starts[i];
+            let next = starts.get(i + 1).copied();
+            let dur = match end.map(ms).filter(|e| *e > start) {
+                // 終了時刻があっても次の行には重ねない。
+                Some(e) => next.map_or(e, |n| e.min(n)) - start,
+                // 無ければ次の行まで。最終行は曲の終わりまで（長さが不明なら 0）。
+                None => next.map_or_else(|| if song_ms > 0 { (song_ms - start).max(0) } else { 0 }, |n| n - start),
+            };
+            Line { start, dur, text: text.clone(), ..Default::default() }
+        })
+        .collect()
+}
+
+/// `files`（ファイル名と中身）から `video_id` の歌詞を作る。同じ曲が複数あれば `updatedAt`
+/// が最大のもの。壊れた JSON は警告を出して飛ばす。
+pub fn lyricslide_from<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>, video_id: &str, song_ms: i32) -> Option<Lyrics> {
+    let mut best: Option<SlideEntry> = None;
+    for (name, text) in files {
+        let entries = match slide_entries(text) {
+            Ok(e) => e,
+            Err(e) => {
+                log::warn!("lyricslide: {name} is not valid JSON, skipped: {e}");
+                continue;
+            }
+        };
+        for e in entries.into_iter().filter(|e| e.video_id == video_id) {
+            if best.as_ref().is_none_or(|b| e.updated_at >= b.updated_at) {
+                best = Some(e);
+            }
+        }
+    }
+    let lines = slide_lines(&best?, song_ms);
+    if lines.is_empty() {
+        return None;
+    }
+    Some(Lyrics { lines: insert_instrumentals(lines, song_ms), sync: Sync::Line, provider: Provider::LyricSlide, language: None, songwriters: vec![], unison: None })
+}
+
+/// `dir` の `*.json` を全て読んで [`lyricslide_from`] に渡す。ブロッキング I/O なので
+/// 非同期処理からは `spawn_blocking` で呼ぶ。フォルダが無ければ何もしない。
+pub fn load_lyricslide(dir: &Path, video_id: &str, song_ms: i32) -> Option<Lyrics> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))).collect();
+    paths.sort();
+    let files: Vec<(String, String)> = paths
+        .iter()
+        .filter_map(|p| match std::fs::read_to_string(p) {
+            Ok(text) => Some((p.display().to_string(), text)),
+            Err(e) => {
+                log::warn!("lyricslide: couldn't read {}: {e}", p.display());
+                None
+            }
+        })
+        .collect();
+    lyricslide_from(files.iter().map(|(n, t)| (n.as_str(), t.as_str())), video_id, song_ms)
 }
 
 // ------------------------------------------------------------------- shared helpers
@@ -1705,6 +1861,141 @@ Two");
         let bare = serde_json::json!({ "format": "plain", "lyrics": "la la" });
         let c = from_unison(&bare, "asked", 0)[0].unison.clone().unwrap();
         assert_eq!(c, UnisonCredit { video_id: "asked".into(), submitter: None });
+    }
+
+    /// LyricSlide の歌詞の、歌われる行だけを (開始, 長さ, 歌詞) で。
+    fn slide(files: &[&str], video_id: &str, song_ms: i32) -> Option<Vec<(i32, i32, String)>> {
+        let l = lyricslide_from(files.iter().map(|t| ("test.json", *t)), video_id, song_ms)?;
+        assert_eq!((l.provider, l.sync), (Provider::LyricSlide, Sync::Line));
+        assert!(l.lines.iter().all(|x| x.parts.is_empty()));
+        Some(l.lines.iter().filter(|x| !x.instrumental).map(|x| (x.start, x.dur, x.text.clone())).collect())
+    }
+
+    #[test]
+    fn lyricslide_reads_one_object_or_an_array() {
+        let one = r#"{"videoId":"a","title":"t","lines":[{"timestamp":1000,"text":"one"},{"timestamp":3000,"text":"two"}],"createdAt":1,"updatedAt":1}"#;
+        assert_eq!(slide(&[one], "a", 60_000).unwrap(), [(1000, 2000, "one".into()), (3000, 57_000, "two".into())]);
+        let many = r#"[{"videoId":"a","title":"t","lines":[{"timestamp":1000,"text":"a"}],"createdAt":1,"updatedAt":1},
+                       {"videoId":"b","title":"t","artist":"x","lines":[{"timestamp":2000,"text":"b"}],"createdAt":1,"updatedAt":1}]"#;
+        assert_eq!(slide(&[many], "b", 0).unwrap(), [(2000, 0, "b".into())]);
+        // videoId の完全一致だけで照合し、題名や歌手名は見ない。
+        assert!(slide(&[many], "B", 0).is_none());
+        assert!(slide(&[many], "c", 0).is_none());
+        // 歌詞の無いもの、空や空白だけの行しかないものは無い扱い。
+        assert!(slide(&[r#"{"videoId":"a","lines":[{"timestamp":0,"text":"  "}]}"#], "a", 0).is_none());
+        assert!(slide(&[r#"{"videoId":"a"}"#], "a", 0).is_none());
+    }
+
+    #[test]
+    fn lyricslide_lines_are_cleaned_sorted_and_timed() {
+        let j = r#"{"videoId":"a","lines":[
+            {"timestamp":9000.6,"text":"third\r\nline"},
+            {"timestamp":-50,"text":"first"},
+            {"timestamp":4000,"text":"   "},
+            {"timestamp":2000,"text":"second\nline"}]}"#;
+        // 負の時刻は 0、空白だけの行は除き、開始時刻順、改行は空白に。小数は四捨五入。
+        assert_eq!(slide(&[j], "a", 0).unwrap(), [(0, 2000, "first".into()), (2000, 7001, "second line".into()), (9001, 0, "third line".into())]);
+        // 曲の長さが分かれば、最終行は曲の終わりまで。後ろに間奏が入る。
+        let l = lyricslide_from([("f", j)], "a", 20_000).unwrap();
+        assert_eq!(l.lines.iter().find(|x| x.text == "third line").unwrap().dur, 10_999);
+        // 前の間奏は insert_instrumentals が補う。
+        let late = r#"{"videoId":"a","lines":[{"timestamp":10000,"text":"x"}]}"#;
+        let l = lyricslide_from([("f", late)], "a", 60_000).unwrap();
+        assert!(l.lines[0].instrumental && l.lines[0].dur == 10_000);
+    }
+
+    #[test]
+    fn lyricslide_end_timestamps() {
+        let j = r#"{"videoId":"a","lines":[
+            {"timestamp":1000,"endTimestamp":2500,"text":"ends early"},
+            {"timestamp":10000,"endTimestamp":30000,"text":"runs over the next"},
+            {"timestamp":12000,"endTimestamp":11000,"text":"ends before it starts"},
+            {"timestamp":20000,"endTimestamp":"abc","text":"bad end"},
+            {"timestamp":25000,"endTimestamp":null,"text":"no end"},
+            {"timestamp":40000,"endTimestamp":45000,"text":"last"}]}"#;
+        let got = slide(&[j], "a", 50_000).unwrap();
+        let durs: Vec<i32> = got.iter().map(|x| x.1).collect();
+        // 終了時刻が開始より後ならそれを使い、次の行は超えない。不正値は次の行まで。
+        assert_eq!(durs, [1500, 2000, 8000, 5000, 15_000, 5000]);
+        // 終了時刻の後に5秒を超える空きがあれば間奏になる。
+        let l = lyricslide_from([("f", j)], "a", 50_000).unwrap();
+        assert!(l.lines.iter().any(|x| x.instrumental && x.start == 2500));
+    }
+
+    #[test]
+    fn lyricslide_seconds_are_made_milliseconds() {
+        // 曲が 120 秒なら、開始時刻の最大値が 245 以下のものは秒単位。
+        let j = r#"{"videoId":"a","lines":[{"timestamp":1.5,"endTimestamp":3,"text":"a"},{"timestamp":110,"text":"b"}]}"#;
+        assert_eq!(slide(&[j], "a", 120_000).unwrap(), [(1500, 1500, "a".into()), (110_000, 10_000, "b".into())]);
+        let edge = r#"{"videoId":"a","lines":[{"timestamp":245,"text":"a"}]}"#;
+        assert_eq!(slide(&[edge], "a", 120_000).unwrap()[0].0, 245_000);
+        let ms = r#"{"videoId":"a","lines":[{"timestamp":246,"text":"a"}]}"#;
+        assert_eq!(slide(&[ms], "a", 120_000).unwrap()[0].0, 246);
+        // 長さが分からなければ補正しない。全て 0 でも補正しない。
+        assert_eq!(slide(&[j], "a", 0).unwrap()[1].0, 110);
+        let zero = r#"{"videoId":"a","lines":[{"timestamp":0,"text":"a"}]}"#;
+        assert_eq!(slide(&[zero], "a", 120_000).unwrap(), [(0, 120_000, "a".into())]);
+    }
+
+    #[test]
+    fn lyricslide_reads_older_start_keys() {
+        let j = r#"{"videoId":"a","lines":[
+            {"at":1000,"text":"at"},{"timeMs":2000,"text":"timeMs"},{"ms":3000,"text":"ms"},
+            {"time":4000,"text":"time"},{"timestamp":null,"at":5000,"text":"null falls through"},
+            {"timestamp":"6000","text":"string"},{"text":"none"}]}"#;
+        let got = slide(&[j], "a", 0).unwrap();
+        let starts: Vec<(i32, &str)> = got.iter().map(|x| (x.0, x.2.as_str())).collect();
+        assert_eq!(starts, [(0, "none"), (1000, "at"), (2000, "timeMs"), (3000, "ms"), (4000, "time"), (5000, "null falls through"), (6000, "string")]);
+    }
+
+    #[test]
+    fn lyricslide_takes_the_latest_of_the_same_song() {
+        let at = |updated: i64, text: &str| format!(r#"{{"videoId":"a","lines":[{{"timestamp":1000,"text":"{text}"}}],"createdAt":0,"updatedAt":{updated}}}"#);
+        let (old, new, other) = (at(100, "old"), at(300, "new"), at(200, "middle"));
+        let list = format!("[{new},{old}]");
+        // 同じファイルの中でも、別のファイルとの間でも、ファイルの順に関係なく。
+        assert_eq!(slide(&[&list], "a", 0).unwrap()[0].2, "new");
+        assert_eq!(slide(&[&old, &other, &new], "a", 0).unwrap()[0].2, "new");
+        assert_eq!(slide(&[&new, &other, &old], "a", 0).unwrap()[0].2, "new");
+    }
+
+    #[test]
+    fn lyricslide_skips_broken_files() {
+        let good = r#"{"videoId":"a","lines":[{"timestamp":1000,"text":"ok"}]}"#;
+        let bom = "\u{feff}{\"videoId\":\"b\",\"lines\":[{\"timestamp\":1000,\"text\":\"bom\"}]}";
+        let files = ["{ not json", good, "", "42", r#"[1, "x", {"videoId":5}]"#, bom];
+        assert_eq!(slide(&files, "a", 0).unwrap()[0].2, "ok");
+        assert_eq!(slide(&files, "b", 0).unwrap()[0].2, "bom");
+    }
+
+    #[test]
+    fn lyricslide_loads_every_json_file_in_its_folder() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyricslide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(load_lyricslide(&dir, "a", 0).is_none());
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("broken.json"), "{").unwrap();
+        std::fs::write(dir.join("Mine.JSON"), r#"{"videoId":"a","lines":[{"timestamp":1000,"text":"ok"}]}"#).unwrap();
+        std::fs::write(dir.join("notes.txt"), r#"{"videoId":"b","lines":[{"timestamp":1000,"text":"no"}]}"#).unwrap();
+        assert_eq!(load_lyricslide(&dir, "a", 0).unwrap().lines[0].text, "ok");
+        assert!(load_lyricslide(&dir, "b", 0).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_lyrics_replace_what_was_kept() {
+        let lyrics = |provider, text: &str| Lyrics { lines: vec![Line { start: 1, dur: 1, text: text.into(), ..Default::default() }], sync: Sync::Line, provider, language: None, songwriters: vec![], unison: None };
+        let mut set = LyricsSet { sources: vec![lyrics(Provider::LyricSlide, "stale"), lyrics(Provider::LrclibSynced, "net")] };
+        set.set_local(Some(lyrics(Provider::LyricSlide, "fresh")));
+        assert_eq!(set.sources.iter().map(|l| l.lines[0].text.as_str()).collect::<Vec<_>>(), ["fresh", "net"]);
+        set.set_local(None);
+        assert_eq!(set.sources.len(), 1);
+        // ネットワークが全て失敗しても、ローカルの歌詞は残る。
+        let mut empty = LyricsSet::default();
+        empty.set_local(Some(lyrics(Provider::LyricSlide, "mine")));
+        assert_eq!(empty.get(Provider::LyricSlide).unwrap().lines[0].text, "mine");
+        assert_eq!(Provider::from_key("lyricslide"), Some(Provider::LyricSlide));
+        assert_eq!((Provider::ALL[0], Provider::LyricSlide.name(), Provider::LyricSlide.sync()), (Provider::LyricSlide, "LyricSlide", SyncKind::Line));
     }
 
     #[test]

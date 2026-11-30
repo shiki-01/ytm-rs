@@ -162,6 +162,7 @@ mod tests {
             ("webview-lyrics/EBWebView/Default/Cookies", 50),
             ("updates/ytm-rs-setup.exe", 1000),
             ("lyrics/song.lrc", 7),
+            ("lyricslide/mine.json", 5),
             ("webview/Cookies", 9),
             ("app.ron", 3),
             ("lyrics_jwt", 2),
@@ -177,7 +178,8 @@ mod tests {
         assert!(!dir.join("webview-lyrics/EBWebView").exists());
         assert_eq!(clear(&dir, false), 1000);
         assert_eq!(size(&dir), 0);
-        for kept in ["lyrics/song.lrc", "webview/Cookies", "app.ron", "lyrics_jwt"] {
+        // 自作の歌詞（LyricSlide）はキャッシュではない。
+        for kept in ["lyrics/song.lrc", "lyricslide/mine.json", "webview/Cookies", "app.ron", "lyrics_jwt"] {
             assert!(dir.join(kept).exists(), "{kept}");
         }
         let _ = std::fs::remove_dir_all(&dir);
