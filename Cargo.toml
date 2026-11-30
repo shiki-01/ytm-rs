@@ -104,6 +104,8 @@ liblzma = { version = "0.4.9", features = ["static"] }
 # are off; wgpu's Metal backend (renderer.rs) is the only renderer there.
 eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence"] }
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal"] }
+# rquickjs-sys ships no prebuilt bindings for iOS targets, so generate them via bindgen at build time.
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
