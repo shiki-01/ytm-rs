@@ -244,23 +244,21 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     }
 }
 
-/// ビジュアライザーの棒の太さの設定の範囲と刻み（既定の太さに対する倍率）。
-pub const VISUALIZER_WIDTH: (f32, f32, f32) = (0.2, 1.0, 0.1);
-
 /// Settings › Appearance › Visualizer: a bar per band along the bottom, in the accent
 /// colour, faint enough for the lyrics and art over it.
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     let bars = app.audio.status.spectrum();
     // On the content's bottom edge: the player bar covers the backdrop below it.
     let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height() };
-    let (gap, max_h) = (4.0, rect.height() * 0.22);
-    let slot = (rect.width() - gap * (bars.len() + 1) as f32) / bars.len() as f32;
-    // 設定で細くした分は、棒の位置を変えずに両側を削る。
-    let w = (slot * app.visualizer_width).max(1.0);
+    let n = bars.len().max(1) as f32;
+    // 本数を増やしても棒と隙間の比は保つ: 隙間は棒1本分の幅の 2 割まで、最大 4 px。
+    let gap = (rect.width() / n * 0.2).min(4.0);
+    let max_h = rect.height() * 0.22;
+    let w = (rect.width() - gap * (n + 1.0)) / n;
     let color = theme::with_alpha(app.accent_color(), 0.35);
     for (i, v) in bars.iter().enumerate() {
         let h = (v * max_h).max(2.0);
-        let x = rect.left() + gap + i as f32 * (slot + gap) + (slot - w) / 2.0;
+        let x = rect.left() + gap + i as f32 * (w + gap);
         painter.rect_filled(Rect::from_min_max(pos2(x, bottom - h), pos2(x + w, bottom)), w.min(6.0) / 2.0, color);
     }
 }

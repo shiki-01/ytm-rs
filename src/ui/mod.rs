@@ -718,8 +718,8 @@ pub struct App {
     reactive_bg: bool,
     /// Bars along the bottom of now playing that move with the music (off unless switched on).
     visualizer: bool,
-    /// ビジュアライザーの棒の太さ。既定 (1.0) の太さに対する倍率。
-    visualizer_width: f32,
+    /// ビジュアライザーの棒の本数（`spectrum::BAR_COUNTS` のどれか）。
+    visualizer_bars: usize,
     /// Bright album art is darkened behind now playing and the pages, for the text over it.
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
@@ -1233,7 +1233,7 @@ impl App {
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
-            visualizer_width: shell::load_factor(get("visualizer_width"), nowplaying::VISUALIZER_WIDTH),
+            visualizer_bars: crate::audio::spectrum::bar_count(get("visualizer_bars").and_then(|v| v.parse().ok()).unwrap_or(crate::audio::spectrum::DEFAULT_BARS)),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -1417,6 +1417,7 @@ impl App {
         app.audio.set_normalize(app.normalize);
         app.set_gapless();
         app.audio.set_spectrum(app.visualizer);
+        app.audio.set_spectrum_bars(app.visualizer_bars);
         app.set_crossfade();
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
@@ -2502,7 +2503,7 @@ impl eframe::App for App {
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
-        storage.set_string("visualizer_width", format!("{:.2}", self.visualizer_width));
+        storage.set_string("visualizer_bars", self.visualizer_bars.to_string());
         storage.set_string("dim_bright", b(self.dim_bright));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));

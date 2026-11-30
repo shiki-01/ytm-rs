@@ -2888,6 +2888,22 @@ fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), 
     }
 }
 
+/// ビジュアライザーの棒の本数: `BAR_COUNTS` を1つずつ。変わったら true。
+fn bar_count_stepper(ui: &mut Ui, v: &mut usize) -> bool {
+    use crate::audio::spectrum::BAR_COUNTS;
+    let at = BAR_COUNTS.iter().position(|c| c == v).unwrap_or(1);
+    let mut next = at;
+    if ui.add_enabled(at + 1 < BAR_COUNTS.len(), egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-more-bars")).clicked() {
+        next = at + 1;
+    }
+    ui.label(egui::RichText::new(BAR_COUNTS[at].to_string()).font(theme::semibold(13.0)));
+    if ui.add_enabled(at > 0, egui::Button::new("−").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-fewer-bars")).clicked() {
+        next = at - 1;
+    }
+    *v = BAR_COUNTS[next];
+    next != at
+}
+
 /// Animation speed: [`percent_stepper`]'s steps, and one more past the fastest, Off (#446).
 fn anim_speed_stepper(ui: &mut Ui, v: &mut f32) {
     let (min, max, step) = theme::ANIM_SPEED_RANGE;
@@ -3072,8 +3088,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         });
         if app.visualizer {
             divider(ui);
-            setting_row(ui, tr!("settings-visualizer-width"), Some(tr!("settings-visualizer-width-desc")), |ui| {
-                percent_stepper(ui, &mut app.visualizer_width, super::nowplaying::VISUALIZER_WIDTH, tr!("settings-wider"), tr!("settings-narrower"));
+            setting_row(ui, tr!("settings-visualizer-bars"), Some(tr!("settings-visualizer-bars-desc")), |ui| {
+                if bar_count_stepper(ui, &mut app.visualizer_bars) {
+                    app.audio.set_spectrum_bars(app.visualizer_bars);
+                }
             });
         }
         divider(ui);

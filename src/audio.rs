@@ -3,7 +3,7 @@
 //! The UI talks to it through `AudioHandle`; status flows back through `AudioStatus`
 //! (lock-free reads for the progress bar) plus a `Finished` event for auto-advance.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -137,6 +137,8 @@ pub struct AudioStatus {
     /// The visualizer's bars (see `spectrum`), measured only while it's on.
     spectrum: spectrum::Bars,
     spectrum_on: AtomicBool,
+    /// 棒の本数（0 は既定の本数）。
+    spectrum_bars: AtomicUsize,
     /// How far the output device runs behind the decoder (its buffer), in ms.
     latency_ms: AtomicU32,
     /// Cast runs a burst ahead, so the published position already allows for its buffer.
@@ -263,8 +265,16 @@ impl AudioStatus {
     }
 
     /// The visualizer's bars, 0..1 each, low to high.
-    pub fn spectrum(&self) -> [f32; spectrum::BARS] {
-        std::array::from_fn(|i| f32::from_bits(self.spectrum[i].load(Ordering::Relaxed)))
+    pub fn spectrum(&self) -> Vec<f32> {
+        let n = spectrum::bar_count(self.spectrum_bars());
+        self.spectrum.0[..n].iter().map(|b| f32::from_bits(b.load(Ordering::Relaxed))).collect()
+    }
+
+    fn spectrum_bars(&self) -> usize {
+        match self.spectrum_bars.load(Ordering::Relaxed) {
+            0 => spectrum::DEFAULT_BARS,
+            n => n,
+        }
     }
 
     fn set_position(&self, ms: u64) {
@@ -506,7 +516,12 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         // A song fading out is no longer the one the visuals follow.
         if self.seen_out == 0 && self.status.spectrum_on.load(Ordering::Relaxed) {
             let inner = &self.inner;
-            self.spectrum.get_or_insert_with(|| spectrum::Spectrum::new(inner.sample_rate().get(), inner.channels().get())).push(s, &self.status.spectrum);
+            let bars = spectrum::bar_count(self.status.spectrum_bars());
+            // 本数が変わったら、その本数で測り直す。
+            if self.spectrum.as_ref().is_some_and(|sp| sp.bars() != bars) {
+                self.spectrum = None;
+            }
+            self.spectrum.get_or_insert_with(|| spectrum::Spectrum::new(inner.sample_rate().get(), inner.channels().get(), bars)).push(s, &self.status.spectrum);
         }
         self.acc += s * s;
         self.n += 1;
@@ -625,6 +640,11 @@ impl AudioHandle {
     /// Whether the visualizer's bars are measured (Settings â€º Appearance â€º Visualizer).
     pub fn set_spectrum(&self, on: bool) {
         self.status.spectrum_on.store(on, Ordering::Relaxed);
+    }
+
+    /// ビジュアライザーの棒の本数（`spectrum::BAR_COUNTS` のどれかに丸める）。
+    pub fn set_spectrum_bars(&self, bars: usize) {
+        self.status.spectrum_bars.store(spectrum::bar_count(bars), Ordering::Relaxed);
     }
 
     /// Whether pausing fades out and playing again fades back in; off, both are instant.
