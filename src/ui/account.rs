@@ -8,6 +8,7 @@ use super::App;
 
 impl App {
     /// Open the system file picker for songs to upload; it runs on its own thread.
+    #[cfg(not(target_os = "ios"))]
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -19,9 +20,16 @@ impl App {
         });
     }
 
+    /// iOS has no desktop-style file picker crate (`rfd` doesn't support it); picking
+    /// files to upload there needs a native `UIDocumentPickerViewController`, wired up
+    /// outside this crate.
+    #[cfg(target_os = "ios")]
+    pub(super) fn pick_uploads(&self, _ctx: &egui::Context) {}
+
     /// Open the system file picker for a playlist's new picture; it runs on its own thread,
     /// which also makes the picture a cover, for Edit playlist to show and send. Marked
     /// with the playlist it's for, so it never lands in another one's dialog.
+    #[cfg(not(target_os = "ios"))]
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -32,6 +40,10 @@ impl App {
             }
         });
     }
+
+    /// See `pick_uploads`: no desktop-style file picker on iOS.
+    #[cfg(target_os = "ios")]
+    pub(super) fn pick_cover(&self, _ctx: &egui::Context, _playlist: String) {}
 
     pub(super) fn upload_files(&mut self, files: Vec<std::path::PathBuf>) {
         let (ok, skipped): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| {

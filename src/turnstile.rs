@@ -9,12 +9,18 @@
 //! because tao and winit can't share a process.
 
 use std::path::PathBuf;
+#[cfg(not(target_os = "ios"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "ios"))]
 use tao::event::{Event, StartCause, WindowEvent};
+#[cfg(not(target_os = "ios"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "ios"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "ios"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "ios"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 pub const FLAG: &str = "--turnstile";
@@ -28,6 +34,7 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
 /// The size the window is created and shown with (and centered with). It must not
 /// change later: show() resizing it would keep the frame's top-left
 /// fixed on macOS and knock the window off-center.
+#[cfg(not(target_os = "ios"))]
 const WINDOW_SIZE: tao::dpi::LogicalSize<f64> = tao::dpi::LogicalSize::new(360.0, 160.0);
 
 /// The challenge page posts to `window.parent`; at top level that is the page itself,
@@ -52,7 +59,14 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 "#;
 
+/// iOS has no child process to run a webview in, so this feature is unavailable there.
+#[cfg(target_os = "ios")]
+pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
+    anyhow::bail!("lyrics verification is not available in this build")
+}
+
 /// Run the challenge in a child process; returns the Turnstile token.
+#[cfg(not(target_os = "ios"))]
 pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
@@ -76,7 +90,13 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     }
 }
 
+/// Entry point of the child process. Never actually reached on iOS, since [`obtain`]
+/// there never starts this as a child process.
+#[cfg(target_os = "ios")]
+pub fn child_main(_profile_dir: PathBuf) {}
+
 /// Entry point of the child process.
+#[cfg(not(target_os = "ios"))]
 pub fn child_main(profile_dir: PathBuf) {
     match run(profile_dir) {
         Ok(token) => println!("token {token}"),
@@ -84,6 +104,7 @@ pub fn child_main(profile_dir: PathBuf) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut event_loop = EventLoopBuilder::<String>::with_user_event().build();
     // macOS: no Dock icon for a window that's usually never shown, and no taking over
@@ -214,6 +235,7 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
 /// and floating but must not take the keyboard. Showing alone would on Windows (and with
 /// some X11 window managers), so it's shown unfocusable, then made focusable again so a
 /// click on it works as usual.
+#[cfg(not(target_os = "ios"))]
 fn show(window: &tao::window::Window) {
     if !window.is_visible() {
         window.set_focusable(false);

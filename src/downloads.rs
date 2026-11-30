@@ -390,6 +390,7 @@ fn retime_settled(video_id: &str, wait: impl FnOnce()) -> bool {
 }
 
 /// Ask for a new folder (the system picker, on its own thread).
+#[cfg(not(target_os = "ios"))]
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
@@ -399,6 +400,11 @@ pub fn pick_folder(ctx: &egui::Context) {
         }
     });
 }
+
+/// iOS has no desktop-style folder picker (`rfd` doesn't support it); downloads stay in
+/// the app's own sandboxed folder there.
+#[cfg(target_os = "ios")]
+pub fn pick_folder(_ctx: &egui::Context) {}
 
 pub fn open_folder() {
     let dir = folder();
@@ -417,7 +423,8 @@ pub fn open_dir(dir: &Path) {
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    // iOS has no file manager app to open a folder in (and no `xdg-open`).
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
 }
 
@@ -432,8 +439,8 @@ pub fn show_file(path: &Path) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
     // Linux: the file manager's ShowItems selects it (Nautilus, Dolphin, Nemo, …);
-    // without one, just open the folder.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    // without one, just open the folder. Not iOS: no D-Bus or file manager there.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     {
         // dbus-send splits an array at commas: one in the name is escaped.
         let uri = url::Url::from_file_path(path).map(|u| u.to_string().replace(',', "%2C")).unwrap_or_default();

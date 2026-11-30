@@ -10,10 +10,15 @@
 
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "ios"))]
 use tao::event::{Event, WindowEvent};
+#[cfg(not(target_os = "ios"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "ios"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "ios"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "ios"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// Which sign-in.
@@ -79,7 +84,16 @@ const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWe
 pub const FLAG: &str = "--login";
 pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
+/// iOS has no child process to run a webview in; sign-in there happens through the
+/// native host's own `WKWebView` (outside this crate), which hands the session cookie
+/// in through the FFI boundary instead of calling this.
+#[cfg(target_os = "ios")]
+pub fn spawn(_site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+    done(Outcome::Failed("sign-in is not available in this build".into()));
+}
+
 /// Show the sign-in window in a child process; `done` is called exactly once.
+#[cfg(not(target_os = "ios"))]
 pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
     std::thread::Builder::new()
         .name("login".into())
@@ -118,6 +132,7 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
 /// For a webview window's process. WebKitGTK's DMA-BUF renderer draws nothing at all
 /// with NVIDIA's own driver on many cards, so the window stays blank: there it draws
 /// the older way. `WEBKIT_DISABLE_DMABUF_RENDERER=0` keeps it.
+#[cfg(not(target_os = "ios"))]
 pub fn webkit_env(cmd: &mut std::process::Command) {
     const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
     if cfg!(target_os = "linux") && std::env::var_os(VAR).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
@@ -125,7 +140,13 @@ pub fn webkit_env(cmd: &mut std::process::Command) {
     }
 }
 
+/// Entry point of the child process: run the window and report on stdout. Never
+/// actually reached on iOS, since [`spawn`] there never starts this as a child process.
+#[cfg(target_os = "ios")]
+pub fn child_main(_site: Site, _profile_dir: PathBuf) {}
+
 /// Entry point of the child process: run the window and report on stdout.
+#[cfg(not(target_os = "ios"))]
 pub fn child_main(site: Site, profile_dir: PathBuf) {
     match run(site, profile_dir) {
         Ok(Outcome::Cookie(c)) => println!("cookie {c}"),
@@ -138,6 +159,7 @@ pub fn child_main(site: Site, profile_dir: PathBuf) {
 /// Put the webview in its window. On Linux it goes in the GTK box tao made for it:
 /// wry's plain `build` only works with an X11 window that already exists, and these
 /// start hidden (and Wayland has no such window at all).
+#[cfg(not(target_os = "ios"))]
 pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window) -> wry::Result<wry::WebView> {
     #[cfg(target_os = "linux")]
     {
@@ -150,7 +172,7 @@ pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window
 }
 
 /// The cookies the browser would send to `url`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
     webview.cookies_for_url(url)
 }
@@ -165,6 +187,7 @@ fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie
 
 /// Whether a cookie for `domain` (".youtube.com", "youtube.com", "music.youtube.com")
 /// goes to `host`.
+#[cfg(not(target_os = "ios"))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn domain_matches(host: &str, domain: &str) -> bool {
     let domain = domain.trim_start_matches('.').to_ascii_lowercase();
@@ -207,6 +230,7 @@ fn store_id(profile_dir: &std::path::Path) -> [u8; 16] {
     id
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     let mut event_loop = EventLoopBuilder::<()>::with_user_event().build();
 

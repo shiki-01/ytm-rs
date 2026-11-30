@@ -10,6 +10,7 @@
 //! only for the duration of the call.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "ios"))]
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
@@ -74,6 +75,7 @@ pub struct Stream {
 /// Path to an up-to-date `name` in the data folder, downloading `asset` from the latest
 /// release of GitHub's `repo` if it's missing or older than `max_age`. When a newer one
 /// can't be fetched, the one there goes on being used, and the next song tries again.
+#[cfg(not(target_os = "ios"))]
 async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str, asset: &str, max_age: Duration) -> anyhow::Result<PathBuf> {
     let bin = data_dir.join(name);
     let fresh = std::fs::metadata(&bin)
@@ -91,6 +93,7 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str,
 
 /// Downloads `asset` from `repo`'s latest release to `bin`, checked against the SHA-256
 /// GitHub's API gives for it: it's a program this app runs, with the session's cookies.
+#[cfg(not(target_os = "ios"))]
 async fn fetch(http: &reqwest::Client, bin: &Path, repo: &str, asset: &str) -> anyhow::Result<()> {
     let get = |url: String, secs: u64| async move { http.get(url).timeout(Duration::from_secs(secs)).send().await?.error_for_status() };
     let release: Value = crate::update::github_api(http, &format!("https://api.github.com/repos/{repo}/releases/latest")).await?.json().await?;
@@ -111,6 +114,7 @@ async fn fetch(http: &reqwest::Client, bin: &Path, repo: &str, asset: &str) -> a
 }
 
 /// Where a release has `asset`, and its SHA-256.
+#[cfg(not(target_os = "ios"))]
 fn download_of(release: &Value, asset: &str) -> Option<(String, String)> {
     let a = release["assets"].as_array()?.iter().find(|a| a["name"] == asset)?;
     Some((a["browser_download_url"].as_str()?.to_owned(), crate::update::asset_sha256(a)?))
@@ -129,12 +133,22 @@ pub fn remove_leftover_cookies(data_dir: &Path) {
 }
 
 /// Whether yt-dlp will find a JavaScript runtime of its own: Node or Deno on the `PATH`.
+#[cfg(not(target_os = "ios"))]
 fn has_runtime() -> bool {
     let exe = |name: &str| if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
     let Some(path) = std::env::var_os("PATH") else { return false };
     std::env::split_paths(&path).any(|dir| ["node", "deno"].iter().any(|n| dir.join(exe(n)).is_file()))
 }
 
+/// iOS forbids running a downloaded, unsigned executable, so the yt-dlp fallback (age-
+/// restricted songs without Premium, or when `webmusic`'s signed-in path breaks) is
+/// unavailable there; callers fall back to whatever they already had.
+#[cfg(target_os = "ios")]
+pub async fn resolve(_http: &reqwest::Client, _data_dir: &Path, _cookie: &str, _video_id: &str, _format: Format) -> anyhow::Result<Stream> {
+    anyhow::bail!("yt-dlp fallback is not available on iOS")
+}
+
+#[cfg(not(target_os = "ios"))]
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format) -> anyhow::Result<Stream> {
     let bin = ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
@@ -170,6 +184,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
 
 /// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
 /// when there's no Node or Deno on the `PATH` for it to find.
+#[cfg(not(target_os = "ios"))]
 fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
     // Unique name per call; removed on every exit path by the guard below.
     let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -287,6 +302,7 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
 
 /// yt-dlp's last error line in its stderr, without its "ERROR: " prefix. Only its own:
 /// a warning can quote a secret, "ERROR" and all.
+#[cfg(not(target_os = "ios"))]
 fn error(stderr: &str) -> &str {
     stderr.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")).unwrap_or("yt-dlp failed")
 }
@@ -294,6 +310,7 @@ fn error(stderr: &str) -> &str {
 /// What yt-dlp warns about a song not playing, in its words. A warning is logged as the
 /// one of these it has, never as itself: any of them can quote a secret from its config
 /// or the cookie file (a skipped cookie line, a po_token, a .netrc password).
+#[cfg(not(target_os = "ios"))]
 const TOLD: [&str; 11] = [
     "The provided YouTube account cookies are no longer valid",
     "Login with password is not supported",
@@ -310,6 +327,7 @@ const TOLD: [&str; 11] = [
 
 /// For each warning in what yt-dlp wrote to stderr, the `TOLD` it has, then how many
 /// others there were.
+#[cfg(not(target_os = "ios"))]
 fn warnings(stderr: &str) -> Vec<String> {
     let all = stderr.lines().filter_map(|l| l.strip_prefix("WARNING: "));
     let (mut out, mut others) = (Vec::new(), 0);

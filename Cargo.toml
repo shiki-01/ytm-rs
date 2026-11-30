@@ -6,14 +6,19 @@ license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
+# iOS only: a staticlib the Xcode project (ios/) links, for `aarch64-apple-ios` /
+# `aarch64-apple-ios-sim` (see ios/Scripts/build-rust.sh). Ignored on every other
+# target, which keep building `src/main.rs` as before.
+[lib]
+name = "ytm_rs"
+crate-type = ["lib", "staticlib"]
+
 [dependencies]
 anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
 directories = "6.0.0"
-discord-rich-presence = "1.1.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
@@ -35,15 +40,8 @@ sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
-souvlaki = "0.8.3"
-tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
-wry = "0.57.0"
-rfd = "0.17.2"
-tray-icon = "0.26.1"
 url = "2.5.8"
-# The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
 mp4ameta = "0.13.0"
 # Tags of Opus downloads (Vorbis comments in Ogg), and the Ogg pages they are written in.
@@ -63,11 +61,6 @@ global-hotkey = "0.9"
 fluent-templates = "0.15.1"
 # The system's languages, for the default one.
 sys-locale = "0.3.2"
-# Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
-# nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux).
-zip = { version = "9.8.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-tar = { version = "0.4.46", default-features = false }
-liblzma = { version = "0.4.9", features = ["static"] }
 # AirPlay speakers (airplay.rs): finding them on the network (only with Settings ›
 # Network › Allow local network scan on).
 mdns-sd = "0.22.0"
@@ -86,6 +79,31 @@ plist = "1.10.4"
 realfft = "3.5"
 crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+discord-rich-presence = "1.1.0"
+souvlaki = "0.8.3"
+tao = "0.37.1"
+wry = "0.57.0"
+rfd = "0.17.2"
+tray-icon = "0.26.1"
+# `eframe`'s OpenGL backend (`glow`) and its windowing features (`wayland`, `x11`):
+# none of these exist on iOS, which draws only through wgpu's Metal backend.
+eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+# The opt-in renderer: Vulkan, Metal on macOS (renderer.rs). No Vulkan on iOS.
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
+# Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
+# nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux). iOS can't run a downloaded,
+# unsigned executable at all, so it has no Node build (node.rs) to unpack.
+zip = { version = "9.8.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tar = { version = "0.4.46", default-features = false }
+liblzma = { version = "0.4.9", features = ["static"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# iOS has no `glow` (OpenGL) backend and no Wayland/X11, so those `eframe` features
+# are off; wgpu's Metal backend (renderer.rs) is the only renderer there.
+eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence"] }
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.

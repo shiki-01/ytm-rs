@@ -1,0 +1,80 @@
+# xcodegen project definition for the ytm-rs iOS app (路線1: the existing egui/wgpu
+# UI, with only OS integration — sign-in WebView, background playback, lock-screen
+# media control — done natively). See docs/ios/feasibility-packaging.md.
+#
+# CI runs `xcodegen generate` from this file to produce ytm-rs.xcodeproj (gitignored;
+# see .github/workflows/ios-build.yml and ios-testflight.yml). Not runnable on this
+# repo's Linux dev machine: xcodegen itself needs macOS.
+name: ytm-rs-ios
+
+options:
+  bundleIdPrefix: io.github.grapedjuice
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  # The device-build workflow (ios-testflight.yml) overrides CODE_SIGN_STYLE,
+  # DEVELOPMENT_TEAM and signing on the xcodebuild command line; the simulator-only
+  # test workflow (ios-build.yml) disables signing entirely with
+  # CODE_SIGNING_ALLOWED=NO. Nothing here needs a real team ID to `generate`.
+  defaultConfig: Debug
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  ytm-rs:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_NAME: "YT Music"
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.grapedjuice.ytm-rs.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/BridgingHeader.h
+        # Where build-rust.sh (below) writes libytm_rs.a for the platform/arch this
+        # build is for, and the flag that links it in.
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lytm_rs"
+    info:
+      path: Generated-Info.plist
+      properties:
+        CFBundleDisplayName: YT Music
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.music
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # Background audio playback (docs/ios/feasibility-packaging.md §4.1): required
+        # for the player to keep going once the screen locks or another app opens.
+        UIBackgroundModes:
+          - audio
+        # Only standard TLS/HTTPS is used, so App Store Connect's export-compliance
+        # prompt can be skipped on every upload.
+        ITSAppUsesNonExemptEncryption: false
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: MediaPlayer.framework
+      - sdk: WebKit.framework
+    preBuildScripts:
+      - name: Build Rust static library (build-rust.sh)
+        script: |
+          set -e
+          "${SRCROOT}/Scripts/build-rust.sh"
+        outputFiles:
+          - "$(BUILT_PRODUCTS_DIR)/libytm_rs.a"
+        # Cargo does its own up-to-date checking; let this run every build.
+        basedOnDependencyAnalysis: false
+    scheme:
+      testTargets: []
+      gatherCoverageData: false

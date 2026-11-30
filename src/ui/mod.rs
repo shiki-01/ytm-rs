@@ -55,13 +55,12 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
-use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
 use crate::link::Link;
 use crate::lyrics::LyricsSet;
-use crate::media::Media;
+use crate::media::{Media, MediaControlEvent};
 use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
@@ -2544,12 +2543,27 @@ impl eframe::App for App {
         }
     }
 
+    /// iOS has no `glow`, so `eframe::App::on_exit` takes no context there at all.
+    #[cfg(target_os = "ios")]
+    fn on_exit(&mut self) {
+        self.settle_now();
+        self.on_exit_common();
+    }
+
+    #[cfg(not(target_os = "ios"))]
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
         }
+        self.on_exit_common();
+    }
+}
+
+impl App {
+    /// The part of shutdown that isn't tied to the GL context.
+    fn on_exit_common(&mut self) {
         // A downloaded update installs as the app closes (and relaunches it when the
         // user asked to restart).
         let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));

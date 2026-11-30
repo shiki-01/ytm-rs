@@ -167,6 +167,7 @@ fn sha256_of(sums: &str, file: &str) -> Option<String> {
 }
 
 /// The `node` binary out of a release archive whose top folder is `top`.
+#[cfg(not(target_os = "ios"))]
 fn extract(archive: &[u8], top: &str, zip: bool) -> anyhow::Result<Vec<u8>> {
     let mut out = Vec::new();
     if zip {
@@ -180,6 +181,13 @@ fn extract(archive: &[u8], top: &str, zip: bool) -> anyhow::Result<Vec<u8>> {
     }
     anyhow::ensure!(out.len() > 10_000_000, "node binary looks truncated ({} bytes)", out.len());
     Ok(out)
+}
+
+/// iOS has no Node build (see `BUILD`), so `fetch` never reaches this; it exists only
+/// so the crate still compiles without the desktop-only archive crates.
+#[cfg(target_os = "ios")]
+fn extract(_archive: &[u8], _top: &str, _zip: bool) -> anyhow::Result<Vec<u8>> {
+    anyhow::bail!("no Node build for this platform")
 }
 
 #[cfg(test)]

@@ -265,8 +265,11 @@ pub fn open_in_editor(path: &std::path::Path) {
     let cmd = std::process::Command::new("notepad").arg(path).spawn();
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg("-t").arg(path).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     let cmd = std::process::Command::new("xdg-open").arg(path).spawn();
+    // iOS has no external editor to hand a file to; theme files are edited in place.
+    #[cfg(target_os = "ios")]
+    let cmd: std::io::Result<std::process::Child> = Err(std::io::Error::other("not available on iOS"));
     if let Err(e) = cmd {
         log::warn!("theme file: couldn't open {}: {e}", path.display());
     }
@@ -1260,7 +1263,7 @@ fn font_dirs() -> Vec<std::path::PathBuf> {
     }
     #[cfg(target_os = "macos")]
     dirs.extend(["/System/Library/Fonts", "/Library/Fonts"].map(Into::into));
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts"].map(Into::into));
     if let Some(home) = std::env::var_os("HOME") {
         dirs.push(std::path::PathBuf::from(home).join(".local/share/fonts"));
@@ -1461,7 +1464,7 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1471,6 +1474,11 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
 ];
+
+/// No filesystem paths double as system-font fallbacks on iOS (CoreText fonts aren't
+/// loose files like this); the bundled Inter/Lucide faces cover the app's own UI.
+#[cfg(target_os = "ios")]
+const CANDIDATES: &[(&str, u32)] = &[];
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
 /// values when the font asks for them, else hhea).

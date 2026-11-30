@@ -9,9 +9,54 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
+#[cfg(not(target_os = "ios"))]
 use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
 
 use crate::ui::Repeat;
+
+/// iOS has no `souvlaki` backend (its vendored copy doesn't build there; see
+/// docs/ios/feasibility-deps.md §3). Lock-screen media control there is implemented by
+/// the native host through `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` (outside
+/// this crate); these are only the message shapes the rest of the app already passes
+/// around, so that code doesn't need its own iOS branch.
+#[cfg(target_os = "ios")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeekDirection {
+    Forward,
+    Backward,
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaPosition(pub Duration);
+
+#[cfg(target_os = "ios")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopStatus {
+    None,
+    Track,
+    Playlist,
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Clone, Debug)]
+pub enum MediaControlEvent {
+    Play,
+    Pause,
+    Toggle,
+    Next,
+    Previous,
+    Stop,
+    Raise,
+    Quit,
+    Seek(SeekDirection),
+    SeekBy(SeekDirection, Duration),
+    SetPosition(MediaPosition),
+    OpenUri(String),
+    SetVolume(f64),
+    SetShuffle(bool),
+    SetLoopStatus(LoopStatus),
+}
 
 /// How far a seek from the OS without an amount of its own goes (fast forward and rewind).
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -76,6 +121,39 @@ impl Direct {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub struct Media;
+
+#[cfg(target_os = "ios")]
+impl Media {
+    pub fn new(_hwnd: Option<*mut std::ffi::c_void>, _tx: Sender<MediaControlEvent>, _direct: Direct, _wake: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        None
+    }
+
+    pub fn set_direct(&self, _open: bool) {}
+
+    pub fn set_track(&mut self, _title: &str, _artist: &str, _album: Option<&str>, _cover: Option<&str>, _secs: Option<u32>) {}
+
+    pub fn set_cover(&mut self, _file: &str) {}
+
+    pub fn sync_length(&mut self, _len: Option<Duration>) {}
+
+    pub fn start(&mut self, _at: Duration) {}
+
+    pub fn sync(&mut self, _playing: bool, _loading: bool, _pos: Duration) {}
+
+    pub fn sync_volume(&mut self, _volume: f32) -> Option<Duration> {
+        None
+    }
+
+    pub fn sync_modes(&mut self, _shuffle: bool, _repeat: Repeat) {}
+
+    pub fn resend_shuffle(&mut self) {}
+
+    pub fn resend_repeat(&mut self) {}
+}
+
+#[cfg(not(target_os = "ios"))]
 pub struct Media {
     controls: MediaControls,
     direct: Direct,
@@ -98,6 +176,7 @@ pub struct Media {
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Media {
     pub fn new(
         hwnd: Option<*mut std::ffi::c_void>,

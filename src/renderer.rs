@@ -48,6 +48,11 @@ pub fn active() -> Renderer {
 }
 
 pub fn load(data_dir: &Path) -> Renderer {
+    // iOS has no OpenGL backend at all (eframe's `glow` feature is off there): wgpu
+    // (Metal) is the only renderer, whatever an old or copied settings file says.
+    if cfg!(target_os = "ios") {
+        return Renderer::Wgpu;
+    }
     match std::fs::read_to_string(data_dir.join("renderer")).unwrap_or_default().trim() {
         "wgpu" => Renderer::Wgpu,
         _ => Renderer::OpenGl,
@@ -60,11 +65,11 @@ pub fn save(data_dir: &Path, r: Renderer) -> std::io::Result<()> {
 
 /// The API wgpu draws through here.
 pub fn api_name() -> &'static str {
-    if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
+    if cfg!(any(target_os = "macos", target_os = "ios")) { "Metal" } else { "Vulkan" }
 }
 
 pub fn backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
+    if cfg!(any(target_os = "macos", target_os = "ios")) { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
 }
 
 /// eframe's wgpu settings: only [`backends`], so "Vulkan" never quietly means DX12 or GL.

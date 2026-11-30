@@ -333,7 +333,9 @@ fn open_browser(url: &str) {
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    // Not iOS: no `xdg-open` there; opening a URL needs `UIApplication.open`, from the
+    // native host.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 

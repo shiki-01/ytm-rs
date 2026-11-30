@@ -53,6 +53,10 @@ mod stream;
 mod theme;
 mod transfer;
 mod translate;
+#[cfg(not(target_os = "ios"))]
+mod tray;
+#[cfg(target_os = "ios")]
+#[path = "tray_ios.rs"]
 mod tray;
 mod turnstile;
 mod ui;
@@ -170,10 +174,15 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport,
+        #[cfg(not(target_os = "ios"))]
         renderer: match renderer {
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
             renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
         },
+        // iOS only ever picks wgpu (see `renderer::load`); `eframe::Renderer::Glow`
+        // doesn't exist there, since the crate's `glow` feature is off for that target.
+        #[cfg(target_os = "ios")]
+        renderer: eframe::Renderer::Wgpu,
         persist_window: !background,
         // Settings live with the rest of the data: beside the portable exe, or a
         // YTM_DATA_DIR profile (e.g. a clean signed-out one for screenshots).
@@ -184,6 +193,7 @@ fn main() -> eframe::Result {
         stencil_buffer: 0,
         // Dev hooks: YTM_FPS paces frames itself (see `ui::pace`), so vsync is off;
         // YTM_NO_VSYNC turns it off as a driver forcing it off would.
+        #[cfg(not(target_os = "ios"))]
         glow_options: eframe::egui_glow::GlowConfiguration {
             vsync: std::env::var_os("YTM_FPS").is_none() && std::env::var_os("YTM_NO_VSYNC").is_none(),
             ..Default::default()
@@ -266,6 +276,8 @@ fn main() -> eframe::Result {
 
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
             // GL through Mesa's D3D12 layer), and for the title bar's driver workaround.
+            // iOS never has `cc.gl` (the crate's `glow` feature is off there): always wgpu.
+            #[cfg(not(target_os = "ios"))]
             let gl_vendor = cc.gl.as_ref().map(|gl| {
                 use eframe::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
@@ -274,6 +286,8 @@ fn main() -> eframe::Result {
                 log::info!("gl: {renderer} ({version}, {vendor})");
                 vendor
             });
+            #[cfg(target_os = "ios")]
+            let gl_vendor: Option<String> = None;
 
             let (media_tx, media_rx) = unbounded();
             if let Some(h) = hwnd(cc) {
@@ -305,14 +319,19 @@ fn main() -> eframe::Result {
             // The animated background needs the GPU context; without it the UI falls back
             // to a flat gradient.
             let shader = std::env::var_os("YTM_NO_SHADER").is_none();
+            #[cfg(not(target_os = "ios"))]
             if let Some(gl) = &cc.gl {
                 shader::install_glass(gl);
             }
+            // iOS has no `cc.gl` (see `gl_vendor` above): always the wgpu background.
+            #[cfg(not(target_os = "ios"))]
             let bg = match (&cc.gl, &cc.wgpu_render_state) {
                 (Some(gl), _) if shader => shader::Background::new(gl).map_err(|e| log::warn!("background shader unavailable: {e:#}")).ok(),
                 (_, Some(rs)) if shader => Some(shader::Background::new_wgpu(rs)),
                 _ => None,
             };
+            #[cfg(target_os = "ios")]
+            let bg = cc.wgpu_render_state.as_ref().filter(|_| shader).map(shader::Background::new_wgpu);
 
             Ok(Box::new(ui::App::new(
                 backend,
@@ -337,7 +356,10 @@ fn main() -> eframe::Result {
                 let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
             }
             // Start a fresh process: eframe's event loop and GPU state cannot be reset
-            // after a failed OpenGL startup.
+            // after a failed OpenGL startup. iOS never picks OpenGL (see `renderer::load`),
+            // and `eframe::Error`'s OpenGL/Glutin variants don't exist without the crate's
+            // `glow` feature, so this arm never matches there.
+            #[cfg(not(target_os = "ios"))]
             renderer::Renderer::OpenGl if !started.get()
                 && !renderer::retrying()
                 && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
