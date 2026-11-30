@@ -1,0 +1,50 @@
+name: Upstream
+
+# 週に1回、本家 (grapedjuice/ytm-rs) に未取り込みの安定版 (vX.Y.Z) があれば issue を作る。
+# 同じ版の issue は (閉じたものも含めて) 重複して作らない。merge と push はしない:
+# 取り込みは手元で scripts/sync-upstream.sh を実行する (FORK.md を参照)。
+on:
+  schedule:
+    # 正時を避ける: GitHub は正時近くの scheduled run を遅らせたり落としたりする。
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - id: latest
+        run: |
+          tag=$(bash scripts/sync-upstream.sh --check)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Open an issue
+        if: steps.latest.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          title="本家 $TAG の取り込み"
+          if gh issue list --state all --limit 1000 --json title --jq '.[].title' | grep -qxF "$title"; then
+            echo "「$title」の issue は作成済みです。"
+            exit 0
+          fi
+          {
+            echo "本家に未取り込みの安定版 [$TAG](https://github.com/grapedjuice/ytm-rs/releases/tag/$TAG) があります。"
+            echo
+            echo "手元で次を実行し、FORK.md の「本家の取り込みからリリース公開まで」に沿って進めてください。"
+            echo
+            echo '```sh'
+            echo "scripts/sync-upstream.sh $TAG"
+            echo '```'
+          } > body.md
+          gh issue create --title "$title" --body-file body.md

@@ -17,19 +17,19 @@ name: Release
 # published as a prerelease, tagged v<version>-nightly.<date>, with
 # the commits since the last release or nightly as its notes. The app's nightly channel
 # reads those; the latest release is never one of them. Only the newest few are kept.
+#
+# フォーク版（FORK.md）: リリースのタグは v<本家の版>.<フォークの連番>（例: v0.4.0.1）だけ。
+# 本家のタグ（vX.Y.Z や nightly）では起動しない。Cargo.toml と ytm-rs.iss は本家の版のまま
+# にし、成果物名と YTM_VERSION にはタグの4桁の版を使う。nightly は無効にしてある。
 on:
   push:
-    tags: ["v*"]
-  schedule:
-    # Off the hour: GitHub delays or drops scheduled runs near it.
-    - cron: "47 23 * * *"
-      timezone: "America/Chicago"
+    tags: ["v[0-9]+.[0-9]+.[0-9]+.[0-9]+"]
+  # フォークでは nightly を作らない。戻すときは次の行と workflow_dispatch の inputs を戻す。
+  # schedule:
+  #   # Off the hour: GitHub delays or drops scheduled runs near it.
+  #   - cron: "47 23 * * *"
+  #     timezone: "America/Chicago"
   workflow_dispatch:
-    inputs:
-      nightly:
-        description: "Publish a nightly from this branch"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -56,7 +56,8 @@ jobs:
 
       - id: v
         env:
-          NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly == true }}
+          # フォークでは nightly を作らない（上の on: を参照）。
+          NIGHTLY: "false"
         # See the script for how the version is picked.
         run: bash .github/scripts/nightly-version.sh
 
@@ -101,8 +102,11 @@ jobs:
           iss_ver=$(grep -m1 '#define AppVersion' installer/ytm-rs.iss | cut -d'"' -f2)
           echo "Cargo.toml $cargo_ver, ytm-rs.iss $iss_ver"
           [ "$cargo_ver" = "$iss_ver" ] || { echo "version mismatch"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$cargo_ver" ]; then
-            echo "tag $GITHUB_REF_NAME does not match v$cargo_ver"; exit 1
+          # フォークのタグは v<Cargo.toml の版>.<数字>。
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || [ "${BASH_REMATCH[1]}" != "$cargo_ver" ]; then
+              echo "tag $GITHUB_REF_NAME does not match v$cargo_ver.<number>"; exit 1
+            fi
           fi
 
       # x64 builds for the runner itself, into target\release, where the installer

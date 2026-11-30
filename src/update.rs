@@ -59,9 +59,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+// フォーク版はフォークのリリースだけを見る。本家を見ると、本家版で上書きされる（FORK.md）。
+const ALL_RELEASES: &str = "https://api.github.com/repos/shiki-01/ytm-rs/releases";
+const BY_TAG: &str = "https://api.github.com/repos/shiki-01/ytm-rs/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/shiki-01/ytm-rs/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -1055,7 +1056,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, newer, pacman_package, pick_release, rate_limit_wait, wanted};
+    use super::{ALL_RELEASES, BY_TAG, RELEASES, asset_sha256, deb_version, file_sha256, in_flatpak, newer, pacman_package, pick_release, rate_limit_wait, wanted};
     use reqwest::{StatusCode, header::HeaderMap};
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
@@ -1135,6 +1136,36 @@ name=io.github.grapedjuice.ytm-rs
         assert!(!newer("v0.2.7", "0.2.7"));
         assert!(!newer("v0.2.6", "0.2.7"));
         assert!(!newer("", "0.2.7"));
+    }
+
+    /// フォークの版は <本家の版>.<フォークの連番>（FORK.md）。
+    #[test]
+    fn fork_version_order() {
+        let order = ["0.4.0", "0.4.0.1", "0.4.0.2", "0.4.1", "0.4.1.1", "0.4.1.10"];
+        for (i, a) in order.iter().enumerate() {
+            for (j, b) in order.iter().enumerate() {
+                assert_eq!(newer(a, b), i > j, "{a} vs {b}");
+            }
+        }
+        assert!(newer("v0.4.0.1", "0.4.0") && !newer("0.4.0.1", "v0.4.0.1"));
+        // 本家の版を名乗る nightly より、そのフォーク版が新しい。
+        assert!(newer("0.4.1.1", "0.4.1-nightly.20261126"));
+        // 安定版の経路では 4桁のリリースを選ぶ。
+        let feed = serde_json::json!([
+            { "tag_name": "v0.4.0", "draft": false, "prerelease": false },
+            { "tag_name": "v0.4.0.2", "draft": false, "prerelease": false },
+            { "tag_name": "v0.4.0.1", "draft": false, "prerelease": false },
+        ]);
+        assert_eq!(pick_release(feed, false).unwrap()["tag_name"], "v0.4.0.2");
+        assert!(wanted("v0.4.0.2", "0.4.0.1", false) && !wanted("v0.4.0.1", "0.4.0.1", false));
+    }
+
+    /// 更新はフォークのリリースからだけ取る。本家のリリースは候補にならない。
+    #[test]
+    fn updates_come_from_the_fork() {
+        for url in [ALL_RELEASES, BY_TAG, RELEASES] {
+            assert!(url.contains("/shiki-01/ytm-rs/") && !url.contains("grapedjuice"), "{url}");
+        }
     }
 
     #[test]

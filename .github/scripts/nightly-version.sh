@@ -5,8 +5,8 @@
 #
 #   NIGHTLY=true APP_PATHS="src ..." bash .github/scripts/nightly-version.sh
 #
-# A release builds Cargo.toml's version. A nightly is named after the version it leads
-# up to, so that it comes before that release and after the last one:
+# A release builds Cargo.toml's version (the fork: a tag's v<version>.<number>, see
+# below). A nightly is named after the version it leads up to, so that it comes before that release and after the last one:
 # <version>-nightly.<date>, with .2, .3 for more on the same day. That version is
 # Cargo.toml's while it's unreleased (no v<version> tag yet), so bumping it by hand
 # (to 0.5.0, say) names the nightlies after it; once it's released, the next patch.
@@ -16,6 +16,17 @@ set -euo pipefail
 out=${GITHUB_OUTPUT:-/dev/stdout}
 cargo_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 if [ "${NIGHTLY:-}" != true ]; then
+  # フォーク版（FORK.md）: タグからのリリースは v<Cargo.toml の版>.<フォークの連番> で、
+  # その4桁の版でビルドする。
+  if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+    tag=${GITHUB_REF_NAME#v}
+    if [[ ! "$tag" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || [ "${BASH_REMATCH[1]}" != "$cargo_ver" ]; then
+      echo "Tag $GITHUB_REF_NAME isn't v$cargo_ver.<number>" >&2
+      exit 1
+    fi
+    echo "version=$tag" >> "$out"
+    exit 0
+  fi
   echo "version=$cargo_ver" >> "$out"
   exit 0
 fi

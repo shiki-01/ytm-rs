@@ -81,6 +81,16 @@ nightly=20261129
 rc=0"
 expect "release build of 0.5.0" "$(run false 20261129)" "version=0.5.0
 rc=0"
+# フォークのタグ: v<Cargo の版>.<数字> だけをその4桁の版でビルドする。
+tagged() { GITHUB_REF_TYPE=tag GITHUB_REF_NAME=$1 run false 20261129; }
+expect "fork tag v0.5.0.1" "$(tagged v0.5.0.1)" "version=0.5.0.1
+rc=0"
+expect "fork tag v0.5.0.12" "$(tagged v0.5.0.12)" "version=0.5.0.12
+rc=0"
+expect "upstream-style tag fails" "$(tagged v0.5.0 | tail -1)" "rc=1"
+expect "tag of another version fails" "$(tagged v0.5.1.1 | tail -1)" "rc=1"
+expect "non-numeric fork number fails" "$(tagged v0.5.0.x | tail -1)" "rc=1"
+expect "nightly tag fails" "$(tagged v0.5.0-nightly.20261129 | tail -1)" "rc=1"
 # Released: the next patch.
 git tag v0.5.0; change
 expect "0.5.0 tagged -> 0.5.1-nightly" "$(run true 20261130)" "version=0.5.1-nightly.20261130
