@@ -4,22 +4,20 @@ name: iOS TestFlight
 # Manual only for now (workflow_dispatch); add a push/tag trigger later once this has
 # been exercised a few times by hand.
 #
-# Signing: the distribution certificate is imported from a secret (see below), but the
-# provisioning profile is NOT — `-allowProvisioningUpdates` plus the App Store Connect
-# API key lets Xcode generate and refresh it on its own at build time. Certificates
-# have an Apple-side issuance cap worth keeping fixed; profiles don't, so there's
-# nothing gained by also pinning one in a secret.
+# Signing: fully cloud-managed. Neither the distribution certificate nor the
+# provisioning profile is stored anywhere — `-allowProvisioningUpdates` plus an App
+# Store Connect API key has Xcode generate and refresh both on its own at build time.
+# The only thing this leaves behind is a development certificate Xcode mints for
+# itself on every run, which the ios-revoke-ci-certs.py steps below clean up (the
+# distribution certificate is cloud-managed by Apple and isn't affected).
 #
 # Required repository secrets (see docs/ios/ci-setup.md for how to get each one):
-#   APPLE_TEAM_ID                    - Apple Developer Team ID (Membership page).
-#   APPSTORE_API_KEY_ID               - App Store Connect API key ID (Users and Access
-#                                        › Integrations › App Store Connect API).
-#   APPSTORE_API_ISSUER_ID            - That API key's Issuer ID (same page).
-#   APPSTORE_API_PRIVATE_KEY_BASE64   - The key's .p8 file, base64-encoded
-#                                        (base64 -i AuthKey_XXXX.p8 | pbcopy).
-#   IOS_DIST_CERTIFICATE_BASE64       - Apple Distribution certificate + private key,
-#                                        exported as .p12, base64-encoded.
-#   IOS_DIST_CERTIFICATE_PASSWORD     - The password that .p12 was exported with.
+#   APPLE_TEAM_ID   - Apple Developer Team ID (Membership page).
+#   ASC_KEY_ID      - App Store Connect API key ID (Users and Access › Integrations ›
+#                      App Store Connect API).
+#   ASC_ISSUER_ID   - That API key's Issuer ID (same page).
+#   ASC_KEY_P8      - The key's .p8 file contents, pasted as-is (starting with
+#                      "-----BEGIN PRIVATE KEY-----") — not base64-encoded.
 on:
   workflow_dispatch:
 
@@ -49,48 +47,35 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      # Mirrors GitHub's documented steps for "Installing an Apple certificate on
-      # macOS runners for Xcode development": a throwaway keychain for this job only,
-      # so the distribution certificate never touches the runner's login keychain.
-      - name: Import the distribution certificate into a temporary keychain
-        env:
-          IOS_DIST_CERTIFICATE_BASE64: ${{ secrets.IOS_DIST_CERTIFICATE_BASE64 }}
-          IOS_DIST_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DIST_CERTIFICATE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KEYCHAIN_PATH="$RUNNER_TEMP/ios-signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
-          CERT_PATH="$RUNNER_TEMP/dist_certificate.p12"
-
-          echo -n "$IOS_DIST_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
-
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "$IOS_DIST_CERTIFICATE_PASSWORD" -A \
-            -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | sed 's/"//g')
-
-          rm -f "$CERT_PATH"
-
       - name: Write the App Store Connect API key
         env:
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/private_keys"
-          echo -n "$APPSTORE_API_PRIVATE_KEY_BASE64" | base64 --decode \
-            -o "$RUNNER_TEMP/private_keys/AuthKey_${APPSTORE_API_KEY_ID}.p8"
-          echo "API_KEY_PATH=$RUNNER_TEMP/private_keys/AuthKey_${APPSTORE_API_KEY_ID}.p8" >> "$GITHUB_ENV"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/private_keys/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/private_keys/AuthKey.p8"
+          echo "API_KEY_PATH=$RUNNER_TEMP/private_keys/AuthKey.p8" >> "$GITHUB_ENV"
+
+      # The CI runner starts clean every time, so Xcode's automatic signing mints a new
+      # development certificate on each run. Left alone these pile up until Apple's
+      # issuance cap is hit and the archive step fails, so clean up the ones from past
+      # runs before archiving. Doesn't touch the distribution certificate (cloud-managed
+      # separately). continue-on-error: a revoke failure (e.g. a key without enough
+      # permission) shouldn't block the build.
+      - name: Revoke stale CI development certificates
+        continue-on-error: true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_PATH: ${{ runner.temp }}/private_keys/AuthKey.p8
+        run: python3 .github/scripts/ios-revoke-ci-certs.py
 
       - name: Archive (Release, device)
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         working-directory: ios
         run: |
           xcodebuild archive \
@@ -101,8 +86,8 @@ jobs:
             -archivePath "$RUNNER_TEMP/ytm-rs.xcarchive" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$API_KEY_PATH" \
-            -authenticationKeyID "$APPSTORE_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APPSTORE_API_ISSUER_ID" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             CARGO_BUILD_PROFILE=release \
             CODE_SIGN_STYLE=Automatic \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
@@ -110,8 +95,8 @@ jobs:
       - name: Export and upload to TestFlight
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         working-directory: ios
         run: |
           set -euo pipefail
@@ -138,5 +123,16 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$API_KEY_PATH" \
-            -authenticationKeyID "$APPSTORE_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APPSTORE_API_ISSUER_ID"
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # Clean up whatever development certificate this run's automatic signing minted,
+      # same reasoning as the step before the archive above.
+      - name: Revoke CI development certificates
+        if: always()
+        continue-on-error: true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_PATH: ${{ runner.temp }}/private_keys/AuthKey.p8
+        run: python3 .github/scripts/ios-revoke-ci-certs.py
