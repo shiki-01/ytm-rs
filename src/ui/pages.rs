@@ -3070,6 +3070,12 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
                 app.audio.set_spectrum(app.visualizer);
             }
         });
+        if app.visualizer {
+            divider(ui);
+            setting_row(ui, tr!("settings-visualizer-width"), Some(tr!("settings-visualizer-width-desc")), |ui| {
+                percent_stepper(ui, &mut app.visualizer_width, super::nowplaying::VISUALIZER_WIDTH, tr!("settings-wider"), tr!("settings-narrower"));
+            });
+        }
         divider(ui);
         setting_row(ui, tr!("settings-dim-bright-covers"), Some(tr!("settings-dim-bright-covers-desc")), |ui| {
             toggle(ui, &mut app.dim_bright, tr!("settings-dim-bright-covers"));
