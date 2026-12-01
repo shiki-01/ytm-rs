@@ -34,6 +34,7 @@ mod ratings;
 mod responses;
 mod resume;
 mod row_drag;
+mod safe_area;
 mod seek_wheel;
 mod shell;
 mod shuffle;
@@ -1767,7 +1768,9 @@ impl App {
 
     fn bar_height(&self) -> f32 {
         let c = &self.look().chrome;
-        if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
+        let base = if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height };
+        // The extra room is blank, under the controls: `player_bar` keeps them clear of it.
+        base + safe_area::insets().bottom
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
@@ -2193,7 +2196,10 @@ impl eframe::App for App {
             // The logo's row is 32 points tall.
             // On macOS it starts below the traffic lights, which have the top row to themselves.
             let below = titlebar::below_lights(&ctx) as i8;
-            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
+            let safe = safe_area::insets();
+            // On iOS, the drawer this becomes on a narrow window (below) keeps its own
+            // clear of the notch and the home indicator; so does the fixed column.
+            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below + safe.top as i8, bottom: 16 + safe.bottom as i8 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
             let side_frame = match app_style.sidebar {
                 SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
@@ -2269,7 +2275,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0) + safe.top as i8, bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -2287,8 +2293,8 @@ impl eframe::App for App {
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
                     let row_h = app_style.search_look.height.max(42.0) + 6.0;
-                    let top = if under_top { screen.top() } else { panel.top() + row_h };
-                    let bottom = if under_bar { screen.bottom() } else { panel.bottom() };
+                    let top = if under_top { screen.top() + safe.top } else { panel.top() + row_h };
+                    let bottom = if under_bar { screen.bottom() - safe.bottom } else { panel.bottom() };
                     let page_rect = egui::Rect::from_min_max(egui::pos2(panel.left(), top), egui::pos2(panel.right(), bottom));
                     self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { self.bar_height() } else { 0.0 }];
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));

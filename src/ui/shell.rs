@@ -1695,8 +1695,57 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
     });
 }
 
+/// The player bar's row on a narrow window: the cover, title and artist on the left,
+/// previous/play-pause/next on the right, each a 44×44pt tap target (Apple's HIG
+/// minimum). Everything the wide bar also carries there — shuffle, repeat, dislike, the
+/// speed/volume/output buttons, the time — moves to Now playing: open with a tap
+/// anywhere else on the bar, or a swipe up (already wired above, before this runs).
+fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate::model::Track>, playing: bool) {
+    let cy = row.center().y;
+    // size + 16 (`icon_button`'s own halo) makes the tap target exactly this.
+    const TAP: f32 = 44.0;
+    const ICON: f32 = TAP - 16.0;
+    const GAP: f32 = 2.0;
+    let next_cx = row.right() - TAP / 2.0;
+    let play_cx = next_cx - TAP - GAP;
+    let prev_cx = play_cx - TAP - GAP;
+    let cluster_left = prev_cx - TAP / 2.0;
+    let tap = |ui: &mut Ui, cx: f32, glyph: char, name: &str| -> bool {
+        let r = Rect::from_center_size(pos2(cx, cy), Vec2::splat(TAP));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        icon_button(&mut child, glyph, ICON, name, false).clicked()
+    };
+    if tap(ui, prev_cx, icon::SKIP_BACK, crate::tr!("ui-previous")) {
+        app.prev();
+    }
+    let play_name = if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
+    if tap(ui, play_cx, if playing { icon::PAUSE } else { icon::PLAY }, play_name) {
+        app.toggle();
+    }
+    if tap(ui, next_cx, icon::SKIP_FORWARD, crate::tr!("ui-next")) {
+        app.next();
+    }
+    let Some(t) = track else { return };
+    let art_side = row.height().clamp(32.0, 44.0);
+    let art = Rect::from_center_size(pos2(row.left() + art_side / 2.0, cy), Vec2::splat(art_side));
+    paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
+    let x = art.right() + 10.0;
+    let w = (cluster_left - 12.0 - x).max(10.0);
+    widgets::title_at_elided(ui, pos2(x, cy - 9.0), &t.title, t.explicit, theme::semibold(14.0), theme::text(), w);
+    text_at(ui, pos2(x, cy + 8.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), w);
+    let song_area = Rect::from_min_max(art.left_top(), pos2(x + w, art.bottom()));
+    let resp = ui.interact(song_area, ui.scope_id().with("np-song-narrow"), Sense::click());
+    if resp.clicked() {
+        app.actions.push(Action::OpenNowPlaying(true));
+    }
+}
+
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
-    let full = ui.max_rect();
+    let outer = ui.max_rect();
+    // `bar_height` grew by the home indicator's room, blank under the bar: its fill
+    // (painted over `outer`, by `floating_bar` or the panel behind a docked one) still
+    // reaches the window's edge, but the controls below keep out of it.
+    let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - super::safe_area::insets().bottom));
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
     if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {
@@ -1888,6 +1937,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     let [pad_x, pad_top] = chrome.bar_pad.unwrap_or([16.0, 6.0]);
     let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom()));
+    // Too narrow for the full transport (reported on an iPhone's width): just the song,
+    // play/pause and next, the rest a tap or a swipe up away on Now playing.
+    if sidebar_narrow(ui.ctx()) {
+        return narrow_player_row(app, ui, row, track, playing);
+    }
     let cy = row.center().y;
     let time_under = chrome.time_at == crate::preset::TimeAt::UnderTransport;
     // Stock YouTube Music's order: the transport on the left, the song in the middle.
