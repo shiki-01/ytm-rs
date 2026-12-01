@@ -78,6 +78,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
     dependencies:
       - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
       - sdk: MediaPlayer.framework
       - sdk: WebKit.framework
     preBuildScripts:
