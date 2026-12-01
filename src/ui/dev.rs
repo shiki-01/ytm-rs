@@ -339,7 +339,11 @@ pub(super) fn note_menu(ctx: &egui::Context, which: &'static str, rect: egui::Re
     }
     // The pass it was drawn in, so a stale one from an earlier frame isn't shown as this
     // frame's: while the drawer slides shut both ☰ are drawn, and the last one wins.
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("probe-menu"), (which, rect, ctx.cumulative_pass_nr())));
+    // `cumulative_pass_nr` takes `egui::Context`'s own read lock, so it has to run before
+    // `data_mut` takes the write lock below: calling it from inside that closure deadlocks
+    // (the same `RwLock`, the same thread, already holding the write side).
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("probe-menu"), (which, rect, pass)));
 }
 
 /// Whether the touch probe is on: always under iOS, and on `YTM_TOUCH_PROBE=1` anywhere.
