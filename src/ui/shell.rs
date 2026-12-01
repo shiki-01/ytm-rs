@@ -264,6 +264,50 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
 
 // ------------------------------------------------------------------ sidebar
 
+/// Apple's smallest touch target. The ☰ is drawn smaller than this (40x32, the size the
+/// hover halo fits in), so a finger gets this much of it to aim at.
+const FINGER: f32 = 44.0;
+
+/// `rect` grown to at least [`FINGER`] either way, about its middle.
+fn finger_rect(rect: Rect) -> Rect {
+    Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(FINGER)))
+}
+
+/// A finger that went down and came up inside `rect`, however far it rolled in between.
+///
+/// `egui` only counts a press and a release as a click while the pointer stays within
+/// `InputOptions::max_click_dist` of where it went down: six points, about two
+/// millimetres. A thumb reaching the top of a phone rolls a good deal further than that
+/// as it lifts, and the click is dropped on the floor — the button looks dead, which is
+/// what the ☰ does on an iPhone. For a button a finger has to be able to hit, the
+/// button's own rect is the slop, as UIKit has it: a touch that lands on it and leaves
+/// from it is a tap.
+///
+/// A mouse never sends touches, so this says nothing about one; and a clean tap, which
+/// `egui` calls a click too, lands in the same frame as this, so the two together still
+/// only count once.
+fn tapped(ui: &Ui, id: egui::Id, rect: Rect) -> bool {
+    let key = id.with("finger-down");
+    let mut down: bool = ui.ctx().data(|d| d.get_temp(key).unwrap_or(false));
+    let mut tapped = false;
+    ui.input(|i| {
+        for e in &i.events {
+            let egui::Event::Touch { phase, pos, .. } = e else { continue };
+            match phase {
+                egui::TouchPhase::Start => down = rect.contains(*pos),
+                egui::TouchPhase::Move => {}
+                egui::TouchPhase::End => {
+                    tapped |= down && rect.contains(*pos);
+                    down = false;
+                }
+                egui::TouchPhase::Cancel => down = false,
+            }
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(key, down));
+    tapped
+}
+
 /// ☰, three horizontal lines centred on `center`.
 fn hamburger_glyph(ui: &Ui, center: Pos2, color: Color32) {
     for dy in [-5.5, 0.0, 5.5] {
@@ -285,7 +329,8 @@ fn menu_button(app: &mut App, ui: &mut Ui) {
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
     hamburger_glyph(ui, r.center(), color);
-    if resp.clicked() {
+    super::dev::note_menu(ui.ctx(), "side", r);
+    if resp.clicked() || tapped(ui, resp.id, finger_rect(r)) {
         if narrow {
             app.sidebar_drawer_open = false;
         } else {
@@ -304,7 +349,11 @@ fn drawer_open_button(app: &mut App, ui: &mut Ui) {
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
     hamburger_glyph(ui, r.center(), color);
-    if resp.clicked() {
+    super::dev::note_menu(ui.ctx(), "bar", r);
+    // While the drawer slides shut this button is back in the row, under the drawer's own
+    // ☰, and a finger over both opens it here and closes it there: the drawer's, drawn
+    // after this row, has the last word, so it stays shut, as the click used to do.
+    if resp.clicked() || tapped(ui, resp.id, finger_rect(r)) {
         app.sidebar_drawer_open = true;
     }
 }
@@ -1086,9 +1135,19 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if gap > 0.0 {
             ui.add_space(gap);
         }
+        // A widget drawn only some of the time renumbers every one after it in the row:
+        // `egui` gives each an id counted off from the start of the `Ui`, and the state
+        // that goes with an id (what is pressed, what a release will click, the hover
+        // animations) is kept between frames. So the ☰ opening the drawer would hand its
+        // id to the back arrow the moment the drawer opened — a tap that straddled that
+        // frame would be credited to the wrong button, and the probe's `hit` and `now`
+        // would be two different buttons. Each spot in the row keeps its id either way.
         if sidebar_narrow(ui.ctx()) && !app.sidebar_drawer_open {
             drawer_open_button(app, ui);
             ui.add_space(4.0);
+        } else {
+            // `drawer_open_button`'s one `allocate_exact_size`; `add_space` takes no id.
+            ui.skip_ahead_auto_ids(1);
         }
         if logo_in_bar(tb, is_rail(app), ui.available_width()) {
             ui.add_space(6.0);
@@ -1099,6 +1158,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 app.actions.push(Action::Go(Page::Home));
             }
             ui.add_space(10.0);
+        } else {
+            // The logo's `allocate_ui_with_layout`; the name inside it has its own count,
+            // and `ui.interact` takes an id of its own. The sidebar's ☰ collapses it to a
+            // rail, which is what turns the logo in this row on and off.
+            ui.skip_ahead_auto_ids(1);
         }
         if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
             app.nav_back(ui.ctx());
@@ -2787,7 +2851,75 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed};
+    use egui::{Pos2, Rect, Sense, Vec2, pos2, vec2};
+
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, tapped};
+
+    /// The top bar's buttons keep their ids when the drawer's ☰ comes and goes. `egui`
+    /// counts the ids off from the start of the row, so the ☰'s slot has to be spent
+    /// either way, and the `skip_ahead_auto_ids` in `top_bar` is only right while
+    /// `drawer_open_button` spends exactly one: an `allocate_exact_size`, the `add_space`
+    /// after it none. This pins that, so an id-shifting edit to either fails here rather
+    /// than on a phone.
+    #[test]
+    fn the_rows_ids_stay_put_when_the_menu_button_goes() {
+        let ctx = egui::Context::default();
+        let next = |menu: bool| {
+            let out = std::cell::Cell::new(None);
+            for _ in 0..2 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if menu {
+                                // What `drawer_open_button` does, and the space after it.
+                                ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
+                                ui.add_space(4.0);
+                            } else {
+                                ui.skip_ahead_auto_ids(1);
+                            }
+                            // The back arrow after it.
+                            out.set(Some(ui.allocate_exact_size(Vec2::splat(36.0), Sense::click()).1.id));
+                        });
+                    });
+                })
+                .textures_delta
+                .clear();
+            }
+            out.get().expect("a pass ran")
+        };
+        assert_eq!(next(true), next(false));
+    }
+
+    /// A finger that lands on a button and rolls as it lifts still taps it: `egui` drops
+    /// the click once it has moved six points (`InputOptions::max_click_dist`), which a
+    /// thumb at the top of a phone does every time.
+    #[test]
+    fn a_finger_that_rolls_as_it_lifts_still_taps() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(28.0, 61.0), Vec2::splat(44.0));
+        let touch = |phase, x: f32, y: f32| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: pos2(x, y), force: None };
+        let feed = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), events, ..Default::default() };
+            let out = std::cell::Cell::new(false);
+            ctx.run_ui(raw, |ui| out.set(tapped(ui, egui::Id::unique("a-button"), rect))).textures_delta.clear();
+            out.get()
+        };
+        // Down on it, 30 points down it, up inside it.
+        assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 70.0)]));
+        assert!(!feed(vec![touch(egui::TouchPhase::Move, 46.0, 90.0)]));
+        assert!(feed(vec![touch(egui::TouchPhase::End, 46.0, 100.0)]));
+        // Down on it, up off it: not a tap.
+        assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 70.0)]));
+        assert!(!feed(vec![touch(egui::TouchPhase::End, 46.0, 140.0)]));
+        // Down off it, up on it: not a tap either.
+        assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 200.0)]));
+        assert!(!feed(vec![touch(egui::TouchPhase::End, 46.0, 70.0)]));
+        // Down on it, then the gesture is taken away.
+        assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 70.0)]));
+        assert!(!feed(vec![touch(egui::TouchPhase::Cancel, 46.0, 70.0)]));
+        assert!(!feed(vec![touch(egui::TouchPhase::End, 46.0, 70.0)]));
+    }
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).

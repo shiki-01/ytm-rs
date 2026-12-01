@@ -330,63 +330,123 @@ fn process_memory() -> String {
     if fields.is_empty() { String::new() } else { format!("; {}", fields.join(", ")) }
 }
 
+/// `touch_probe`: where a ☰ was drawn this pass, and which one of the two (`bar` for the
+/// top bar's, `side` for the sidebar's). The probe draws that rect, so a screenshot off a
+/// device shows the button itself next to where the finger landed.
+pub(super) fn note_menu(ctx: &egui::Context, which: &'static str, rect: egui::Rect) {
+    if !probing() {
+        return;
+    }
+    // The pass it was drawn in, so a stale one from an earlier frame isn't shown as this
+    // frame's: while the drawer slides shut both ☰ are drawn, and the last one wins.
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("probe-menu"), (which, rect, ctx.cumulative_pass_nr())));
+}
+
+/// Whether the touch probe is on: always under iOS, and on `YTM_TOUCH_PROBE=1` anywhere.
+fn probing() -> bool {
+    cfg!(target_os = "ios") || dev_var("YTM_TOUCH_PROBE").is_some()
+}
+
+/// A finger, from where it landed to where it last was.
+#[derive(Clone, Copy)]
+struct Tap {
+    /// Where and when it went down.
+    from: egui::Pos2,
+    at: f64,
+    /// Where it last was, and its last phase.
+    to: egui::Pos2,
+    phase: &'static str,
+    /// How long it has been down.
+    secs: f32,
+    /// Whether `egui` would still let a release count as a click: false once the finger
+    /// has rolled further than `InputOptions::max_click_dist` (six points) from `from`,
+    /// or been down longer than `max_click_duration`.
+    click_ok: bool,
+    /// The widget `egui`'s hit test gave it: its id, the rect it used (the previous
+    /// pass's), its interact rect, and where that same widget was drawn in the pass the
+    /// touch arrived in.
+    hit: Option<(egui::Id, egui::Rect, egui::Rect, Option<egui::Rect>)>,
+}
+
 /// Diagnostic overlay for the iOS touch offset (the top bar's buttons answering taps
 /// somewhere other than where they're drawn). Always on under iOS, and on
 /// `YTM_TOUCH_PROBE=1` anywhere, since there's no way to read any of this off a device.
 ///
 /// What it shows, over everything, down the left edge below the top bar:
-/// - `vp`: [`egui::Context::viewport_rect`], the whole window as the app lays itself out.
-/// - `ct`: [`egui::Context::content_rect`], what `egui` considers clear of the notch.
+/// - `vp`: [`egui::Context::viewport_rect`], the whole window as the app lays itself out,
+///   outlined in white: if that outline isn't flush with the screen's edges, what's drawn
+///   and what's touched are in different places, and nothing below here can be trusted.
+/// - `ct`: [`egui::Context::content_rect`], what `egui` considers clear of the notch,
+///   outlined in blue.
 /// - `sa`: the safe area `egui-winit` read from `UIWindow.safeAreaInsets` this frame.
 /// - `ppp`: points to pixels, and `egui`'s own zoom on top of it.
-/// - `tap`: the last touch's raw position, straight off [`egui::Event::Touch`], and phase.
-/// - `hit`: the widget `egui`'s hit test would have clicked there — its id and the rect
+/// - `menu`: where a ☰ was drawn this pass (`note_menu`), outlined in green.
+/// - `tap`: the last touch, from where it landed to where it last was, its phase, how far
+///   it rolled, how long it was down, and whether `egui` would still call a release there
+///   a click. **`click no` on a tap that looks fine is the bug**: the finger rolled more
+///   than six points (`InputOptions::max_click_dist`) and `egui` threw the click away.
+/// - `hit`: the widget `egui`'s hit test would have clicked at `to` — its id and the rect
 ///   it used, which is the rect from the *previous* pass — or `none`.
 /// - `clip`: that widget's interact rect, when the clip rect cut it down.
-/// - `now`: where that same widget is drawn in *this* pass, shown only when it differs
-///   from `hit`: that difference is the paint and the hit test coming apart.
+/// - `now`: where that same widget was drawn in the pass the touch came in, shown only
+///   when it differs from `hit`: that difference is the paint and the hit test coming
+///   apart. Taken then and not now, so a stale touch can't make two different widgets
+///   that happened to share an id look like one that moved.
 /// - `ptr`: the pointer position `egui` is interacting with this frame.
 ///
 /// And, drawn: every interactive rect of the last pass in the top 200 points in magenta
-/// (the top bar's buttons, where taps actually land), a red cross at the last touch, and
-/// the hit widget's rect in yellow. If the magenta boxes sit above the icons they belong
-/// to, the hit test and the paint disagree; if the cross lands away from the finger, the
-/// touch coordinates come in wrong.
+/// (the top bar's buttons, where taps actually land), a red line from where the finger
+/// landed to where it left, and the hit widget's rect in yellow. If the magenta boxes sit
+/// above the icons they belong to, the hit test and the paint disagree; if the line's
+/// start lands away from the finger, the touch coordinates come in wrong.
 pub(super) fn touch_probe(ctx: &egui::Context) {
-    use egui::{Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+    use egui::{Color32, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
     use std::sync::Mutex;
-    if !cfg!(target_os = "ios") && dev_var("YTM_TOUCH_PROBE").is_none() {
+    if !probing() {
         return;
     }
-    // The last touch, kept between frames: where it was, its phase, and the widget the
-    // hit test would have given it (its id, the rect it was drawn at, its interact rect).
-    type Last = Option<(Pos2, &'static str, Option<(egui::Id, Rect, Rect)>)>;
-    static LAST: Mutex<Last> = Mutex::new(None);
-    let touch = ctx.input(|i| {
-        i.events.iter().rev().find_map(|e| match e {
-            egui::Event::Touch { pos, phase, .. } => Some((
-                *pos,
-                match phase {
-                    egui::TouchPhase::Start => "start",
-                    egui::TouchPhase::Move => "move",
-                    egui::TouchPhase::End => "end",
-                    egui::TouchPhase::Cancel => "cancel",
-                },
-            )),
-            _ => None,
-        })
+    // The last touch, kept between frames.
+    static LAST: Mutex<Option<Tap>> = Mutex::new(None);
+    let touches: Vec<(egui::Pos2, &'static str)> = ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Touch { pos, phase, .. } => Some((
+                    *pos,
+                    match phase {
+                        egui::TouchPhase::Start => "start",
+                        egui::TouchPhase::Move => "move",
+                        egui::TouchPhase::End => "end",
+                        egui::TouchPhase::Cancel => "cancel",
+                    },
+                )),
+                _ => None,
+            })
+            .collect()
     });
-    if let Some((pos, phase)) = touch {
-        // This frame's hit test, which ran on the last pass's widget rects: the whole
-        // question is whether those are where the widgets were just drawn.
+    if !touches.is_empty() {
+        let (now, click_ok) = ctx.input(|i| (i.time, i.pointer.could_any_button_be_click()));
+        // This frame's hit test, which ran on the last pass's widget rects, and where that
+        // same widget is in this pass: the whole question is whether those agree.
         let hit = ctx.viewport(|v| v.hits.click.as_ref().map(|w| (w.id, w.rect, w.interact_rect)));
-        *LAST.lock().unwrap() = Some((pos, phase, hit));
+        let hit = hit.map(|(id, rect, clip)| (id, rect, clip, ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect))));
+        let mut last = LAST.lock().unwrap();
+        for (pos, phase) in touches {
+            match (phase, last.as_mut()) {
+                ("start", _) | (_, None) => *last = Some(Tap { from: pos, at: now, to: pos, phase, secs: 0.0, click_ok, hit }),
+                (_, Some(tap)) => *tap = Tap { to: pos, phase, secs: (now - tap.at) as f32, click_ok, hit, ..*tap },
+            }
+        }
     }
     let last = *LAST.lock().unwrap();
     let vp = ctx.viewport_rect();
     let ct = ctx.content_rect();
     let sa = ctx.input(|i| i.safe_area_insets()).0;
     let ptr = ctx.input(|i| i.pointer.interact_pos());
+    let menu: Option<(&'static str, Rect)> = ctx
+        .data(|d| d.get_temp::<(&'static str, Rect, u64)>(egui::Id::unique("probe-menu")))
+        .filter(|(_, _, pass)| *pass == ctx.cumulative_pass_nr())
+        .map(|(which, rect, _)| (which, rect));
     let r = |r: Rect| format!("{:.0},{:.0} {:.0}x{:.0}", r.left(), r.top(), r.width(), r.height());
     let mut text = format!(
         "vp  {}\nct  {}\nsa  t{:.0} b{:.0} l{:.0} r{:.0}\nppp {:.2}  zoom {:.2}",
@@ -399,24 +459,32 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
         ctx.pixels_per_point(),
         ctx.zoom_factor()
     );
+    if let Some((which, rect)) = menu {
+        text += &format!("\nmenu {which} {}", r(rect));
+    }
     match last {
-        Some((pos, phase, hit)) => {
-            text += &format!("\ntap {:.0},{:.0} {phase}", pos.x, pos.y);
-            match hit {
-                Some((id, rect, interact)) => {
+        Some(tap) => {
+            text += &format!(
+                "\ntap {:.0},{:.0} -> {:.0},{:.0} {}\n    rolled {:.0} in {:.2}s, click {}",
+                tap.from.x,
+                tap.from.y,
+                tap.to.x,
+                tap.to.y,
+                tap.phase,
+                tap.from.distance(tap.to),
+                tap.secs,
+                if tap.click_ok { "ok" } else { "NO" }
+            );
+            match tap.hit {
+                Some((id, rect, clip, now)) => {
                     // The id's own `Debug` is as long as its source name: enough of it to
                     // tell the buttons apart, and no wider than a phone.
                     let name: String = format!("{id:?}").chars().take(22).collect();
                     text += &format!("\nhit {name} {}", r(rect));
-                    if interact != rect {
-                        text += &format!("\n    clip {}", r(interact));
+                    if clip != rect {
+                        text += &format!("\n    clip {}", r(clip));
                     }
-                    // Where that same widget has been drawn in *this* pass. The hit test
-                    // runs on the last pass's rects, so if this doesn't match the line
-                    // above, the paint and the hit test are a frame (or more) apart.
-                    if let Some(now) = ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect))
-                        && now != rect
-                    {
+                    if let Some(now) = now.filter(|n| *n != rect) {
                         text += &format!("\n    now  {}", r(now));
                     }
                 }
@@ -431,6 +499,10 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
     };
 
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("touch-probe")));
+    // The window and the notch-free area as the app sees them, against the screen's own
+    // edges: the one check that what's drawn and what's touched share a coordinate space.
+    painter.rect_stroke(vp.shrink(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+    painter.rect_stroke(ct.shrink(0.5), 0.0, Stroke::new(1.0, Color32::from_rgb(80, 160, 255)), StrokeKind::Inside);
     // The hit rects of the last pass, where the top bar is: if these don't sit on the
     // icons, the paint and the hit test have come apart.
     for rect in ctx.interactive_rects_last_pass() {
@@ -438,13 +510,19 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
             painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(255, 0, 200)), StrokeKind::Inside);
         }
     }
-    if let Some((pos, _, hit)) = last {
-        if let Some((_, rect, _)) = hit {
+    if let Some((_, rect)) = menu {
+        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0, 255, 120)), StrokeKind::Outside);
+    }
+    if let Some(tap) = last {
+        if let Some((_, rect, _, _)) = tap.hit {
             painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::YELLOW), StrokeKind::Outside);
         }
         let cross = Stroke::new(1.0, Color32::RED);
-        painter.line_segment([pos - vec2(14.0, 0.0), pos + vec2(14.0, 0.0)], cross);
-        painter.line_segment([pos - vec2(0.0, 14.0), pos + vec2(0.0, 14.0)], cross);
+        // Where it landed, crossed; where it left, ringed; and the roll between them.
+        painter.line_segment([tap.from - vec2(14.0, 0.0), tap.from + vec2(14.0, 0.0)], cross);
+        painter.line_segment([tap.from - vec2(0.0, 14.0), tap.from + vec2(0.0, 14.0)], cross);
+        painter.circle_stroke(tap.to, 8.0, cross);
+        painter.line_segment([tap.from, tap.to], cross);
     }
     // Clear of the top bar it's about, and of the player bar at the bottom.
     let at = pos2(vp.left() + 8.0, vp.top() + 210.0);
