@@ -9,8 +9,9 @@
 //! because tao and winit can't share a process.
 
 use std::path::PathBuf;
+use std::time::Duration;
 #[cfg(not(target_os = "ios"))]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[cfg(not(target_os = "ios"))]
 use tao::event::{Event, StartCause, WindowEvent};
