@@ -1766,11 +1766,13 @@ impl App {
         }
     }
 
-    fn bar_height(&self) -> f32 {
+    /// `ctx` for the screen's safe area: the bar reaches the window's bottom edge, home
+    /// indicator included, and `player_bar` keeps its controls clear of it.
+    fn bar_height(&self, ctx: &egui::Context) -> f32 {
         let c = &self.look().chrome;
         let base = if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height };
         // The extra room is blank, under the controls: `player_bar` keeps them clear of it.
-        base + safe_area::insets().bottom
+        base + safe_area::insets(ctx).bottom
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
@@ -2028,7 +2030,7 @@ impl eframe::App for App {
         if self.window_hidden {
             return;
         }
-        let screen = ctx.content_rect();
+        let screen = ctx.viewport_rect();
 
         self.sync_look();
         let look = self.look();
@@ -2154,7 +2156,7 @@ impl eframe::App for App {
                 f
             };
             egui::Panel::bottom("player").resizable(false)
-                .exact_size(self.bar_height())
+                .exact_size(self.bar_height(&ctx))
                 // Over now playing its fill goes on the bar's own layer, with the rest of it.
                 .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
                 .show_separator_line(false)
@@ -2196,7 +2198,7 @@ impl eframe::App for App {
             // The logo's row is 32 points tall.
             // On macOS it starts below the traffic lights, which have the top row to themselves.
             let below = titlebar::below_lights(&ctx) as i8;
-            let safe = safe_area::insets();
+            let safe = safe_area::insets(&ctx);
             // On iOS, the drawer this becomes on a narrow window (below) keeps its own
             // clear of the notch and the home indicator; so does the fixed column.
             let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below + safe.top as i8, bottom: 16 + safe.bottom as i8 };
@@ -2248,7 +2250,7 @@ impl eframe::App for App {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
+                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height(&ctx)));
                 self.queue_float = Some(r);
                 egui::Area::new(egui::Id::unique("queue-float")).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
@@ -2296,7 +2298,7 @@ impl eframe::App for App {
                     let top = if under_top { screen.top() + safe.top } else { panel.top() + row_h };
                     let bottom = if under_bar { screen.bottom() - safe.bottom } else { panel.bottom() };
                     let page_rect = egui::Rect::from_min_max(egui::pos2(panel.left(), top), egui::pos2(panel.right(), bottom));
-                    self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { self.bar_height() } else { 0.0 }];
+                    self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { self.bar_height(ui.ctx()) } else { 0.0 }];
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));
                     page_ui.set_clip_rect(page_rect);
                     pages::page(self, &mut page_ui, now);
@@ -2332,7 +2334,7 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height(&ctx) };
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         if np > 0.001 {
             theme::set_mode(&ctx, false);

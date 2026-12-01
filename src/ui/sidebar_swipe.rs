@@ -14,7 +14,9 @@ const STEEP: f32 = 1.5;
 /// How long a swipe takes at most, seconds: a finger resting and moving later isn't one.
 const LONGEST: f64 = 1.0;
 /// How close to the screen's left edge a finger has to land to open the drawer from shut.
-const EDGE_ZONE: f32 = 32.0;
+/// A blind grab at an edge with nothing drawn on it lands loosely, so this is Apple's
+/// minimum tap target rather than the thin strip iOS's own edge recognizers use.
+const EDGE_ZONE: f32 = 44.0;
 
 /// A finger over a zone, between frames.
 #[derive(Clone, Copy, Default)]
@@ -59,11 +61,13 @@ impl Swipe {
     }
 }
 
-/// Swipes over `zone` this frame, `key` keeping it apart from other such zones.
-fn feed_zone(ctx: &egui::Context, zone: Rect, key: &str) -> Option<bool> {
+/// Swipes over `zone` this frame, `key` keeping it apart from other such zones. With
+/// `yields`, something else in the zone taking the drag gives up the swipe; without it the
+/// zone keeps the swipe and whatever is under it may scroll as well.
+fn feed_zone(ctx: &egui::Context, zone: Rect, key: &str, yields: bool) -> Option<bool> {
     let id = egui::Id::unique(("sidebar-swipe", key));
     let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
-    let dragging = ctx.dragged_id().is_some();
+    let dragging = yields && ctx.dragged_id().is_some();
     if !events.iter().any(|e| matches!(e, Event::Touch { .. })) && ctx.data(|d| d.get_temp::<Swipe>(id)).is_none_or(|s| s.start.is_none()) {
         // No finger in play: nothing to do (and nothing for a mouse, ever).
         return None;
@@ -80,10 +84,13 @@ fn feed_zone(ctx: &egui::Context, zone: Rect, key: &str) -> Option<bool> {
 pub(super) fn swipe(app: &mut App, ctx: &egui::Context, screen: Rect, drawn: Rect) {
     if !app.sidebar_drawer_open {
         let edge = Rect::from_min_max(screen.min, egui::pos2(screen.left() + EDGE_ZONE, screen.bottom()));
-        if feed_zone(ctx, edge, "edge") == Some(true) {
+        // The edge keeps its swipe: the cards of a horizontal shelf (`widgets::shelf_drag`)
+        // reach almost to it and egui counts a drag-only widget as dragged from the press
+        // itself, which would otherwise take every swipe that landed on one.
+        if feed_zone(ctx, edge, "edge", false) == Some(true) {
             app.sidebar_drawer_open = true;
         }
-    } else if feed_zone(ctx, drawn, "drawer") == Some(false) {
+    } else if feed_zone(ctx, drawn, "drawer", true) == Some(false) {
         app.sidebar_drawer_open = false;
     }
 }

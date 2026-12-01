@@ -282,7 +282,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let accent = app.accent_color();
     widgets::modal_extras(ctx, egui::Id::unique("release-notes"));
     let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-        let w = 540.0_f32.min(ctx.content_rect().width() - 48.0);
+        let w = 540.0_f32.min(ctx.viewport_rect().width() - 48.0);
         ui.set_width(w);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 18 }).show(ui, |ui| {
@@ -310,7 +310,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
             ui.label(egui::RichText::new(sub).font(theme::regular(13.5)).color(theme::text_dim()));
         });
         hline(ui);
-        let max_h = (ctx.content_rect().height() - 330.0).clamp(160.0, 460.0);
+        let max_h = (ctx.viewport_rect().height() - 330.0).clamp(160.0, 460.0);
         egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 18, bottom: 18 }).show(ui, |ui| {
                 match &body {
@@ -366,8 +366,8 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
         app.whats_new = None;
         return;
     }
-    let screen = ctx.content_rect();
-    let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0);
+    let screen = ctx.viewport_rect();
+    let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height(ctx) - 20.0);
     let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
     // A see-through dialog fill needs its frost here too.
     widgets::modal_extras(ctx, egui::Id::unique("whats-new"));

@@ -196,8 +196,8 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
         let ctx = ui.ctx().clone();
         ui.multiply_opacity(fade);
         // Under the card's buttons: the rest of it brings the app up.
-        let bg = ui.interact(ctx.content_rect(), egui::Id::unique("recognize-focus"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let mut out = card(app, ui, ctx.content_rect(), &v, 0.0);
+        let bg = ui.interact(ctx.viewport_rect(), egui::Id::unique("recognize-focus"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let mut out = card(app, ui, ctx.viewport_rect(), &v, 0.0);
         out.focus = bg.clicked();
         out.close |= ctx.input(|i| i.viewport().close_requested());
         out.hovered = ctx.input(|i| i.pointer.hover_pos().is_some());
@@ -212,7 +212,7 @@ pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let Some(v) = view(app) else { return };
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     let fade = opacity(app, ctx);
     let out = egui::Area::new(egui::Id::unique("recognize-card"))
         .order(egui::Order::Foreground)

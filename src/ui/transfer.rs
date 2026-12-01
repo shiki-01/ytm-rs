@@ -1047,7 +1047,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                 ui.add_space(8.0);
                 // A fixed height, the same for every song, so the buttons under the list stay
                 // put; longer lists scroll inside it.
-                let room = (ui.ctx().content_rect().height() - 560.0).clamp(52.0 * 3.5, 52.0 * 8.0);
+                let room = (ui.ctx().viewport_rect().height() - 560.0).clamp(52.0 * 3.5, 52.0 * 8.0);
                 egui::ScrollArea::vertical()
                     .id_salt(("xfer-cands", at))
                     .auto_shrink([false, false])

@@ -1342,7 +1342,7 @@ impl View {
             self.glow.lines.clear();
         }
         self.atlas_fill = fill;
-        let (viewport, viewport_h) = (ctx.content_rect().width(), ctx.content_rect().height());
+        let (viewport, viewport_h) = (ctx.viewport_rect().width(), ctx.viewport_rect().height());
         let cfg_key = CfgKey {
             style: std::ptr::from_ref(f.style) as usize,
             accent: f.accent,

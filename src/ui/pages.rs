@@ -4099,7 +4099,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         widgets::menu_body(ui, width);
         // As tall as what's in it: it scrolls only past what the window has room for.
-        let room = ui.ctx().content_rect().height() - 140.0;
+        let room = ui.ctx().viewport_rect().height() - 140.0;
         dropdown_list(ui, room.max(200.0), |ui| {
             super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);

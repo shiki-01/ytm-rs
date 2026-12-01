@@ -298,7 +298,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     let unlike_target = egui::Id::unique((app.playing_id(), app.generation));
     let p = &mut app.palette;
     let (up, down, enter, esc, enter_started) = std::mem::take(&mut p.keys);
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     widgets::modal_extras(ctx, id());
     let area = egui::Modal::default_area(id()).anchor(Align2::CENTER_TOP, vec2(0.0, (screen.height() * 0.12).max(24.0)));
     let modal = egui::Modal::new(id()).area(area).frame(notes::surface()).backdrop_color(theme::shade(0.45)).show(ctx, |ui| {

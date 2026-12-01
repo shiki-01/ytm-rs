@@ -178,8 +178,6 @@ pub fn boot() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("YT Music")
         .with_app_id("ytm-rs")
-        .with_inner_size(DEFAULT_SIZE)
-        .with_min_inner_size(MIN_SIZE)
         // Windows, and Linux where the desktop draws none: the app draws its own title
         // bar (see `ui::titlebar`).
         .with_decorations(!ui::custom_titlebar())
@@ -189,6 +187,16 @@ pub fn boot() -> eframe::Result {
         .with_titlebar_shown(!ui::titlebar_inset())
         .with_title_shown(!ui::titlebar_inset())
         .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
+    // A size only where the window manager gives one. iOS has a single window, the screen,
+    // and winit's iOS backend takes `inner_size` literally: `Window::new` in
+    // `vendor/winit/src/platform_impl/ios/window.rs` builds the `UIWindow` and its view at
+    // exactly that rect, so a desktop default makes them 1200×780 points on a phone and
+    // leaves UIKit to resize them a frame or two later — a transient `winit` then reports
+    // as the window's real size. Asking for nothing starts at the screen's own bounds.
+    #[cfg(not(target_os = "ios"))]
+    {
+        viewport = viewport.with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE);
+    }
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
     }

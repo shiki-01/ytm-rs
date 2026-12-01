@@ -425,7 +425,7 @@ fn dragged_w(app: &App) -> Option<f32> {
 pub fn sidebar_w(app: &App, ctx: &egui::Context) -> f32 {
     // A dragged width leaves the page its room in this window, beside Up next's least
     // width while that's docked (the same room a dragged Up next leaves it).
-    let window = ctx.content_rect().width();
+    let window = ctx.viewport_rect().width();
     // As far as it's slid out, so the sidebar gives back its room as Up next goes.
     let q = theme::anim_bool(ctx, "queue-drawer", app.queue_open && !app.np_open, 0.25).min(1.0);
     let queue = if window >= 1000.0 { QUEUE_W.0 * q } else { 0.0 };
@@ -476,7 +476,7 @@ pub const NARROW_W: f32 = 600.0;
 /// Whether the window is narrow enough for the sidebar to be a drawer (see
 /// [`sidebar_drawer`]) instead of the wide window's fixed, rail-collapsible column.
 pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
-    ctx.content_rect().width() < NARROW_W
+    ctx.viewport_rect().width() < NARROW_W
 }
 
 /// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
@@ -859,7 +859,7 @@ const DRAWER_SCRIM: f32 = 0.45;
 pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
     let open = app.sidebar_drawer_open;
     let t = ctx.animate_bool_with_time(egui::Id::unique("sidebar-drawer-open"), open, 0.28 * theme::speed());
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     let w = sidebar_w(app, ctx).min((screen.width() - 24.0).max(0.0));
     // Fully open, for the swipe-to-close zone: swiping left closes it well before it's
     // slid all the way back out, so this doesn't need to track `t`.
@@ -1044,7 +1044,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     let glass = app.look().app.glass.top_bar.filter(|_| !theme::light());
     if tb.capsule_px.is_none() && (tb.band.is_some() || glass.is_some()) && !theme::light() {
         let r = ui.max_rect();
-        let screen = ui.ctx().content_rect();
+        let screen = ui.ctx().viewport_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
         let band = Rect::from_min_max(pos2(r.left() - 28.0, screen.top()), pos2(r.right(), r.top() + px));
         let on = if tb.band_on_scroll { (app.page_scrolled / 40.0).clamp(0.0, 1.0) } else { 1.0 };
@@ -1356,7 +1356,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                     }
                     // No taller than the room under the box: kept inside the window, a taller
                     // list would be pushed up over the box, hiding what's typed. The rest scrolls.
-                    let room = (ctx.content_rect().bottom() - rect.bottom() - gap - 20.0).max(80.0);
+                    let room = (ctx.viewport_rect().bottom() - rect.bottom() - gap - 20.0).max(80.0);
                     // The area is only as tall as last frame (at first egui's default 400): let it grow.
                     ui.set_max_height(room);
                     // The row picked with the arrow keys scrolls into view, once each time it
@@ -1745,7 +1745,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // `bar_height` grew by the home indicator's room, blank under the bar: its fill
     // (painted over `outer`, by `floating_bar` or the panel behind a docked one) still
     // reaches the window's edge, but the controls below keep out of it.
-    let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - super::safe_area::insets().bottom));
+    let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - super::safe_area::insets(ui.ctx()).bottom));
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
     if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {
@@ -1804,7 +1804,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         && let Some(bg) = app.bg.as_ref()
     {
         let b = &look.background;
-        let screen = ui.ctx().content_rect();
+        let screen = ui.ctx().viewport_rect();
         bg.paint(&ui.painter().with_clip_rect(full), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: chrome.bar_cover_alpha, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
     }
 
@@ -2729,7 +2729,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     // With animations off it's there from its first frame, not a frame later.
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     let mut clicked = false;
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)

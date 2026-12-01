@@ -212,7 +212,7 @@ fn notch_body(ctx: &egui::Context, side: Side, end: f32, start: f32) -> Option<R
     if !notch_shown(ctx) {
         return None;
     }
-    let s = ctx.content_rect();
+    let s = ctx.viewport_rect();
     let px = 1.0 / ctx.pixels_per_point();
     // On whole pixels: its straight edges stay sharp, and meet the curve without a seam.
     let snap = |x: f32| (x / px).round() * px;
@@ -256,7 +256,7 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
     if !notch_shown(ctx) {
         return None;
     }
-    let s = ctx.content_rect();
+    let s = ctx.viewport_rect();
     let mut t = taken(ctx);
     let (x0, x1, layout) = match side {
         Side::End => {
@@ -292,7 +292,7 @@ pub fn notch_shown(ctx: &egui::Context) -> bool {
 /// The classic window buttons' corner, the title bar's full height.
 fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
     (custom() && shown(ctx)).then(|| {
-        let screen = ctx.content_rect();
+        let screen = ctx.viewport_rect();
         Rect::from_min_size(pos2(screen.right() - 3.0 * CLASSIC_BUTTON_W, screen.top()), vec2(3.0 * CLASSIC_BUTTON_W, HEIGHT))
     })
 }
@@ -388,7 +388,7 @@ pub fn right_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
 /// macOS: the traffic lights' corner, at the window's top left, which what's drawn
 /// there stays clear of. None in full screen, which has none.
 pub fn lights_rect(ctx: &egui::Context) -> Option<Rect> {
-    (inset() && shown(ctx)).then(|| Rect::from_min_size(ctx.content_rect().min, vec2(LIGHTS_W, HEIGHT)))
+    (inset() && shown(ctx)).then(|| Rect::from_min_size(ctx.viewport_rect().min, vec2(LIGHTS_W, HEIGHT)))
 }
 
 /// The space to leave at the left of a row along the top: `normal`, or past the traffic
@@ -533,7 +533,7 @@ pub fn window_buttons(ctx: &egui::Context) {
     let Some(body) = notch_body(ctx, Side::End, t.end, 0.0) else { return };
     let start = notch_body(ctx, Side::Start, 0.0, t.start);
     let max = maximized(ctx);
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     // The layer is this area's, so what pages put in the notch (just above it) moves with it.
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
@@ -578,10 +578,10 @@ fn classic_buttons(ctx: &egui::Context) {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, HEIGHT));
             // Close reaches the window's right edge, so the pointer thrown into the corner
             // while maximized still clicks it.
-            let hit = if kind == Kind::Close { r.with_max_x(ctx.content_rect().right()) } else { r };
+            let hit = if kind == Kind::Close { r.with_max_x(ctx.viewport_rect().right()) } else { r };
             // Not the notch's ids: a click held through the switch mustn't land on what's under it now.
             let resp = super::widgets::named(ui.interact(hit, Id::unique(("classic-window-button", i)), Sense::click()), name);
-            let top = ctx.content_rect().top() + if max { 0.0 } else { EDGE };
+            let top = ctx.viewport_rect().top() + if max { 0.0 } else { EDGE };
             let snap = if kind.maximizes() { snap(ui, r.with_min_y(top)) } else { Snap::default() };
             paint_button(ui, r, kind, &resp, snap, true);
             if resp.has_focus() {
@@ -715,7 +715,7 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
     if !custom() || !shown(ctx) || maximized(ctx) {
         return;
     }
-    let s = ctx.content_rect();
+    let s = ctx.viewport_rect();
     let (l, r, t, b) = (s.left(), s.right(), s.top(), s.bottom());
     let edges = [
         (Rect::from_min_max(pos2(l + CORNER, t), pos2(r - CORNER, t + EDGE)), ResizeDirection::North, CursorIcon::ResizeNorth),

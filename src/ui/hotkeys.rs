@@ -143,7 +143,7 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     let error = app.hotkeys.capture.as_ref().and_then(|c| c.error.clone());
     let mut cancelled = false;
     egui::Modal::new(egui::Id::unique("hotkey-capture")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-        ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
+        ui.set_width(400.0_f32.min(ctx.viewport_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             ui.label(egui::RichText::new(cmd.label()).font(theme::bold(22.0)).color(theme::text()));

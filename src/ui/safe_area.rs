@@ -1,25 +1,26 @@
 //! Room to leave clear of the notch/Dynamic Island, the status bar and the home
-//! indicator on iOS. `winit`'s iOS backend never queries `UIView.safeAreaInsets` (see
-//! `safe_area` in `vendor/winit/src/platform_impl/ios/app_state.rs`, which only checks
-//! whether the OS *has* that API, not what it returns), and neither `eframe` nor `egui`
-//! surface it either. Reading the real value would need the `UIView` behind the window,
-//! which isn't exposed up here, so this is a fixed-size stand-in sized to a typical
-//! modern iPhone, applied on iOS only. Desktop platforms have no safe area, so every
-//! field is zero there and nothing on them shifts.
+//! indicator on iOS. `egui-winit` reads `UIWindow.safeAreaInsets` itself on iOS (see
+//! `safe_area.rs` in the `egui-winit` crate) and hands it to `egui` as
+//! `RawInput::safe_area_insets`, which is what this reports. Nothing sets it on the
+//! desktop platforms, where it stays zero and nothing shifts.
+//!
+//! `egui` subtracts the same insets from [`egui::Context::content_rect`]. The app takes
+//! [`egui::Context::viewport_rect`] — the whole window, notch included — as "the screen"
+//! and keeps its *contents* clear itself (the top bar, the player bar and the sidebar
+//! drawer each add the room below), so that it still paints its background and takes
+//! touches over the full surface. Using `content_rect` for that instead left the strip
+//! behind the island unpainted and outside every clip rect, and added the room twice.
+
+/// What `egui` reports as covered, as the app uses it: only the top and the bottom, since
+/// an iPhone held upright has nothing at its sides.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Insets {
     pub top: f32,
     pub bottom: f32,
 }
 
-/// iPhones with a notch or Dynamic Island: a status bar plus the cutout, and the home
-/// indicator's bar at the bottom.
-#[cfg(target_os = "ios")]
-pub fn insets() -> Insets {
-    Insets { top: 54.0, bottom: 20.0 }
-}
-
-#[cfg(not(target_os = "ios"))]
-pub fn insets() -> Insets {
-    Insets::default()
+/// The screen's safe area, this frame. Zero wherever the platform reports none.
+pub fn insets(ctx: &egui::Context) -> Insets {
+    let m = ctx.input(|i| i.safe_area_insets()).0;
+    Insets { top: m.top, bottom: m.bottom }
 }

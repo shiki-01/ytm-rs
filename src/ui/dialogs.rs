@@ -93,7 +93,7 @@ impl App {
         // The same modal card as "Delete playlist?" and the update dialog.
         widgets::modal_extras(ctx, modal_id);
         let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+            ui.set_width(440.0_f32.min(ctx.viewport_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
@@ -240,7 +240,7 @@ impl App {
         let id = egui::Id::unique("backup-stream-dialog");
         widgets::modal_extras(ctx, id);
         let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-            ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
+            ui.set_width(400.0_f32.min(ctx.viewport_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
                 ui.add_space(10.0);
@@ -540,7 +540,7 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
     let mut answer = None;
     widgets::modal_extras(ctx, egui::Id::unique("confirm-delete"));
     let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
-        ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
+        ui.set_width(400.0_f32.min(ctx.viewport_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));

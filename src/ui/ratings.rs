@@ -243,7 +243,7 @@ pub(super) fn unlike_hint(ui: &Ui, response: &Response) {
     let layer = LayerId::new(Order::Tooltip, response.id.with("unlike-hint"));
     let painter = ctx.layer_painter(layer);
     let anchor = ctx.layer_transform_to_global(response.layer_id).map_or(response.rect, |transform| transform * response.rect);
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     let text = theme::text();
     let g = painter.layout_no_wrap(crate::tr!("settings-ratings-hold-to-remove").to_owned(), theme::semibold(12.0), text);
     let size = g.size() + vec2(16.0, 8.0);

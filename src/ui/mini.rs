@@ -364,7 +364,7 @@ impl Place {
     /// where their windows are (nor lets them move them): there only the size counts.
     fn current(ctx: &egui::Context) -> Option<Place> {
         let ppp = ctx.pixels_per_point();
-        let size = ctx.content_rect().size();
+        let size = ctx.viewport_rect().size();
         let zoom = ctx.zoom_factor();
         ctx.input(|i| {
             let vp = i.viewport();
@@ -621,7 +621,7 @@ impl Mini {
             (self.shaped, self.sized, self.asked_from) = (None, None, None);
             return;
         };
-        let size = ctx.content_rect().size();
+        let size = ctx.viewport_rect().size();
         if (size.x / ratio - size.y).abs() < 1.5 {
             (self.shaped, self.asked_from) = (Some(size), None);
             return;
@@ -661,7 +661,7 @@ impl Mini {
         if self.switch.is_some() {
             return;
         }
-        let shape = Some(region(rect.translate(-ctx.content_rect().min.to_vec2()), radius, ctx.pixels_per_point()));
+        let shape = Some(region(rect.translate(-ctx.viewport_rect().min.to_vec2()), radius, ctx.pixels_per_point()));
         if self.shape != shape {
             self.shape = shape;
             crate::fullscreen::set_window_shape(shape);
@@ -795,7 +795,7 @@ impl Mini {
     /// The old layout stays until the window starts changing size.
     pub fn layout(&self, ctx: &egui::Context) -> Layout {
         match &self.switch {
-            Some(sw) if (ctx.content_rect().size() - sw.from).length() > 1.0 => Layout::Blank,
+            Some(sw) if (ctx.viewport_rect().size() - sw.from).length() > 1.0 => Layout::Blank,
             _ if self.on => Layout::Mini,
             _ => Layout::Full,
         }
@@ -823,7 +823,7 @@ impl Mini {
         }
         ctx.request_repaint();
         let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("mini-fade"));
-        ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
+        ctx.layer_painter(layer).rect_filled(ctx.viewport_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
     }
 
     /// Switch to the strip or back. The full window leaves full screen first (the caller's).
@@ -846,7 +846,7 @@ impl Mini {
                 step = Step::Unmaximize;
             }
         }
-        self.switch = Some(Switch { to_mini, step, since: now, from: ctx.content_rect().size() });
+        self.switch = Some(Switch { to_mini, step, since: now, from: ctx.viewport_rect().size() });
         ctx.request_repaint();
     }
 
@@ -904,7 +904,7 @@ impl Mini {
             }),
             Step::Settle(size) => {
                 let done = match size {
-                    Some(size) => (ctx.content_rect().size() - size).length() < 2.0,
+                    Some(size) => (ctx.viewport_rect().size() - size).length() < 2.0,
                     None => ctx.input(|i| i.viewport().maximized == Some(true)),
                 };
                 if done || waited > 0.4 {
@@ -1043,7 +1043,7 @@ impl Mini {
 /// line along the bottom, and pin / full window / close at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
-    let r = ctx.content_rect();
+    let r = ctx.viewport_rect();
     // Its background moves the window; a double-click goes back to the full window.
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
@@ -1221,7 +1221,7 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 /// full window. The card grows out of it with more of the song and its controls.
 pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
-    let r = ctx.content_rect();
+    let r = ctx.viewport_rect();
     if app.mini.card && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.mini.set_card(&ctx, false);
     }
@@ -2090,7 +2090,7 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
 /// at the top right, and a seek line. Drag to move, double-click for the full window.
 pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
-    let r = ctx.content_rect();
+    let r = ctx.viewport_rect();
     if titlebar::drag_strip(ui, r, "pip").double_clicked() {
         app.actions.push(Action::Mini(false));
     }

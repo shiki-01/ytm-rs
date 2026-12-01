@@ -37,13 +37,13 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         }
         return;
     }
-    let screen = ctx.content_rect();
+    let screen = ctx.viewport_rect();
     // One sheet the size of the window, coming up from its bottom edge. The player bar
     // stays over it (on its own layer, above this one), so it slides up behind the bar,
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
+    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height(ctx) };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
@@ -249,7 +249,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     let bars = app.audio.status.spectrum();
     // On the content's bottom edge: the player bar covers the backdrop below it.
-    let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height() };
+    let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height(painter.ctx()) };
     let n = bars.len().max(1) as f32;
     // 本数を増やしても棒と隙間の比は保つ: 隙間は棒1本分の幅の 2 割まで、最大 4 px。
     let gap = (rect.width() / n * 0.2).min(4.0);
@@ -340,7 +340,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
     }
     if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
-        fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
+        fullscreen_progress(app, ui, ui.ctx().viewport_rect(), look.now_playing.fullscreen_progress_px);
     }
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
@@ -633,7 +633,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     }
     let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now);
     let ppp = ui.ctx().pixels_per_point();
-    let window_w = ui.ctx().content_rect().width();
+    let window_w = ui.ctx().viewport_rect().width();
     // The cover gliding between its two places (wide layouts): a gentle S-curve.
     let glide = p * p * (3.0 - 2.0 * p);
     let portrait = portrait_layout(ui.ctx(), content);
@@ -1203,7 +1203,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let look = app.look();
     let cs = &look.cover;
     let np = &look.now_playing;
-    let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().content_rect().width()), |(s, _)| s);
+    let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().viewport_rect().width()), |(s, _)| s);
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
     // Opening now playing, the cover grows into place.
     let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open, cs.open_secs) } else { 1.0 };
@@ -1227,7 +1227,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
     }
-    let window_h = ui.ctx().content_rect().height();
+    let window_h = ui.ctx().viewport_rect().height();
     let [pad_x, pad_y] = fs.padding.unwrap_or(cs.padding);
     let shift = (vec2(cs.offset_vh[0], cs.offset_vh[1]) * window_h + vec2(pad_x, pad_y)) * free;
     let center_y = col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free;
