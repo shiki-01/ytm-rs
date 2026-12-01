@@ -4,25 +4,46 @@
 //! The audio engine stays the clock: a thread here fetches one fragment at a time from
 //! where the song is, decodes it, and keeps a few frames ready. The UI takes whichever frame
 //! is due. Nothing runs unless the listener turned video on.
+//!
+//! None of this builds for iOS: `openh264` is a `cfg(not(target_os = "ios"))` dependency
+//! (Cargo.toml), so every bit of this file that touches it is gated the same way. What
+//! stays unconditional is the generic MP4 box parsing (`be32`/`be64`/`boxes`/`find`), which
+//! `src/stream.rs` and `src/m4a.rs` (audio, not video) need on every platform, plus
+//! [`Frame`] and the public [`Player`]/[`Loop`]/[`GLOW_SIZE`]/[`glow_colors`]/[`content_uv`]
+//! surface the UI calls — on iOS these are no-op stubs with the same signatures, so
+//! `src/ui/{mod,nowplaying,responses}.rs` need no `#[cfg]` of their own.
 
+use std::sync::Arc;
+
+#[cfg(not(target_os = "ios"))]
 use std::cell::RefCell;
+#[cfg(not(target_os = "ios"))]
 use std::collections::{BinaryHeap, VecDeque};
+#[cfg(not(target_os = "ios"))]
+use std::sync::Mutex;
+#[cfg(not(target_os = "ios"))]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "ios"))]
 use std::time::Duration;
 
+#[cfg(not(target_os = "ios"))]
 use openh264::OpenH264API;
+#[cfg(not(target_os = "ios"))]
 use openh264::decoder::{Decoder, DecoderConfig, Flush};
+#[cfg(not(target_os = "ios"))]
 use openh264::formats::YUVSource;
 
 use crate::audio::AudioStatus;
 use crate::innertube::VideoStream;
 
 /// Frames kept ready: under half a second, about 30 MB at 720p.
+#[cfg(not(target_os = "ios"))]
 const READY: usize = 12;
 /// Decoded this far behind the clock, a frame isn't worth converting: it would never show.
+#[cfg(not(target_os = "ios"))]
 const LATE: f64 = 0.05;
 /// The clock this far before what's waiting to show is a seek back.
+#[cfg(not(target_os = "ios"))]
 const SEEK_BACK: f64 = 0.5;
 
 // ---------------------------------------------------------------------------- MP4
@@ -55,6 +76,7 @@ pub(crate) fn find<'a>(b: &'a [u8], path: &[&str]) -> Option<&'a [u8]> {
 }
 
 /// What the start of the file says about all of it.
+#[cfg(not(target_os = "ios"))]
 #[derive(Debug, PartialEq)]
 pub struct Track {
     /// The decoder's setup, as length-prefixed-free NAL units with start codes.
@@ -71,6 +93,7 @@ pub struct Track {
 /// How a picture's numbers turn into colours, as its stream's header says: the range black
 /// and white are at, and the matrix. A stream that doesn't say gets YouTube's own: TV range
 /// (black at 16, white at 235) and BT.709, which its H.264 is at every size.
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Colors {
     full_range: bool,
@@ -80,6 +103,7 @@ struct Colors {
 
 /// [`Colors`] as sums, in 65536ths: light from `y` less `black`, red from v, green from both,
 /// blue from u.
+#[cfg(not(target_os = "ios"))]
 struct ToRgb {
     black: i32,
     y: i32,
@@ -89,6 +113,7 @@ struct ToRgb {
     bu: i32,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Colors {
     fn to_rgb(self) -> ToRgb {
         let (kr, kb) = if self.bt601 { (0.299, 0.114) } else { (0.2126, 0.0722) };
@@ -100,6 +125,7 @@ impl Colors {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 impl ToRgb {
     #[inline]
     fn rgb(&self, y: i32, u: u8, v: u8) -> egui::Color32 {
@@ -112,6 +138,7 @@ impl ToRgb {
 
 /// What a sequence parameter set (an SPS NAL unit, header byte and all) says of colours, from
 /// its video usability information; `None` if it's cut short.
+#[cfg(not(target_os = "ios"))]
 fn sps_colors(nal: &[u8]) -> Option<Colors> {
     if nal.first()? & 0x1f != 7 {
         return None;
@@ -206,11 +233,13 @@ fn sps_colors(nal: &[u8]) -> Option<Colors> {
 }
 
 /// Reads an SPS bit by bit.
+#[cfg(not(target_os = "ios"))]
 struct Bits<'a> {
     b: &'a [u8],
     at: usize,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Bits<'_> {
     fn bit(&mut self) -> Option<u32> {
         let byte = *self.b.get(self.at / 8)?;
@@ -241,6 +270,7 @@ impl Bits<'_> {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn parse_track(moov: &[u8]) -> Option<Track> {
     let mdia = ["trak", "mdia"];
     let mdhd = find(moov, &[mdia[0], mdia[1], "mdhd"])?;
@@ -273,6 +303,7 @@ fn parse_track(moov: &[u8]) -> Option<Track> {
 }
 
 /// One piece of the file, from its index.
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fragment {
     offset: u64,
@@ -282,6 +313,7 @@ pub struct Fragment {
 }
 
 /// The `sidx` box's fragments. `after`: the byte right after the box, where offsets count from.
+#[cfg(not(target_os = "ios"))]
 fn parse_index(sidx: &[u8], after: u64) -> Option<Vec<Fragment>> {
     let v1 = *sidx.first()? == 1;
     let timescale = be32(sidx, 8)? as f64;
@@ -301,11 +333,13 @@ fn parse_index(sidx: &[u8], after: u64) -> Option<Vec<Fragment>> {
 }
 
 /// The fragment holding `secs`.
+#[cfg(not(target_os = "ios"))]
 fn fragment_at(fragments: &[Fragment], secs: f64) -> usize {
     fragments.partition_point(|f| f.start <= secs).saturating_sub(1)
 }
 
 /// A frame's bytes in the fragment, and when it shows.
+#[cfg(not(target_os = "ios"))]
 #[derive(Debug, PartialEq)]
 struct Sample {
     at: usize,
@@ -315,6 +349,7 @@ struct Sample {
 }
 
 /// The samples of a whole fragment (`moof` and `mdat` pairs), in decode order.
+#[cfg(not(target_os = "ios"))]
 fn parse_fragment(b: &[u8], track: &Track) -> Vec<Sample> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -330,6 +365,7 @@ fn parse_fragment(b: &[u8], track: &Track) -> Vec<Sample> {
     out
 }
 
+#[cfg(not(target_os = "ios"))]
 fn parse_moof(moof: &[u8], moof_at: usize, track: &Track, out: &mut Vec<Sample>) -> Option<()> {
     let traf = find(moof, &["traf"])?;
     let tfhd = find(traf, &["tfhd"])?;
@@ -397,6 +433,7 @@ fn parse_moof(moof: &[u8], moof_at: usize, track: &Track, out: &mut Vec<Sample>)
 }
 
 /// A sample's length-prefixed NAL units with start codes, as the decoder takes them.
+#[cfg(not(target_os = "ios"))]
 fn annex_b(sample: &[u8], nal_len: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(sample.len() + 16);
     let mut i = 0;
@@ -422,6 +459,7 @@ pub struct Frame {
 pub const GLOW_SIZE: [usize; 2] = [32, 18];
 
 /// The frame's colours at [`GLOW_SIZE`], as averages of a few pixels from each block.
+#[cfg(not(target_os = "ios"))]
 pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
     let ([w, h], [gw, gh]) = (frame.size, GLOW_SIZE);
     let mut out = Vec::with_capacity(gw * gh);
@@ -444,10 +482,17 @@ pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
     out
 }
 
+/// No video on iOS (see the module doc): nothing to average, so the glow stays off.
+#[cfg(target_os = "ios")]
+pub fn glow_colors(_frame: &egui::ColorImage) -> Vec<[f32; 3]> {
+    vec![[0.0; 3]; GLOW_SIZE[0] * GLOW_SIZE[1]]
+}
+
 /// The part of a frame inside black bars that came with the video (a 4:3 video sent as 16:9,
 /// a film letterboxed in it), as a fraction of the frame. `None` when the frame is too dark
 /// at its edges to tell. Bars count only as wide on both sides, so a dark scene at one edge
 /// doesn't crop the picture.
+#[cfg(not(target_os = "ios"))]
 pub fn content_uv(frame: &egui::ColorImage) -> Option<egui::Rect> {
     let [w, h] = frame.size;
     if w < 32 || h < 32 || frame.pixels.len() < w * h {
@@ -477,6 +522,13 @@ pub fn content_uv(frame: &egui::ColorImage) -> Option<egui::Rect> {
     ))
 }
 
+/// No video on iOS (see the module doc): never anything to crop.
+#[cfg(target_os = "ios")]
+pub fn content_uv(_frame: &egui::ColorImage) -> Option<egui::Rect> {
+    None
+}
+
+#[cfg(not(target_os = "ios"))]
 #[derive(Default)]
 struct Shared {
     frames: Mutex<VecDeque<Frame>>,
@@ -485,12 +537,21 @@ struct Shared {
 }
 
 /// A video being decoded along with the audio. Stops when dropped.
+#[cfg(not(target_os = "ios"))]
 pub struct Player {
     shared: Arc<Shared>,
     status: Arc<AudioStatus>,
     height: u32,
 }
 
+/// No video on iOS (see the module doc): a stub with [`Player`]'s desktop signature, so
+/// `src/ui/{mod,nowplaying,responses}.rs` need no `#[cfg]` of their own. It never plays
+/// anything: `failed()` is always true, so callers fall back the same way they would for a
+/// real player that couldn't start.
+#[cfg(target_os = "ios")]
+pub struct Player;
+
+#[cfg(not(target_os = "ios"))]
 impl Player {
     pub fn start(stream: VideoStream, http: reqwest::Client, status: Arc<AudioStatus>) -> Self {
         let height = stream.height;
@@ -530,12 +591,33 @@ impl Player {
     }
 }
 
+#[cfg(target_os = "ios")]
+impl Player {
+    pub fn start(_stream: VideoStream, _http: reqwest::Client, _status: Arc<AudioStatus>) -> Self {
+        Self
+    }
+
+    pub fn height(&self) -> u32 {
+        0
+    }
+
+    pub fn take_due(&self) -> Option<Frame> {
+        None
+    }
+
+    pub fn failed(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
 impl Drop for Player {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn new_decoder(track: &Track) -> anyhow::Result<Decoder> {
     // YouTube's H.264 has B-frames: flushing after every sample runs the decoder out of
     // picture buffers within a few frames.
@@ -548,14 +630,18 @@ fn new_decoder(track: &Track) -> anyhow::Result<Decoder> {
 }
 
 /// Times as sorted on the way out of the decoder, which returns frames in display order.
+#[cfg(not(target_os = "ios"))]
 #[derive(PartialEq)]
 struct Pts(f64);
+#[cfg(not(target_os = "ios"))]
 impl Eq for Pts {}
+#[cfg(not(target_os = "ios"))]
 impl PartialOrd for Pts {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
+#[cfg(not(target_os = "ios"))]
 impl Ord for Pts {
     // Smallest first out of the heap.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -565,6 +651,7 @@ impl Ord for Pts {
 
 /// The picture in `colors`. Not openh264's own `write_rgba8`, which takes every stream for
 /// full range and BT.601: on YouTube's that lifts black to grey.
+#[cfg(not(target_os = "ios"))]
 fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorImage {
     let (w, h) = yuv.dimensions();
     let (ys, us, vs) = yuv.strides();
@@ -578,6 +665,7 @@ fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorI
     egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     // One for all of the video's requests: once on the second host, each goes there.
@@ -677,6 +765,7 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
 /// Where to start decoding over when the clock has jumped: back before what's waiting to
 /// show, or on past the fragment being decoded, `current` (decoding the rest of it would
 /// only make pictures too late to show, and each fragment starts with one of its own).
+#[cfg(not(target_os = "ios"))]
 fn seek_target(fragments: &[Fragment], current: usize, clock: f64, showing_from: f64) -> Option<usize> {
     let at = fragment_at(fragments, clock);
     (clock < showing_from - SEEK_BACK || (at > current && current < fragments.len())).then_some(at)
@@ -684,6 +773,7 @@ fn seek_target(fragments: &[Fragment], current: usize, clock: f64, showing_from:
 
 /// Whether nothing is decoded from this sample's picture (`nal_ref_idc` 0 on all of its
 /// slices): it can be left out when it wouldn't show anyway.
+#[cfg(not(target_os = "ios"))]
 fn disposable(sample: &[u8], nal_len: usize) -> bool {
     let (mut i, mut slices) = (0, 0);
     while i + nal_len <= sample.len() {
@@ -705,6 +795,7 @@ fn disposable(sample: &[u8], nal_len: usize) -> bool {
 /// A range of the video, read as it arrives. One that breaks off goes on from where it got
 /// to, three times. A host that can't be reached or answers nothing passes it to the
 /// second host the URL names, as the audio does (#372).
+#[cfg(not(target_os = "ios"))]
 struct Download<'a> {
     rt: &'a tokio::runtime::Runtime,
     http: &'a reqwest::Client,
@@ -715,6 +806,7 @@ struct Download<'a> {
     tries: u32,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Download<'_> {
     /// Add what has arrived since to `buf`: false once all of it has.
     fn more(&mut self, buf: &mut Vec<u8>) -> anyhow::Result<bool> {
@@ -764,6 +856,7 @@ impl Download<'_> {
 
 /// Refused, or nothing in the request's 30 s: worth the second host. A status (a 403 for
 /// an expired URL) isn't the host's doing.
+#[cfg(not(target_os = "ios"))]
 fn unresponsive(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_connect() || e.is_timeout())
 }
@@ -772,11 +865,13 @@ fn unresponsive(e: &anyhow::Error) -> bool {
 
 /// Frames of an animated cover kept ready: it needn't keep time with anything, and each is
 /// a few MB.
+#[cfg(not(target_os = "ios"))]
 const LOOP_READY: usize = 3;
 
 /// `yuv` at 1/`step` of its size, as [`to_image`] has its colours. Smaller in the
 /// conversion itself: it costs as much as decoding at full size, and the cover shows no
 /// more than its own size. Each pixel's light is the average of the 2×2 it starts.
+#[cfg(not(target_os = "ios"))]
 fn scaled_image(yuv: &openh264::decoder::DecodedYUV, step: usize, colors: Colors) -> egui::ColorImage {
     let (w, h) = yuv.dimensions();
     let step = step.max(1);
@@ -800,6 +895,7 @@ fn scaled_image(yuv: &openh264::decoder::DecodedYUV, step: usize, colors: Colors
 
 /// An animated cover: a clip looping on its own clock, which only runs while the music
 /// plays. Stops when dropped.
+#[cfg(not(target_os = "ios"))]
 pub struct Loop {
     shared: Arc<Shared>,
     /// Seconds of the clip shown, all laps together.
@@ -808,6 +904,13 @@ pub struct Loop {
     started: bool,
 }
 
+/// No video on iOS (see the module doc): a stub with [`Loop`]'s desktop signature, so
+/// `src/ui/nowplaying.rs`/`src/ui/responses.rs` need no `#[cfg]` of their own. It never
+/// shows anything: `failed()` is always true, the same as a real clip that couldn't start.
+#[cfg(target_os = "ios")]
+pub struct Loop;
+
+#[cfg(not(target_os = "ios"))]
 impl Loop {
     /// `side`: the cover's size in px, which picks the rendition and the frames' size.
     pub fn start(url: String, http: reqwest::Client, side: u32) -> Self {
@@ -852,6 +955,22 @@ impl Loop {
 
 }
 
+#[cfg(target_os = "ios")]
+impl Loop {
+    pub fn start(_url: String, _http: reqwest::Client, _side: u32) -> Self {
+        Self
+    }
+
+    pub fn take_due(&mut self, _now: f64, _playing: bool) -> Option<Frame> {
+        None
+    }
+
+    pub fn failed(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
 impl Drop for Loop {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -860,6 +979,7 @@ impl Drop for Loop {
 
 /// A clip's frame times from its first frame, and how long one lap lasts: up to the last
 /// frame's end, a frame's usual step after it.
+#[cfg(not(target_os = "ios"))]
 fn loop_times(pts: &[f64]) -> (Vec<f64>, f64) {
     let mut sorted = pts.to_vec();
     sorted.sort_by(f64::total_cmp);
@@ -878,6 +998,7 @@ fn loop_times(pts: &[f64]) -> (Vec<f64>, f64) {
     (pts.iter().map(|p| p - first).collect(), last - first + step)
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let clip = rt.block_on(crate::canvas::load(http, url, side))?;
@@ -933,7 +1054,7 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 mod tests {
     use super::*;
 
@@ -1120,24 +1241,43 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_frame_shrinks_with_the_colours_of_the_full_one() {
-        // A 4×4 frame through the real decoder would need a whole H.264 stream; the
-        // conversion is checked on its own against the full-size one instead.
-        let (w, h) = (64usize, 32usize);
-        let mut enc = openh264::encoder::Encoder::with_api_config(OpenH264API::from_source(), openh264::encoder::EncoderConfig::new()).unwrap();
-        let rgb: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [220u8, 40, 30] } else { [30, 60, 200] }).collect();
-        let yuv = openh264::formats::YUVBuffer::from_rgb_source(openh264::formats::RgbSliceU8::new(&rgb, (w, h)));
-        let stream = enc.encode(&yuv).unwrap().to_vec();
-        let mut dec = Decoder::new().unwrap();
-        let frame = dec.decode(&stream).unwrap().expect("a frame");
-        let full = to_image(&frame, Colors::default());
-        let half = scaled_image(&frame, 2, Colors::default());
-        assert_eq!(half.size, [w / 2, h / 2]);
-        assert_eq!(scaled_image(&frame, 1, Colors::default()).size, [w, h]);
-        let near = |a: egui::Color32, b: egui::Color32| a.to_array().iter().zip(b.to_array()).all(|(x, y)| (*x as i32 - y as i32).abs() <= 4);
-        for (x, y) in [(4, 4), (28, 10), (40, 12), (60, 28)] {
-            assert!(near(half.pixels[(y / 2) * (w / 2) + x / 2], full.pixels[y * w + x]), "at {x},{y}");
+    fn a_fragment_cut_short_has_no_made_up_samples() {
+        let moof = boxed(b"moof", &[0; 40]);
+        assert!(parse_fragment(&moof[..20], &track()).is_empty());
+        assert!(parse_fragment(&moof, &track()).is_empty());
+    }
+
+    #[test]
+    fn frames_leave_the_decoder_soonest_first() {
+        let mut heap = BinaryHeap::new();
+        for p in [0.2, 0.0, 0.1] {
+            heap.push(Pts(p));
         }
+        assert_eq!([heap.pop().unwrap().0, heap.pop().unwrap().0, heap.pop().unwrap().0], [0.0, 0.1, 0.2]);
+    }
+
+    /// A 160×90 frame, grey inside `inner` (in pixels) and black around it.
+    fn framed(inner: egui::Rect) -> egui::ColorImage {
+        let (w, h) = (160, 90);
+        let pixels = (0..w * h).map(|i| if inner.contains(egui::pos2((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)) { egui::Color32::from_gray(120) } else { egui::Color32::BLACK }).collect();
+        egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
+    }
+
+    #[test]
+    fn a_4_3_video_sent_as_16_9_has_its_side_bars_found() {
+        // 120 of 160 wide: 20 px bars each side, plus 2 for their edge.
+        let uv = content_uv(&framed(egui::Rect::from_min_max(egui::pos2(20.0, 0.0), egui::pos2(140.0, 90.0)))).unwrap();
+        assert!((uv.left() - 22.0 / 160.0).abs() < 1e-4 && (uv.right() - 138.0 / 160.0).abs() < 1e-4, "{uv:?}");
+        assert_eq!((uv.top(), uv.bottom()), (0.0, 1.0));
+    }
+
+    #[test]
+    fn darkness_at_one_edge_or_all_over_isnt_bars() {
+        // Dark down the left only: a dark scene, so nothing is cut.
+        let uv = content_uv(&framed(egui::Rect::from_min_max(egui::pos2(30.0, 0.0), egui::pos2(160.0, 90.0)))).unwrap();
+        assert_eq!(uv, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
+        // All black: can't tell.
+        assert_eq!(content_uv(&framed(egui::Rect::NOTHING)), None);
     }
 
     // SPS NAL units from YouTube's H.264 (a 360p Main and a 1080p High stream), which say
@@ -1238,42 +1378,23 @@ mod tests {
     }
 
     #[test]
-    fn a_fragment_cut_short_has_no_made_up_samples() {
-        let moof = boxed(b"moof", &[0; 40]);
-        assert!(parse_fragment(&moof[..20], &track()).is_empty());
-        assert!(parse_fragment(&moof, &track()).is_empty());
-    }
-
-    #[test]
-    fn frames_leave_the_decoder_soonest_first() {
-        let mut heap = BinaryHeap::new();
-        for p in [0.2, 0.0, 0.1] {
-            heap.push(Pts(p));
+    fn a_clip_frame_shrinks_with_the_colours_of_the_full_one() {
+        // A 4×4 frame through the real decoder would need a whole H.264 stream; the
+        // conversion is checked on its own against the full-size one instead.
+        let (w, h) = (64usize, 32usize);
+        let mut enc = openh264::encoder::Encoder::with_api_config(OpenH264API::from_source(), openh264::encoder::EncoderConfig::new()).unwrap();
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [220u8, 40, 30] } else { [30, 60, 200] }).collect();
+        let yuv = openh264::formats::YUVBuffer::from_rgb_source(openh264::formats::RgbSliceU8::new(&rgb, (w, h)));
+        let stream = enc.encode(&yuv).unwrap().to_vec();
+        let mut dec = Decoder::new().unwrap();
+        let frame = dec.decode(&stream).unwrap().expect("a frame");
+        let full = to_image(&frame, Colors::default());
+        let half = scaled_image(&frame, 2, Colors::default());
+        assert_eq!(half.size, [w / 2, h / 2]);
+        assert_eq!(scaled_image(&frame, 1, Colors::default()).size, [w, h]);
+        let near = |a: egui::Color32, b: egui::Color32| a.to_array().iter().zip(b.to_array()).all(|(x, y)| (*x as i32 - y as i32).abs() <= 4);
+        for (x, y) in [(4, 4), (28, 10), (40, 12), (60, 28)] {
+            assert!(near(half.pixels[(y / 2) * (w / 2) + x / 2], full.pixels[y * w + x]), "at {x},{y}");
         }
-        assert_eq!([heap.pop().unwrap().0, heap.pop().unwrap().0, heap.pop().unwrap().0], [0.0, 0.1, 0.2]);
-    }
-
-    /// A 160×90 frame, grey inside `inner` (in pixels) and black around it.
-    fn framed(inner: egui::Rect) -> egui::ColorImage {
-        let (w, h) = (160, 90);
-        let pixels = (0..w * h).map(|i| if inner.contains(egui::pos2((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)) { egui::Color32::from_gray(120) } else { egui::Color32::BLACK }).collect();
-        egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
-    }
-
-    #[test]
-    fn a_4_3_video_sent_as_16_9_has_its_side_bars_found() {
-        // 120 of 160 wide: 20 px bars each side, plus 2 for their edge.
-        let uv = content_uv(&framed(egui::Rect::from_min_max(egui::pos2(20.0, 0.0), egui::pos2(140.0, 90.0)))).unwrap();
-        assert!((uv.left() - 22.0 / 160.0).abs() < 1e-4 && (uv.right() - 138.0 / 160.0).abs() < 1e-4, "{uv:?}");
-        assert_eq!((uv.top(), uv.bottom()), (0.0, 1.0));
-    }
-
-    #[test]
-    fn darkness_at_one_edge_or_all_over_isnt_bars() {
-        // Dark down the left only: a dark scene, so nothing is cut.
-        let uv = content_uv(&framed(egui::Rect::from_min_max(egui::pos2(30.0, 0.0), egui::pos2(160.0, 90.0)))).unwrap();
-        assert_eq!(uv, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
-        // All black: can't tell.
-        assert_eq!(content_uv(&framed(egui::Rect::NOTHING)), None);
     }
 }
