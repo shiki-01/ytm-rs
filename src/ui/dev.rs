@@ -372,6 +372,133 @@ struct Tap {
     hit: Option<(egui::Id, egui::Rect, egui::Rect, Option<egui::Rect>)>,
 }
 
+/// The pixel size the last frame was actually *rendered* at, with the points-to-pixels it
+/// was rendered with: [`egui::PaintCallbackInfo::screen_size_px`], which is the `wgpu`
+/// surface's own configured size (`egui-wgpu`'s `ScreenDescriptor::size_in_pixels`, what
+/// `surface.configure` was last given). Written from the paint callback, read by the
+/// overlay on the next frame.
+///
+/// This is the one number in the chain `egui` doesn't derive from the window each frame.
+/// `egui-winit::take_egui_input` recomputes `viewport_rect` from `Window::inner_size()` and
+/// `Window::scale_factor()` on *every* frame, while `eframe` only resizes the surface when
+/// `winit` sends a `Resized` (the `WindowEvent::Resized` arm of
+/// `eframe/src/native/wgpu_integration.rs`, which re-reads `inner_size()` itself). On iOS
+/// those events come out of `layoutSubviews`, `safeAreaInsetsDidChange` and
+/// `setContentScaleFactor:` in `vendor/winit/src/platform_impl/ios/view.rs`. If one is ever
+/// missed or arrives late, `egui` lays a frame out at the window's real size and renders it
+/// into a drawable of some other size, and CoreAnimation scales that drawable onto the
+/// view: everything then appears a fixed *ratio* away from where it was laid out — and so
+/// from where a finger on it lands — growing with the distance from the top-left corner.
+/// That is the shape of the ☰ offset, and `px` against `vp × ppp` is the whole test.
+static RENDERED_PX: std::sync::Mutex<Option<([u32; 2], f32)>> = std::sync::Mutex::new(None);
+
+/// Draws nothing; it is in the frame only so [`RENDERED_PX`] learns the size the renderer
+/// was handed. `prepare` is enough — it runs for every callback in the frame, while `paint`
+/// is skipped for an empty viewport.
+struct SurfaceProbe;
+
+impl eframe::egui_wgpu::CallbackTrait for SurfaceProbe {
+    fn prepare(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        screen: &eframe::egui_wgpu::ScreenDescriptor,
+        _encoder: &mut wgpu::CommandEncoder,
+        _resources: &mut eframe::egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        *RENDERED_PX.lock().unwrap() = Some((screen.size_in_pixels, screen.pixels_per_point));
+        Vec::new()
+    }
+
+    fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &eframe::egui_wgpu::CallbackResources) {}
+}
+
+/// Adds [`SurfaceProbe`] to the frame, through whichever renderer is drawing it (iOS is
+/// always `wgpu`; see `renderer::load`).
+fn note_rendered_px(painter: &egui::Painter, rect: egui::Rect) {
+    // iOS draws only through wgpu (`renderer::load`), and `eframe`'s `glow` feature isn't
+    // even built for it — hence the `cfg` rather than a second match arm.
+    #[cfg(not(target_os = "ios"))]
+    if crate::renderer::active() == crate::renderer::Renderer::OpenGl {
+        let cb = eframe::egui_glow::CallbackFn::new(|info: egui::PaintCallbackInfo, _: &eframe::egui_glow::Painter| {
+            *RENDERED_PX.lock().unwrap() = Some((info.screen_size_px, info.pixels_per_point));
+        });
+        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+        return;
+    }
+    painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, SurfaceProbe));
+}
+
+/// The side of the two corner reference squares, in points.
+const REF_SIDE: f32 = 60.0;
+
+/// Where the probe reported the top bar's ☰ off the device (`menu bar 28,61 40x32`),
+/// hard-coded so the target stays put between runs and between builds: x, y, w, h.
+const REF_MENU: [f32; 4] = [28.0, 61.0, 40.0, 32.0];
+
+/// Reference markers at coordinates nothing computed: no safe area, no `content_rect`, no
+/// layout, no `Ui`. The only input is `vp` ([`egui::Context::viewport_rect`]), and only to
+/// find the far corner. What the device shows of these is ground truth for the question
+/// every earlier theory assumed away — whether a point in `egui`'s coordinate space is the
+/// same point on the glass.
+///
+/// - **red square, 60x60 at exactly (0,0)**: `egui`'s origin. Its corner has to sit in the
+///   screen's own top-left corner — above the status bar, behind the notch — and its sides
+///   have to measure 60 points, a little over a seventh of a 390-point-wide phone.
+/// - **green square, 60x60 in `vp`'s bottom-right corner**: the far end of the same space,
+///   flush with the bottom-right corner of the glass.
+/// - **cyan lines right across the screen** at `sa.top` down from the top and `sa.bottom`
+///   up from the bottom: the one landmark the device draws as well. The top line has to
+///   run along the bottom edge of the status bar / Dynamic Island, the bottom one through
+///   the home indicator. These are what catches a *stretch*: if the frame `egui` paints is
+///   being scaled onto the screen (a `wgpu` surface configured at one size presented into
+///   a view of another), both corner squares still land in their corners, because the
+///   stretch maps corner to corner — but everything between them moves, and these lines
+///   say by how much.
+/// - **orange filled box at exactly (28,61)-(68,93)** with a cross at its centre (48,77):
+///   where `egui` said the top bar's ☰ was. If the ☰ glyph is inside this box, paint and
+///   layout agree and the ☰ really is where `egui` thinks; if the glyph is somewhere else,
+///   they don't. Then tap the cross, whatever is drawn there, and read `tap` off the
+///   overlay: `tap 48,77` means a finger on that spot arrives on that spot, and the fault
+///   is further up in layout; anything else is the input side, and the difference is the
+///   offset we have been chasing.
+fn ground_truth(painter: &egui::Painter, vp: egui::Rect, sa_top: f32, sa_bottom: f32) {
+    use egui::{Align2, Color32, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
+    let font = FontId::monospace(9.0);
+    let label = |at: egui::Pos2, anchor: Align2, text: String, color: Color32| {
+        painter.text(at, anchor, text, font.clone(), color);
+    };
+    // (0,0) outwards: the origin itself, ringed, so a corner cut off by a rounded screen
+    // still shows which way the square runs.
+    let red = Color32::from_rgb(255, 40, 40);
+    let origin = Rect::from_min_size(egui::Pos2::ZERO, vec2(REF_SIDE, REF_SIDE));
+    painter.rect_stroke(origin, 0.0, Stroke::new(3.0, red), StrokeKind::Inside);
+    painter.circle_filled(egui::Pos2::ZERO, 4.0, red);
+    label(pos2(REF_SIDE + 4.0, 2.0), Align2::LEFT_TOP, format!("0,0 {REF_SIDE:.0}pt"), red);
+    // The far corner, inwards.
+    let green = Color32::from_rgb(40, 255, 90);
+    let far = Rect::from_min_max(vp.max - vec2(REF_SIDE, REF_SIDE), vp.max);
+    painter.rect_stroke(far, 0.0, Stroke::new(3.0, green), StrokeKind::Inside);
+    painter.circle_filled(vp.max, 4.0, green);
+    label(far.left_top() - vec2(4.0, 0.0), Align2::RIGHT_BOTTOM, format!("{:.0},{:.0}", far.left(), far.top()), green);
+    // The safe-area edges, which the device itself draws around: the stretch check.
+    let cyan = Color32::from_rgb(0, 220, 255);
+    for (y, name) in [(vp.top() + sa_top, "sa top"), (vp.bottom() - sa_bottom, "sa bottom")] {
+        painter.hline(vp.x_range(), y, Stroke::new(1.0, cyan));
+        label(pos2(vp.center().x, y - 2.0), Align2::CENTER_BOTTOM, format!("{name} y={y:.0}"), cyan);
+    }
+    // The ☰'s reported rect, filled, with a cross to aim at.
+    let orange = Color32::from_rgb(255, 150, 0);
+    let [x, y, w, h] = REF_MENU;
+    let menu_box = Rect::from_min_size(pos2(x, y), vec2(w, h));
+    painter.rect_filled(menu_box, 0.0, Color32::from_rgba_unmultiplied(255, 150, 0, 70));
+    painter.rect_stroke(menu_box, 0.0, Stroke::new(2.0, orange), StrokeKind::Outside);
+    let c = menu_box.center();
+    painter.line_segment([c - vec2(10.0, 0.0), c + vec2(10.0, 0.0)], Stroke::new(1.0, orange));
+    painter.line_segment([c - vec2(0.0, 10.0), c + vec2(0.0, 10.0)], Stroke::new(1.0, orange));
+    label(menu_box.right_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, format!("tap {:.0},{:.0}", c.x, c.y), orange);
+}
+
 /// Diagnostic overlay for the iOS touch offset (the top bar's buttons answering taps
 /// somewhere other than where they're drawn). Always on under iOS, and on
 /// `YTM_TOUCH_PROBE=1` anywhere, since there's no way to read any of this off a device.
@@ -397,12 +524,20 @@ struct Tap {
 ///   apart. Taken then and not now, so a stale touch can't make two different widgets
 ///   that happened to share an id look like one that moved.
 /// - `ptr`: the pointer position `egui` is interacting with this frame.
+/// - `px`: the pixel size the last frame was *rendered* at, and the points-to-pixels it was
+///   rendered with, against the pixel size the frame was *laid out* at (`vp` × `ppp`).
+///   `STRETCHED` on that line is a `wgpu` surface out of step with the window: see
+///   [`RENDERED_PX`].
+/// - `ref`: what the reference markers [`ground_truth`] draws claim to be, so a photo of
+///   the screen carries its own key.
 ///
 /// And, drawn: every interactive rect of the last pass in the top 200 points in magenta
 /// (the top bar's buttons, where taps actually land), a red line from where the finger
 /// landed to where it left, and the hit widget's rect in yellow. If the magenta boxes sit
 /// above the icons they belong to, the hit test and the paint disagree; if the line's
-/// start lands away from the finger, the touch coordinates come in wrong.
+/// start lands away from the finger, the touch coordinates come in wrong. And, under all
+/// of it, [`ground_truth`]'s markers: fixed coordinates to check the screen against before
+/// trusting any number above.
 pub(super) fn touch_probe(ctx: &egui::Context) {
     use egui::{Color32, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
     use std::sync::Mutex;
@@ -497,12 +632,44 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
         }
         None => text += "\ntap -\nhit -",
     }
+    // The size the last frame was rendered at against the size it was laid out at: equal
+    // unless the surface and the window have come apart (see `RENDERED_PX`).
+    text += &match *RENDERED_PX.lock().unwrap() {
+        Some(([w, h], ppp)) => {
+            let (want_w, want_h) = (vp.width() * ppp, vp.height() * ppp);
+            let stretched = (w as f32 - want_w).abs() > 1.0 || (h as f32 - want_h).abs() > 1.0;
+            format!(
+                "\npx  {w}x{h} @{ppp:.2}, laid out {want_w:.0}x{want_h:.0}{}",
+                if stretched { format!("\n    STRETCHED x{:.3} y{:.3}", want_w / w as f32, want_h / h as f32) } else { String::new() }
+            )
+        }
+        None => "\npx  -".to_owned(),
+    };
+    // What the markers below claim, so a photo of the screen carries its own key.
+    text += &format!(
+        "\nref red 0,0 {0:.0}x{0:.0}, green {1:.0},{2:.0} {0:.0}x{0:.0}\n    box {3:.0},{4:.0} {5:.0}x{6:.0}, cross {7:.0},{8:.0}",
+        REF_SIDE,
+        vp.right() - REF_SIDE,
+        vp.bottom() - REF_SIDE,
+        REF_MENU[0],
+        REF_MENU[1],
+        REF_MENU[2],
+        REF_MENU[3],
+        REF_MENU[0] + REF_MENU[2] / 2.0,
+        REF_MENU[1] + REF_MENU[3] / 2.0,
+    );
     text += &match ptr {
         Some(p) => format!("\nptr {:.0},{:.0}", p.x, p.y),
         None => "\nptr -".to_owned(),
     };
 
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("touch-probe")));
+    // `layer_painter` clips to `content_rect`, which on a phone starts below the notch:
+    // without this the probe's own `vp` outline loses its top edge, and the reference
+    // markers below — the whole point of which is that they sit at coordinates no one
+    // computed — would be cut off at the one place worth looking at.
+    let painter = ctx
+        .layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("touch-probe")))
+        .with_clip_rect(Rect::EVERYTHING);
     // The window and the notch-free area as the app sees them, against the screen's own
     // edges: the one check that what's drawn and what's touched share a coordinate space.
     painter.rect_stroke(vp.shrink(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
@@ -515,8 +682,14 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
         }
     }
     if let Some((_, rect)) = menu {
+        // Filled, not just outlined: on a photo of a phone a two-point green line next to
+        // a white icon is easy to read as part of the icon, and the question being asked
+        // is exactly whether the icon is inside this rect or somewhere else entirely.
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 255, 120, 60));
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0, 255, 120)), StrokeKind::Outside);
     }
+    ground_truth(&painter, vp, sa.top, sa.bottom);
+    note_rendered_px(&painter, Rect::from_min_size(vp.min, vec2(1.0, 1.0)));
     if let Some(tap) = last {
         if let Some((_, rect, _, _)) = tap.hit {
             painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::YELLOW), StrokeKind::Outside);
