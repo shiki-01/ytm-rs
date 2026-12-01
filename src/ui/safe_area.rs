@@ -10,17 +10,13 @@
 pub struct Insets {
     pub top: f32,
     pub bottom: f32,
-    pub left: f32,
-    pub right: f32,
 }
 
 /// iPhones with a notch or Dynamic Island: a status bar plus the cutout, and the home
-/// indicator's bar at the bottom. Left and right stay zero: they only grow from zero in
-/// landscape on a notched phone, which this fixed guess doesn't try to tell apart from
-/// portrait.
+/// indicator's bar at the bottom.
 #[cfg(target_os = "ios")]
 pub fn insets() -> Insets {
-    Insets { top: 54.0, bottom: 20.0, left: 0.0, right: 0.0 }
+    Insets { top: 54.0, bottom: 20.0 }
 }
 
 #[cfg(not(target_os = "ios"))]
