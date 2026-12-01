@@ -264,20 +264,48 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
 
 // ------------------------------------------------------------------ sidebar
 
-/// The ☰ button at the top of the sidebar: collapses it to an icon rail and back.
+/// ☰, three horizontal lines centred on `center`.
+fn hamburger_glyph(ui: &Ui, center: Pos2, color: Color32) {
+    for dy in [-5.5, 0.0, 5.5] {
+        let y = center.y + dy;
+        ui.painter().line_segment([pos2(center.x - 8.0, y), pos2(center.x + 8.0, y)], egui::Stroke::new(1.8, color));
+    }
+}
+
+/// The ☰ button at the top of the sidebar. On a wide window it collapses the sidebar to
+/// an icon rail and back; on a narrow one, where the sidebar only ever shows open (as a
+/// drawer, see `sidebar_narrow`), it closes that drawer instead (opening it is
+/// `drawer_open_button`, in the top bar, since this button isn't drawn while it's shut).
 fn menu_button(app: &mut App, ui: &mut Ui) {
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-    let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
+    let narrow = sidebar_narrow(ui.ctx());
+    let label = if !narrow && is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
-    for dy in [-5.5, 0.0, 5.5] {
-        let y = r.center().y + dy;
-        ui.painter().line_segment([pos2(r.center().x - 8.0, y), pos2(r.center().x + 8.0, y)], egui::Stroke::new(1.8, color));
-    }
+    hamburger_glyph(ui, r.center(), color);
     if resp.clicked() {
-        app.sidebar_collapsed = !app.sidebar_collapsed;
+        if narrow {
+            app.sidebar_drawer_open = false;
+        } else {
+            app.sidebar_collapsed = !app.sidebar_collapsed;
+        }
+    }
+}
+
+/// The ☰ that opens the drawer, shown in the top bar on a narrow window while it's shut
+/// (the sidebar itself, with its own ☰ to close it, isn't drawn then).
+fn drawer_open_button(app: &mut App, ui: &mut Ui) {
+    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
+    let label = crate::tr!("nav-expand-sidebar");
+    let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
+    let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
+    hamburger_glyph(ui, r.center(), color);
+    if resp.clicked() {
+        app.sidebar_drawer_open = true;
     }
 }
 
@@ -441,6 +469,16 @@ pub fn rail_w(app: &App) -> f32 {
     app.look().app.nav_item.rail_px.max(60.0).max(super::titlebar::rail_min())
 }
 
+/// Below this window width, the sidebar is a swipe-in overlay rather than a fixed
+/// column: a phone's screen, or a desktop window narrowed a lot.
+pub const NARROW_W: f32 = 600.0;
+
+/// Whether the window is narrow enough for the sidebar to be a drawer (see
+/// [`sidebar_drawer`]) instead of the wide window's fixed, rail-collapsible column.
+pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() < NARROW_W
+}
+
 /// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
 /// that starts as one, so the same button opens and closes it either way.
 pub fn is_rail(app: &App) -> bool {
@@ -479,10 +517,13 @@ fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> 
 
 /// One layout for both states, so collapsing animates: the panel narrows while icons
 /// and covers keep their column (24 pt from the left) and the labels fade and clip.
-pub fn sidebar(app: &mut App, ui: &mut Ui) {
+/// `force_expanded` is for the narrow-window drawer (`sidebar_drawer`), which always
+/// shows the sidebar in full, whatever the wide window's own rail/expanded preference
+/// (`sidebar_collapsed`) happens to be set to.
+pub fn sidebar(app: &mut App, ui: &mut Ui, force_expanded: bool) {
     const ICON_X: f32 = 24.0;
-    let t = sidebar_collapse(app, ui.ctx());
-    let collapsed = is_rail(app);
+    let t = if force_expanded { 0.0 } else { sidebar_collapse(app, ui.ctx()) };
+    let collapsed = !force_expanded && is_rail(app);
     let rail_w = rail_w(app);
     let item = app.look().app.nav_item.clone();
     let idle = app.look().app.controls.idle_alpha.clamp(0.5, 1.0);
@@ -807,6 +848,47 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// How dark the scrim behind the drawer gets, fully open.
+const DRAWER_SCRIM: f32 = 0.45;
+
+/// The sidebar as a swipe-in overlay, on a narrow window (`sidebar_narrow`): hidden until
+/// opened (`drawer_open_button`, in the top bar, or a finger swiping in from the left
+/// edge), then drawn over the page in full, a scrim dimming everything behind it. Tapping
+/// the scrim, or swiping the drawer to the left, closes it again. `frame` is the same
+/// frame the wide window's fixed column uses, for the same look either way.
+pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
+    let open = app.sidebar_drawer_open;
+    let t = ctx.animate_bool_with_time(egui::Id::unique("sidebar-drawer-open"), open, 0.28 * theme::speed());
+    let screen = ctx.content_rect();
+    let w = sidebar_w(app, ctx).min((screen.width() - 24.0).max(0.0));
+    // Fully open, for the swipe-to-close zone: swiping left closes it well before it's
+    // slid all the way back out, so this doesn't need to track `t`.
+    let open_rect = Rect::from_min_size(screen.min, vec2(w, screen.height()));
+    super::sidebar_swipe::swipe(app, ctx, screen, open_rect);
+    if t <= 0.001 {
+        return;
+    }
+    egui::Area::new(egui::Id::unique("sidebar-scrim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        let resp = ui.allocate_rect(screen, Sense::click());
+        ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
+        if resp.clicked() {
+            app.sidebar_drawer_open = false;
+        }
+    });
+    // Slid left by what's still shut; at `t` 1.0 this is `open_rect`.
+    let slid = Rect::from_min_size(pos2(screen.left() - w * (1.0 - t), screen.top()), vec2(w, screen.height()));
+    let content = slid - frame.total_margin();
+    egui::Area::new(egui::Id::unique("sidebar-drawer")).order(egui::Order::Foreground).fixed_pos(slid.min).show(ctx, |ui| {
+        // Claims the whole drawer for input, so a tap on it (not on a nav item) doesn't
+        // fall through to the scrim behind and close it.
+        ui.allocate_rect(slid, Sense::click());
+        ui.painter().add(frame.paint(content));
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content));
+        inner.set_clip_rect(slid);
+        sidebar(app, &mut inner, true);
+    });
+}
+
 /// The sidebar's edge, held.
 #[derive(Clone, Copy, Default)]
 struct Grab {
@@ -1003,6 +1085,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let gap = super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0);
         if gap > 0.0 {
             ui.add_space(gap);
+        }
+        if sidebar_narrow(ui.ctx()) && !app.sidebar_drawer_open {
+            drawer_open_button(app, ui);
+            ui.add_space(4.0);
         }
         if logo_in_bar(tb, is_rail(app), ui.available_width()) {
             ui.add_space(6.0);
