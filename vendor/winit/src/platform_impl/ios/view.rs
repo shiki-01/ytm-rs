@@ -96,6 +96,44 @@ declare_class!(
             );
         }
 
+        // UIKit calls this once it knows the view's safe area (the notch/Dynamic Island,
+        // the status bar and the home indicator) and again whenever it changes — which,
+        // at launch, is *after* the `layoutSubviews` above has already sent its
+        // `Resized`. `egui-winit` only re-reads `UIWindow.safeAreaInsets` when it sees a
+        // `Resized`/`ScaleFactorChanged`/`Focused(true)`/`Occluded(false)`, so without an
+        // event here the app lays its first frames out as if the insets were zero and
+        // only picks up the real ones on the next window event (in practice: the first
+        // time the app is backgrounded and comes back). Re-send the current size so the
+        // insets are read again now that they are known.
+        #[method(safeAreaInsetsDidChange)]
+        fn safe_area_insets_did_change(&self) {
+            let mtm = MainThreadMarker::new().unwrap();
+            let _: () = unsafe { msg_send![super(self), safeAreaInsetsDidChange] };
+
+            // Null before `[UIWindow makeKeyAndVisible]`, as in `setContentScaleFactor:`
+            // below: there is nothing to send the event to yet, and `layoutSubviews` will
+            // follow with one of its own.
+            let Some(window) = self.window() else { return };
+            let window_bounds = window.bounds();
+            let screen = window.screen();
+            let screen_space = screen.coordinateSpace();
+            let screen_frame = self.convertRect_toCoordinateSpace(window_bounds, &screen_space);
+            let scale_factor = screen.scale();
+            let size = crate::dpi::LogicalSize {
+                width: screen_frame.size.width as f64,
+                height: screen_frame.size.height as f64,
+            }
+            .to_physical(scale_factor as f64);
+
+            app_state::handle_nonuser_event(
+                mtm,
+                EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id: RootWindowId(window.id()),
+                    event: WindowEvent::Resized(size),
+                }),
+            );
+        }
+
         #[method(setContentScaleFactor:)]
         fn set_content_scale_factor(&self, untrusted_scale_factor: CGFloat) {
             let mtm = MainThreadMarker::new().unwrap();

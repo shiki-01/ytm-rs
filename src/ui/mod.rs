@@ -2370,6 +2370,8 @@ impl eframe::App for App {
         } else {
             dev_screenshot(&ctx, now);
         }
+        // The iOS touch-offset probe, over everything else it's about.
+        dev::touch_probe(&ctx);
         // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
         // Next frame's root starts from the pages' mode.

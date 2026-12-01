@@ -190,8 +190,22 @@ impl<T: 'static> EventLoop<T> {
             &center,
             // `applicationDidBecomeActive:`
             unsafe { UIApplicationDidBecomeActiveNotification },
-            move |_| {
+            move |notification| {
                 app_state::handle_nonuser_event(mtm, EventWrapper::StaticEvent(Event::Resumed));
+                // A cold launch posts `didFinishLaunching` and `didBecomeActive`, never
+                // `willEnterForeground`, so the `Occluded(false)` below is the only one the
+                // app gets before its first frames. `egui-winit` re-reads
+                // `UIWindow.safeAreaInsets` on it, and this is the first point at which the
+                // window scene is reliably foreground-active and the key window is set, so
+                // the insets it reads are the real ones (see also
+                // `view.rs::safe_area_insets_did_change`). Sent after `Resumed`, which is
+                // where the window is created on the first run.
+                let app = unsafe { notification.object() }
+                    .expect("UIApplicationDidBecomeActiveNotification to have application object");
+                // SAFETY: The `object` in `UIApplicationDidBecomeActiveNotification` is
+                // documented to be `UIApplication`.
+                let app: Retained<UIApplication> = unsafe { Retained::cast(app) };
+                send_occluded_event_for_all_windows(&app, false);
             },
         );
         let _will_resign_active_observer = create_observer(

@@ -329,3 +329,126 @@ fn process_memory() -> String {
         .collect();
     if fields.is_empty() { String::new() } else { format!("; {}", fields.join(", ")) }
 }
+
+/// Diagnostic overlay for the iOS touch offset (the top bar's buttons answering taps
+/// somewhere other than where they're drawn). Always on under iOS, and on
+/// `YTM_TOUCH_PROBE=1` anywhere, since there's no way to read any of this off a device.
+///
+/// What it shows, over everything, down the left edge below the top bar:
+/// - `vp`: [`egui::Context::viewport_rect`], the whole window as the app lays itself out.
+/// - `ct`: [`egui::Context::content_rect`], what `egui` considers clear of the notch.
+/// - `sa`: the safe area `egui-winit` read from `UIWindow.safeAreaInsets` this frame.
+/// - `ppp`: points to pixels, and `egui`'s own zoom on top of it.
+/// - `tap`: the last touch's raw position, straight off [`egui::Event::Touch`], and phase.
+/// - `hit`: the widget `egui`'s hit test would have clicked there — its id and the rect
+///   it used, which is the rect from the *previous* pass — or `none`.
+/// - `clip`: that widget's interact rect, when the clip rect cut it down.
+/// - `now`: where that same widget is drawn in *this* pass, shown only when it differs
+///   from `hit`: that difference is the paint and the hit test coming apart.
+/// - `ptr`: the pointer position `egui` is interacting with this frame.
+///
+/// And, drawn: every interactive rect of the last pass in the top 200 points in magenta
+/// (the top bar's buttons, where taps actually land), a red cross at the last touch, and
+/// the hit widget's rect in yellow. If the magenta boxes sit above the icons they belong
+/// to, the hit test and the paint disagree; if the cross lands away from the finger, the
+/// touch coordinates come in wrong.
+pub(super) fn touch_probe(ctx: &egui::Context) {
+    use egui::{Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+    use std::sync::Mutex;
+    if !cfg!(target_os = "ios") && dev_var("YTM_TOUCH_PROBE").is_none() {
+        return;
+    }
+    // The last touch, kept between frames: where it was, its phase, and the widget the
+    // hit test would have given it (its id, the rect it was drawn at, its interact rect).
+    type Last = Option<(Pos2, &'static str, Option<(egui::Id, Rect, Rect)>)>;
+    static LAST: Mutex<Last> = Mutex::new(None);
+    let touch = ctx.input(|i| {
+        i.events.iter().rev().find_map(|e| match e {
+            egui::Event::Touch { pos, phase, .. } => Some((
+                *pos,
+                match phase {
+                    egui::TouchPhase::Start => "start",
+                    egui::TouchPhase::Move => "move",
+                    egui::TouchPhase::End => "end",
+                    egui::TouchPhase::Cancel => "cancel",
+                },
+            )),
+            _ => None,
+        })
+    });
+    if let Some((pos, phase)) = touch {
+        // This frame's hit test, which ran on the last pass's widget rects: the whole
+        // question is whether those are where the widgets were just drawn.
+        let hit = ctx.viewport(|v| v.hits.click.as_ref().map(|w| (w.id, w.rect, w.interact_rect)));
+        *LAST.lock().unwrap() = Some((pos, phase, hit));
+    }
+    let last = *LAST.lock().unwrap();
+    let vp = ctx.viewport_rect();
+    let ct = ctx.content_rect();
+    let sa = ctx.input(|i| i.safe_area_insets()).0;
+    let ptr = ctx.input(|i| i.pointer.interact_pos());
+    let r = |r: Rect| format!("{:.0},{:.0} {:.0}x{:.0}", r.left(), r.top(), r.width(), r.height());
+    let mut text = format!(
+        "vp  {}\nct  {}\nsa  t{:.0} b{:.0} l{:.0} r{:.0}\nppp {:.2}  zoom {:.2}",
+        r(vp),
+        r(ct),
+        sa.top,
+        sa.bottom,
+        sa.left,
+        sa.right,
+        ctx.pixels_per_point(),
+        ctx.zoom_factor()
+    );
+    match last {
+        Some((pos, phase, hit)) => {
+            text += &format!("\ntap {:.0},{:.0} {phase}", pos.x, pos.y);
+            match hit {
+                Some((id, rect, interact)) => {
+                    // The id's own `Debug` is as long as its source name: enough of it to
+                    // tell the buttons apart, and no wider than a phone.
+                    let name: String = format!("{id:?}").chars().take(22).collect();
+                    text += &format!("\nhit {name} {}", r(rect));
+                    if interact != rect {
+                        text += &format!("\n    clip {}", r(interact));
+                    }
+                    // Where that same widget has been drawn in *this* pass. The hit test
+                    // runs on the last pass's rects, so if this doesn't match the line
+                    // above, the paint and the hit test are a frame (or more) apart.
+                    if let Some(now) = ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect))
+                        && now != rect
+                    {
+                        text += &format!("\n    now  {}", r(now));
+                    }
+                }
+                None => text += "\nhit none",
+            }
+        }
+        None => text += "\ntap -\nhit -",
+    }
+    text += &match ptr {
+        Some(p) => format!("\nptr {:.0},{:.0}", p.x, p.y),
+        None => "\nptr -".to_owned(),
+    };
+
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("touch-probe")));
+    // The hit rects of the last pass, where the top bar is: if these don't sit on the
+    // icons, the paint and the hit test have come apart.
+    for rect in ctx.interactive_rects_last_pass() {
+        if rect.top() < vp.top() + 200.0 && rect.width() < vp.width() {
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(255, 0, 200)), StrokeKind::Inside);
+        }
+    }
+    if let Some((pos, _, hit)) = last {
+        if let Some((_, rect, _)) = hit {
+            painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::YELLOW), StrokeKind::Outside);
+        }
+        let cross = Stroke::new(1.0, Color32::RED);
+        painter.line_segment([pos - vec2(14.0, 0.0), pos + vec2(14.0, 0.0)], cross);
+        painter.line_segment([pos - vec2(0.0, 14.0), pos + vec2(0.0, 14.0)], cross);
+    }
+    // Clear of the top bar it's about, and of the player bar at the bottom.
+    let at = pos2(vp.left() + 8.0, vp.top() + 210.0);
+    let galley = painter.layout_no_wrap(text, FontId::monospace(10.0), Color32::WHITE);
+    painter.rect_filled(Rect::from_min_size(at, galley.size()).expand(4.0), 4.0, Color32::from_black_alpha(200));
+    painter.galley(at, galley, Color32::WHITE);
+}
