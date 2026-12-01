@@ -54,8 +54,11 @@ targets:
         CFBundleVersion: "1"
         LSApplicationCategoryType: public.app-category.music
         UILaunchScreen: {}
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+        # No scene manifest: `winit`'s iOS backend (vendor/winit/src/platform_impl/ios/
+        # window.rs) creates its `UIWindow` directly off `UIScreen.main`, the pre-UIScene
+        # way, and never implements `UIWindowSceneDelegate`. Declaring
+        # UIApplicationSceneManifest here (even with multi-scene off) opts the app into
+        # the scene-based lifecycle, which winit doesn't drive.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
