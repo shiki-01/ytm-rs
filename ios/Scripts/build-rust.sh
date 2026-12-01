@@ -16,10 +16,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # CARGO_BUILD_PROFILE lets the calling workflow ask for a release build (TestFlight
 # archives); plain simulator test builds default to debug, which is faster.
 PROFILE="${CARGO_BUILD_PROFILE:-debug}"
-CARGO_PROFILE_FLAGS=()
+CARGO_PROFILE_FLAG=""
 OUT_SUBDIR="debug"
 if [ "$PROFILE" = "release" ]; then
-    CARGO_PROFILE_FLAGS=(--release)
+    CARGO_PROFILE_FLAG="--release"
     OUT_SUBDIR="release"
 fi
 
@@ -49,7 +49,7 @@ esac
 LIBS=()
 for target in "${RUST_TARGETS[@]}"; do
     rustup target add "$target"
-    (cd "$REPO_ROOT" && cargo build --manifest-path Cargo.toml --lib --target "$target" "${CARGO_PROFILE_FLAGS[@]}")
+    (cd "$REPO_ROOT" && cargo build --manifest-path Cargo.toml --lib --target "$target" $CARGO_PROFILE_FLAG)
     LIBS+=("$REPO_ROOT/target/$target/$OUT_SUBDIR/libytm_rs.a")
 done
 
