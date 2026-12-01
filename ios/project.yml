@@ -36,6 +36,7 @@ targets:
         PRODUCT_NAME: "YT Music"
         PRODUCT_BUNDLE_IDENTIFIER: io.github.grapedjuice.ytm-rs.ios
         TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: Sources/BridgingHeader.h
         # Where build-rust.sh (below) writes libytm_rs.a for the platform/arch this
         # build is for, and the flag that links it in.
@@ -55,6 +56,16 @@ targets:
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # Background audio playback (docs/ios/feasibility-packaging.md §4.1): required
         # for the player to keep going once the screen locks or another app opens.
         UIBackgroundModes:
