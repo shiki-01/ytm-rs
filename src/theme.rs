@@ -1188,6 +1188,7 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// Lyric font for one piece of text. When the font lacks letters the text uses and
 /// Inter has them (Vietnamese, Greek or Cyrillic in DM Sans, Figtree, …), the whole
 /// text is set in Inter rather than mixing two typefaces letter by letter.
+#[cfg(test)]
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
     let key = font_key(name);
     let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };

@@ -2200,7 +2200,7 @@ Two");
         assert_eq!(list[1].file_name, "song2.json");
 
         // Re-importing counts as update, invalid overwrite is rejected without clobbering.
-        let report2 = import_lyricslide_files(&store_dir, &[valid1.clone()]);
+        let report2 = import_lyricslide_files(&store_dir, std::slice::from_ref(&valid1));
         assert_eq!((report2.imported, report2.updated), (0, 1));
         assert!(overwrite_lyricslide_file(&list[0].path, &invalid).is_err());
         assert_eq!(load_lyricslide(&store_dir, "v1", 0).unwrap().lines[0].text, "hello");
