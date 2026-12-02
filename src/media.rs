@@ -1,4 +1,5 @@
-//! OS media integration (Windows SMTC / MPRIS / macOS Now Playing) via souvlaki,
+//! OS media integration (Windows SMTC / MPRIS / macOS Now Playing via souvlaki; iOS
+//! `AVAudioSession` + `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` via Swift),
 //! plus the previous / play-pause / next buttons on the Windows taskbar thumbnail.
 
 #[cfg(windows)]
@@ -16,8 +17,8 @@ use crate::ui::Repeat;
 
 /// iOS has no `souvlaki` backend (its vendored copy doesn't build there; see
 /// docs/ios/feasibility-deps.md §3). Lock-screen media control there is implemented by
-/// the native host through `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` (outside
-/// this crate); these are only the message shapes the rest of the app already passes
+/// the native host (`ios/Sources/MediaSession.swift`) through `MPNowPlayingInfoCenter` /
+/// `MPRemoteCommandCenter`; these are the message shapes the rest of the app passes
 /// around, so that code doesn't need its own iOS branch.
 #[cfg(target_os = "ios")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,7 @@ pub enum SeekDirection {
 pub struct MediaPosition(pub Duration);
 
 #[cfg(target_os = "ios")]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoopStatus {
     None,
@@ -39,7 +41,8 @@ pub enum LoopStatus {
 }
 
 #[cfg(target_os = "ios")]
-#[derive(Clone, Debug)]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MediaControlEvent {
     Play,
     Pause,
@@ -72,6 +75,7 @@ const STILL_DRIFT: Duration = Duration::from_secs(5);
 /// How long the volume has to stay put before it's reported, so a slider drag, here or
 /// in the OS's own, sends only where it ends: otherwise the OS's slider would jump back
 /// to a value from mid-drag.
+#[cfg(any(not(target_os = "ios"), test))]
 const VOLUME_SETTLE: Duration = Duration::from_millis(500);
 
 /// Linux and the BSDs, where souvlaki goes through MPRIS.
@@ -121,62 +125,34 @@ impl Direct {
     }
 }
 
-#[cfg(target_os = "ios")]
-pub struct Media;
-
-#[cfg(target_os = "ios")]
-impl Media {
-    pub fn new(_hwnd: Option<*mut std::ffi::c_void>, _tx: Sender<MediaControlEvent>, _direct: Direct, _wake: impl Fn() + Send + Sync + 'static) -> Option<Self> {
-        None
-    }
-
-    pub fn set_direct(&self, _open: bool) {}
-
-    pub fn set_track(&mut self, _title: &str, _artist: &str, _album: Option<&str>, _cover: Option<&str>, _secs: Option<u32>) {}
-
-    pub fn set_cover(&mut self, _file: &str) {}
-
-    pub fn sync_length(&mut self, _len: Option<Duration>) {}
-
-    pub fn start(&mut self, _at: Duration) {}
-
-    pub fn sync(&mut self, _playing: bool, _loading: bool, _pos: Duration) {}
-
-    pub fn sync_volume(&mut self, _volume: f32) -> Option<Duration> {
-        None
-    }
-
-    pub fn sync_modes(&mut self, _shuffle: bool, _repeat: Repeat) {}
-
-    pub fn resend_shuffle(&mut self) {}
-
-    pub fn resend_repeat(&mut self) {}
-}
-
-#[cfg(not(target_os = "ios"))]
 pub struct Media {
+    #[cfg(not(target_os = "ios"))]
     controls: MediaControls,
     direct: Direct,
     /// What was last sent, so the per-frame sync only reports changes.
     sent: Option<Sent>,
     /// New metadata went out, which the position has to follow.
     resend: bool,
-    /// The play state last shown on the taskbar buttons.
+    /// The play state last shown on the taskbar buttons (and on iOS, to re-activate
+    /// `AVAudioSession` on transitions into playing).
     playing: Option<bool>,
     /// The app's volume, and since when (only MPRIS shows it).
+    #[cfg(not(target_os = "ios"))]
     volume: Option<(f32, Instant)>,
     /// The volume last reported.
+    #[cfg(not(target_os = "ios"))]
     reported: Option<f32>,
     /// The song the OS was last told about.
     track: Option<Track>,
     /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
+    #[cfg(not(target_os = "ios"))]
     shuffle: Option<bool>,
+    #[cfg(not(target_os = "ios"))]
     repeat: Option<LoopStatus>,
     #[cfg(windows)]
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
 
-#[cfg(not(target_os = "ios"))]
 impl Media {
     pub fn new(
         hwnd: Option<*mut std::ffi::c_void>,
@@ -185,39 +161,60 @@ impl Media {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Option<Self> {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd };
-        let mut controls = MediaControls::new(config)
-            .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
-            .ok()?;
-        let (smtc_tx, smtc_wake, smtc_direct) = (tx.clone(), wake.clone(), direct.clone());
-        controls
-            .attach(move |ev| {
-                // Either way the window catches up, to show the new state.
-                if !smtc_direct.handle(&ev) {
-                    let _ = smtc_tx.send(ev);
-                }
-                smtc_wake();
-            })
-            .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
-            .ok()?;
-        #[cfg(windows)]
-        let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx, wake));
-        #[cfg(not(windows))]
-        let _ = (tx, wake);
-        Some(Self {
-            controls,
-            direct,
-            sent: None,
-            resend: false,
-            playing: None,
-            volume: None,
-            reported: None,
-            track: None,
-            shuffle: None,
-            repeat: None,
+        #[cfg(not(target_os = "ios"))]
+        {
+            let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd };
+            let mut controls = MediaControls::new(config)
+                .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
+                .ok()?;
+            let (smtc_tx, smtc_wake, smtc_direct) = (tx.clone(), wake.clone(), direct.clone());
+            controls
+                .attach(move |ev| {
+                    // Either way the window catches up, to show the new state.
+                    if !smtc_direct.handle(&ev) {
+                        let _ = smtc_tx.send(ev);
+                    }
+                    smtc_wake();
+                })
+                .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
+                .ok()?;
             #[cfg(windows)]
-            thumbbar,
-        })
+            let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx, wake));
+            #[cfg(not(windows))]
+            let _ = (tx, wake);
+            Some(Self {
+                controls,
+                direct,
+                sent: None,
+                resend: false,
+                playing: None,
+                volume: None,
+                reported: None,
+                track: None,
+                shuffle: None,
+                repeat: None,
+                #[cfg(windows)]
+                thumbbar,
+            })
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let _ = hwnd;
+            let ios_direct = direct.clone();
+            ios::attach(move |ev| {
+                if !ios_direct.handle(&ev) {
+                    let _ = tx.send(ev);
+                }
+                wake();
+            });
+            Some(Self {
+                direct,
+                sent: None,
+                resend: false,
+                playing: None,
+                track: None,
+            })
+        }
     }
 
     /// See `Direct::set_open`.
@@ -258,6 +255,7 @@ impl Media {
 
     fn show(&mut self) {
         if let Some(t) = &self.track {
+            #[cfg(not(target_os = "ios"))]
             let _ = self.controls.set_metadata(MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
@@ -265,13 +263,19 @@ impl Media {
                 cover_url: t.cover.as_deref(),
                 duration: t.len,
             });
+            #[cfg(target_os = "ios")]
+            ios::set_metadata(t);
         }
-        // Windows puts back the position it had before and macOS drops it: send it again.
+        // Windows puts back the position it had before and macOS/iOS need it sent again.
         self.resend = true;
     }
 
     /// A song starts playing at `at`.
     pub fn start(&mut self, at: Duration) {
+        #[cfg(target_os = "ios")]
+        {
+            self.playing = None;
+        }
         self.send(true, at, Instant::now());
     }
 
@@ -297,53 +301,78 @@ impl Media {
     fn send(&mut self, playing: bool, pos: Duration, now: Instant) {
         self.resend = false;
         self.sent = Some(Sent { playing, pos, at: now });
-        let progress = Some(MediaPosition(pos));
-        let _ = self.controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
-        if self.playing == Some(playing) {
-            return;
-        }
+        let changed = self.playing != Some(playing);
         self.playing = Some(playing);
-        #[cfg(windows)]
-        if let Some(bar) = self.thumbbar.as_ref().and_then(|c| c.try_borrow_mut().ok()).as_mut().and_then(|b| b.as_mut()) {
-            bar.set_playing(playing);
+        #[cfg(target_os = "ios")]
+        {
+            if changed && playing {
+                ios::ensure_active();
+            }
+            ios::set_playback(playing, pos);
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let progress = Some(MediaPosition(pos));
+            let _ = self.controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+            #[cfg(windows)]
+            if changed
+                && let Some(bar) = self.thumbbar.as_ref().and_then(|c| c.try_borrow_mut().ok()).as_mut().and_then(|b| b.as_mut())
+            {
+                bar.set_playing(playing);
+            }
+            #[cfg(not(windows))]
+            let _ = changed;
         }
     }
 
     /// The app's volume (the slider's 0–1), where the OS shows it: only MPRIS does. Gives
     /// how soon to call again while a change settles.
     pub fn sync_volume(&mut self, volume: f32) -> Option<Duration> {
-        if !MPRIS {
-            return None;
+        #[cfg(target_os = "ios")]
+        {
+            let _ = volume;
+            None
         }
-        let now = Instant::now();
-        let since = match self.volume {
-            Some((v, at)) if v == volume => at,
-            _ => self.volume.insert((volume, now)).1,
-        };
-        let wait = volume_wait(self.reported, volume, since, now)?;
-        if !wait.is_zero() {
-            return Some(wait);
+        #[cfg(not(target_os = "ios"))]
+        {
+            if !MPRIS {
+                return None;
+            }
+            let now = Instant::now();
+            let since = match self.volume {
+                Some((v, at)) if v == volume => at,
+                _ => self.volume.insert((volume, now)).1,
+            };
+            let wait = volume_wait(self.reported, volume, since, now)?;
+            if !wait.is_zero() {
+                return Some(wait);
+            }
+            self.reported = Some(volume);
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            let _ = self.controls.set_volume(volume as f64);
+            None
         }
-        self.reported = Some(volume);
-        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-        let _ = self.controls.set_volume(volume as f64);
-        None
     }
 
     /// The app's shuffle and repeat, where the OS shows them: only MPRIS does. Each goes
     /// out when it changes.
     pub fn sync_modes(&mut self, shuffle: bool, repeat: Repeat) {
-        if !MPRIS {
-            return;
-        }
-        let repeat = loop_status(repeat);
-        if self.shuffle.replace(shuffle) != Some(shuffle) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            let _ = self.controls.set_shuffle(shuffle);
-        }
-        if self.repeat.replace(repeat) != Some(repeat) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            let _ = self.controls.set_loop_status(repeat);
+        #[cfg(target_os = "ios")]
+        let _ = (shuffle, repeat);
+        #[cfg(not(target_os = "ios"))]
+        {
+            if !MPRIS {
+                return;
+            }
+            let repeat = loop_status(repeat);
+            if self.shuffle.replace(shuffle) != Some(shuffle) {
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+                let _ = self.controls.set_shuffle(shuffle);
+            }
+            if self.repeat.replace(repeat) != Some(repeat) {
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+                let _ = self.controls.set_loop_status(repeat);
+            }
         }
     }
 
@@ -351,16 +380,23 @@ impl Media {
     /// widget that showed it before the app said no (a jam guest) goes back to what the
     /// app has.
     pub fn resend_shuffle(&mut self) {
-        self.shuffle = None;
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.shuffle = None;
+        }
     }
 
     /// As `resend_shuffle`, for repeat.
     pub fn resend_repeat(&mut self) {
-        self.repeat = None;
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.repeat = None;
+        }
     }
 }
 
 /// The app's repeat as MPRIS has it: Repeat all repeats the queue, MPRIS's "playlist".
+#[cfg(any(not(target_os = "ios"), test))]
 pub fn loop_status(repeat: Repeat) -> LoopStatus {
     match repeat {
         Repeat::Off => LoopStatus::None,
@@ -442,8 +478,119 @@ fn jumped(sent: Option<&Sent>, loading: bool, pos: Duration, now: Instant) -> bo
 
 /// How long until `volume`, unchanged `since`, is to be reported (zero: now). `None` if
 /// the OS has it already.
+#[cfg(any(not(target_os = "ios"), test))]
 fn volume_wait(reported: Option<f32>, volume: f32, since: Instant, now: Instant) -> Option<Duration> {
     (reported != Some(volume)).then(|| VOLUME_SETTLE.saturating_sub(now.saturating_duration_since(since)))
+}
+
+/// Maps the C ABI event codes (`ytm_rs_ios_media_event`) onto [`MediaControlEvent`].
+/// Unknown codes and negative, non-finite or overflowing second arguments are rejected.
+#[cfg(any(target_os = "ios", test))]
+fn decode_ios_event(kind: u32, arg_secs: f64) -> Option<MediaControlEvent> {
+    let secs = || Duration::try_from_secs_f64(arg_secs).ok();
+    let seek = |dir| {
+        let d = secs()?;
+        Some(if d.is_zero() { MediaControlEvent::Seek(dir) } else { MediaControlEvent::SeekBy(dir, d) })
+    };
+    match kind {
+        0 => Some(MediaControlEvent::Play),
+        1 => Some(MediaControlEvent::Pause),
+        2 => Some(MediaControlEvent::Toggle),
+        3 => Some(MediaControlEvent::Next),
+        4 => Some(MediaControlEvent::Previous),
+        5 => Some(MediaControlEvent::Stop),
+        6 => secs().map(|d| MediaControlEvent::SetPosition(MediaPosition(d))),
+        7 => seek(SeekDirection::Forward),
+        8 => seek(SeekDirection::Backward),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+mod ios {
+    use super::{MediaControlEvent, Track, decode_ios_event};
+    use std::ffi::{CStr, CString, c_char};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    pub(super) type SetMetadataFn = extern "C" fn(*const c_char, *const c_char, *const c_char, *const c_char, f64);
+    pub(super) type SetPlaybackFn = extern "C" fn(u8, f64);
+    pub(super) type EnsureActiveFn = extern "C" fn();
+    type EventHandler = Arc<dyn Fn(MediaControlEvent) + Send + Sync>;
+
+    #[derive(Clone, Copy)]
+    struct Callbacks {
+        set_metadata: Option<SetMetadataFn>,
+        set_playback: Option<SetPlaybackFn>,
+        ensure_active: Option<EnsureActiveFn>,
+    }
+
+    static CALLBACKS: Mutex<Callbacks> = Mutex::new(Callbacks {
+        set_metadata: None,
+        set_playback: None,
+        ensure_active: None,
+    });
+    static HANDLER: Mutex<Option<EventHandler>> = Mutex::new(None);
+
+    pub(super) fn attach(handler: impl Fn(MediaControlEvent) + Send + Sync + 'static) {
+        *HANDLER.lock().unwrap() = Some(Arc::new(handler));
+    }
+
+    fn c_string(s: &str) -> CString {
+        CString::new(s).unwrap_or_else(|_| CString::new(s.replace('\0', "")).unwrap_or_default())
+    }
+
+    pub(super) fn set_metadata(t: &Track) {
+        let cb = CALLBACKS.lock().unwrap().set_metadata;
+        let Some(cb) = cb else { return };
+        let title = c_string(&t.title);
+        let artist = c_string(&t.artist);
+        let album = t.album.as_deref().map(c_string);
+        let cover = t.cover.as_deref().map(c_string);
+        let ptr = |s: &Option<CString>| s.as_deref().map_or(std::ptr::null(), CStr::as_ptr);
+        let duration_secs = t.len.map_or(-1.0, |d| d.as_secs_f64());
+        cb(title.as_ptr(), artist.as_ptr(), ptr(&album), ptr(&cover), duration_secs);
+    }
+
+    pub(super) fn set_playback(playing: bool, pos: Duration) {
+        let cb = CALLBACKS.lock().unwrap().set_playback;
+        if let Some(cb) = cb {
+            cb(u8::from(playing), pos.as_secs_f64());
+        }
+    }
+
+    pub(super) fn ensure_active() {
+        let cb = CALLBACKS.lock().unwrap().ensure_active;
+        if let Some(cb) = cb {
+            cb();
+        }
+    }
+
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub extern "C" fn ytm_rs_register_ios_media(
+        set_metadata_fn: Option<SetMetadataFn>,
+        set_playback_fn: Option<SetPlaybackFn>,
+        ensure_active_fn: Option<EnsureActiveFn>,
+    ) {
+        *CALLBACKS.lock().unwrap() = Callbacks {
+            set_metadata: set_metadata_fn,
+            set_playback: set_playback_fn,
+            ensure_active: ensure_active_fn,
+        };
+    }
+
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub extern "C" fn ytm_rs_ios_media_event(kind: u32, arg_secs: f64) {
+        let Some(ev) = decode_ios_event(kind, arg_secs) else {
+            log::debug!("ios media: ignoring unknown or invalid event ({kind}, {arg_secs})");
+            return;
+        };
+        // Cloned under the lock, invoked outside it.
+        let handler = HANDLER.lock().unwrap().clone();
+        if let Some(handler) = handler {
+            handler(ev);
+        }
+    }
 }
 
 /// Where a seek from the OS lands: at a position, or by an amount from `pos`, kept
@@ -470,6 +617,8 @@ pub fn volume_from_os(v: f64) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::{CStr, c_char};
+    use std::sync::Mutex;
 
     fn s(secs: u64) -> Duration {
         Duration::from_secs(secs)
@@ -494,11 +643,14 @@ mod tests {
             assert!(repeat_from_os(status) == repeat);
         }
         // The names on the bus, and nothing else.
-        for status in [LoopStatus::None, LoopStatus::Track, LoopStatus::Playlist] {
-            assert_eq!(LoopStatus::from_name(status.as_str()), Some(status));
+        #[cfg(not(target_os = "ios"))]
+        {
+            for status in [LoopStatus::None, LoopStatus::Track, LoopStatus::Playlist] {
+                assert_eq!(LoopStatus::from_name(status.as_str()), Some(status));
+            }
+            assert_eq!(LoopStatus::from_name("track"), None);
+            assert_eq!(LoopStatus::from_name(""), None);
         }
-        assert_eq!(LoopStatus::from_name("track"), None);
-        assert_eq!(LoopStatus::from_name(""), None);
     }
 
     #[test]
@@ -598,5 +750,145 @@ mod tests {
         assert!(stale(Some(&playing), true, s(60), t + s(1), false));
         assert_eq!(playing.shown(t + s(5), false), s(10));
         assert_eq!(playing.shown(t + s(5), true), s(15));
+    }
+
+    #[test]
+    fn decodes_ios_media_events() {
+        assert_eq!(decode_ios_event(0, 0.0), Some(MediaControlEvent::Play));
+        assert_eq!(decode_ios_event(1, 0.0), Some(MediaControlEvent::Pause));
+        assert_eq!(decode_ios_event(2, 0.0), Some(MediaControlEvent::Toggle));
+        assert_eq!(decode_ios_event(3, 0.0), Some(MediaControlEvent::Next));
+        assert_eq!(decode_ios_event(4, 0.0), Some(MediaControlEvent::Previous));
+        assert_eq!(decode_ios_event(5, 0.0), Some(MediaControlEvent::Stop));
+        assert_eq!(decode_ios_event(6, 0.0), Some(MediaControlEvent::SetPosition(MediaPosition(Duration::ZERO))));
+        assert_eq!(decode_ios_event(6, 42.5), Some(MediaControlEvent::SetPosition(MediaPosition(Duration::from_millis(42_500)))));
+        assert_eq!(decode_ios_event(7, 15.0), Some(MediaControlEvent::SeekBy(SeekDirection::Forward, s(15))));
+        assert_eq!(decode_ios_event(8, 15.0), Some(MediaControlEvent::SeekBy(SeekDirection::Backward, s(15))));
+        assert_eq!(decode_ios_event(7, 0.0), Some(MediaControlEvent::Seek(SeekDirection::Forward)));
+        assert_eq!(decode_ios_event(8, 0.0), Some(MediaControlEvent::Seek(SeekDirection::Backward)));
+
+        // Reject invalid codes and non-finite / negative / overflowing positions.
+        assert_eq!(decode_ios_event(9, 0.0), None);
+        assert_eq!(decode_ios_event(u32::MAX, 0.0), None);
+        assert_eq!(decode_ios_event(6, -1.0), None);
+        assert_eq!(decode_ios_event(6, f64::NAN), None);
+        assert_eq!(decode_ios_event(6, f64::INFINITY), None);
+        assert_eq!(decode_ios_event(6, f64::NEG_INFINITY), None);
+        assert_eq!(decode_ios_event(6, f64::MAX), None);
+        assert_eq!(decode_ios_event(7, -5.0), None);
+        assert_eq!(decode_ios_event(8, f64::NAN), None);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct RecordedMeta {
+        title: Option<String>,
+        artist: Option<String>,
+        album: Option<String>,
+        cover: Option<String>,
+        duration_secs: f64,
+    }
+
+    static META_LOG: Mutex<Vec<RecordedMeta>> = Mutex::new(Vec::new());
+    static PLAY_LOG: Mutex<Vec<(u8, f64)>> = Mutex::new(Vec::new());
+    static ACTIVE_COUNT: Mutex<u32> = Mutex::new(0);
+
+    fn read_opt_cstr(p: *const c_char) -> Option<String> {
+        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    }
+
+    extern "C" fn fake_set_metadata(title: *const c_char, artist: *const c_char, album: *const c_char, cover: *const c_char, duration_secs: f64) {
+        META_LOG.lock().unwrap().push(RecordedMeta {
+            title: read_opt_cstr(title),
+            artist: read_opt_cstr(artist),
+            album: read_opt_cstr(album),
+            cover: read_opt_cstr(cover),
+            duration_secs,
+        });
+    }
+
+    extern "C" fn fake_set_playback(playing: u8, elapsed_secs: f64) {
+        PLAY_LOG.lock().unwrap().push((playing, elapsed_secs));
+    }
+
+    extern "C" fn fake_ensure_active() {
+        *ACTIVE_COUNT.lock().unwrap() += 1;
+    }
+
+    #[test]
+    fn ios_bridge_round_trips() {
+        META_LOG.lock().unwrap().clear();
+        PLAY_LOG.lock().unwrap().clear();
+        *ACTIVE_COUNT.lock().unwrap() = 0;
+
+        // Unregistered callbacks are safe no-ops.
+        ios::ytm_rs_register_ios_media(None, None, None);
+        let sample = Track {
+            title: "One More Time".into(),
+            artist: "Daft Punk".into(),
+            album: Some("Discovery".into()),
+            cover: Some("file:///tmp/cover.jpg".into()),
+            listed: true,
+            len: Some(s(320)),
+        };
+        ios::set_metadata(&sample);
+        ios::set_playback(true, s(12));
+        ios::ensure_active();
+        assert!(META_LOG.lock().unwrap().is_empty());
+
+        // Registered callbacks receive exact values and NULL for absent optional fields.
+        ios::ytm_rs_register_ios_media(Some(fake_set_metadata), Some(fake_set_playback), Some(fake_ensure_active));
+        ios::set_metadata(&sample);
+        let bare = Track {
+            title: "Untitled\0Song".into(),
+            artist: "Unknown".into(),
+            album: None,
+            cover: None,
+            listed: false,
+            len: None,
+        };
+        ios::set_metadata(&bare);
+        ios::ensure_active();
+        ios::set_playback(true, Duration::from_millis(12_500));
+        ios::set_playback(false, s(30));
+
+        assert_eq!(
+            *META_LOG.lock().unwrap(),
+            vec![
+                RecordedMeta {
+                    title: Some("One More Time".into()),
+                    artist: Some("Daft Punk".into()),
+                    album: Some("Discovery".into()),
+                    cover: Some("file:///tmp/cover.jpg".into()),
+                    duration_secs: 320.0,
+                },
+                RecordedMeta {
+                    title: Some("UntitledSong".into()),
+                    artist: Some("Unknown".into()),
+                    album: None,
+                    cover: None,
+                    duration_secs: -1.0,
+                },
+            ]
+        );
+        assert_eq!(*PLAY_LOG.lock().unwrap(), vec![(1, 12.5), (0, 30.0)]);
+        assert_eq!(*ACTIVE_COUNT.lock().unwrap(), 1);
+
+        // Events flow through the attached handler; invalid ones are dropped.
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        ios::attach(move |ev| g.lock().unwrap().push(ev));
+        ios::ytm_rs_ios_media_event(0, 0.0);
+        ios::ytm_rs_ios_media_event(6, 88.0);
+        ios::ytm_rs_ios_media_event(99, 0.0);
+        ios::ytm_rs_ios_media_event(6, -3.0);
+        assert_eq!(
+            *got.lock().unwrap(),
+            vec![
+                MediaControlEvent::Play,
+                MediaControlEvent::SetPosition(MediaPosition(s(88))),
+            ]
+        );
+
+        ios::ytm_rs_register_ios_media(None, None, None);
     }
 }
