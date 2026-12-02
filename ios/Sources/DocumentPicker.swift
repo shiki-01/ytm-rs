@@ -27,8 +27,12 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
     }
 
     private static func present(requestId: UInt64, allowMultiple: Bool, extensionsCsv: String) {
-        guard current == nil, let host = topViewController() else {
-            ytm_rs_ios_file_picker_result(requestId, nil, 0)
+        guard current == nil else {
+            ytm_rs_ios_file_picker_result(requestId, nil, 0, "file picker already open")
+            return
+        }
+        guard let host = topViewController() else {
+            ytm_rs_ios_file_picker_result(requestId, nil, 0, "no active view controller to present file picker")
             return
         }
         var types = extensionsCsv
@@ -48,7 +52,7 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         host.present(picker, animated: true)
         // UIKit may refuse the presentation without telling anyone.
         if picker.presentingViewController == nil {
-            owner.finish([])
+            owner.fail("UIKit refused to present file picker")
         }
     }
 
@@ -79,41 +83,103 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         return host
     }
 
-    /// Reports to Rust (once) and lets go of this picker.
-    fileprivate func finish(_ urls: [URL]) {
+    /// Reports to Rust (once) and lets go of this picker. `error` non-nil is an abnormal
+    /// end; no paths and no error is a plain cancel.
+    private func finish(paths: [String], error: String?) {
         guard !answered else { return }
         answered = true
         IosDocumentPicker.current = nil
         // The C strings live until the result call returns.
-        let cStrings: [UnsafeMutablePointer<CChar>?] = urls.map { strdup($0.path) }
+        let cStrings: [UnsafeMutablePointer<CChar>?] = paths.map { strdup($0) }
         defer { cStrings.forEach { free($0) } }
-        if cStrings.isEmpty {
-            ytm_rs_ios_file_picker_result(requestId, nil, 0)
-        } else {
-            cStrings.withUnsafeBufferPointer { buffer in
-                buffer.withMemoryRebound(to: UnsafePointer<CChar>?.self) { paths in
-                    ytm_rs_ios_file_picker_result(requestId, paths.baseAddress, paths.count)
+        let report = { (message: UnsafePointer<CChar>?) in
+            if cStrings.isEmpty {
+                ytm_rs_ios_file_picker_result(self.requestId, nil, 0, message)
+            } else {
+                cStrings.withUnsafeBufferPointer { buffer in
+                    buffer.withMemoryRebound(to: UnsafePointer<CChar>?.self) { pointers in
+                        ytm_rs_ios_file_picker_result(self.requestId, pointers.baseAddress, pointers.count, message)
+                    }
                 }
             }
+        }
+        if let error = error {
+            error.withCString { report($0) }
+        } else {
+            report(nil)
+        }
+    }
+
+    fileprivate func cancel() {
+        finish(paths: [], error: nil)
+    }
+
+    fileprivate func fail(_ message: String) {
+        finish(paths: [], error: message)
+    }
+
+    /// Copies each picked file into an app-owned staging directory *before* returning from
+    /// the delegate callback: the `asCopy` temporary files may be reclaimed by iOS as soon
+    /// as it returns, while Rust only reads the paths on a later frame. Rust deletes the
+    /// staged files when done.
+    private func stage(_ urls: [URL]) {
+        guard !urls.isEmpty else {
+            fail("iOS document picker returned no files")
+            return
+        }
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("ytm-rs-picker-\(requestId)", isDirectory: true)
+        var staged: [String] = []
+        var errors: [String] = []
+        for (index, url) in urls.enumerated() {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let rawName = url.lastPathComponent
+            let name = (rawName.isEmpty || rawName == "/" || rawName == "." || rawName == ".." || rawName.contains("/"))
+                ? "picked-\(index).json" : rawName
+            let subdir = stagingDir.appendingPathComponent("\(index)", isDirectory: true)
+            do {
+                try fm.createDirectory(at: subdir, withIntermediateDirectories: true)
+                let dest = subdir.appendingPathComponent(name)
+                do {
+                    try fm.copyItem(at: url, to: dest)
+                } catch {
+                    // Fall back to reading the bytes directly.
+                    try? fm.removeItem(at: dest)
+                    try Data(contentsOf: url).write(to: dest)
+                }
+                staged.append(dest.path(percentEncoded: false))
+            } catch {
+                try? fm.removeItem(at: subdir)
+                errors.append("\(name): \(error.localizedDescription)")
+            }
+        }
+        if !errors.isEmpty || staged.isEmpty {
+            // Any failure is reported (the C ABI ignores paths alongside an error), so
+            // nothing staged is handed over: clean everything up.
+            try? fm.removeItem(at: stagingDir)
+            fail(errors.isEmpty ? "iOS document picker returned no files" : errors.joined(separator: "; "))
+        } else {
+            finish(paths: staged, error: nil)
         }
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        finish(urls)
+        stage(urls)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finish([])
+        cancel()
     }
 
     /// Swiping the form sheet down dismisses it without either delegate call above.
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        finish([])
+        cancel()
     }
 }
 
 /// Fallback for a picker that goes away without any delegate callback (e.g. a
-/// programmatic `dismiss`): when the picker is released, answer with "nothing picked".
+/// programmatic `dismiss`): when the picker is released, report a failure.
 /// `IosDocumentPicker.finish` ignores it if already answered. Deferred to the main
 /// queue so it never runs ahead of a delegate callback still being delivered.
 private final class DeinitSentinel {
@@ -125,7 +191,7 @@ private final class DeinitSentinel {
 
     deinit {
         let owner = self.owner
-        DispatchQueue.main.async { owner.finish([]) }
+        DispatchQueue.main.async { owner.fail("file picker dismissed without delegate callback") }
     }
 }
 

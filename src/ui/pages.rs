@@ -2887,6 +2887,8 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
 pub(super) enum LyricSlidePick {
     Import(Vec<std::path::PathBuf>),
     Update { target: std::path::PathBuf, src: std::path::PathBuf },
+    /// The picker failed (could not be shown, or the files could not be handed over).
+    Failed(String),
 }
 
 impl App {
@@ -2906,11 +2908,15 @@ impl App {
             "JSON",
             &["json"],
             multiple,
-            Box::new(move |paths| {
-                let pick = match (target, paths.len()) {
-                    (_, 0) => None,
-                    (None, _) => Some(LyricSlidePick::Import(paths)),
-                    (Some(target), _) => Some(LyricSlidePick::Update { target, src: paths.into_iter().next().unwrap() }),
+            Box::new(move |outcome| {
+                use crate::file_picker::PickOutcome;
+                let pick = match outcome {
+                    PickOutcome::Cancelled => None,
+                    PickOutcome::Failed(err) => Some(LyricSlidePick::Failed(err)),
+                    PickOutcome::Picked(paths) => match target {
+                        None => Some(LyricSlidePick::Import(paths)),
+                        Some(target) => paths.into_iter().next().map(|src| LyricSlidePick::Update { target, src }),
+                    },
                 };
                 if let Some(pick) = pick {
                     *slot.lock().unwrap() = Some(pick);
@@ -2929,6 +2935,10 @@ impl App {
         let dir = self.backend.data_dir().join(crate::lyrics::LYRICSLIDE_DIR);
         // iOS hands over temporary copies (`asCopy`): removed once they're dealt with.
         let temp = match pick {
+            LyricSlidePick::Failed(err) => {
+                self.lyricslide_status = Some((false, err));
+                Vec::new()
+            }
             LyricSlidePick::Import(paths) => {
                 let report = crate::lyrics::import_lyricslide_files(&dir, &paths);
                 let mut parts = Vec::new();
@@ -2936,7 +2946,7 @@ impl App {
                     parts.push(tr!("settings-lyricslide-imported", imported = report.imported, updated = report.updated));
                 }
                 if !report.rejected.is_empty() {
-                    let names = report.rejected.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+                    let names = report.rejected.iter().map(|(n, reason)| format!("{n} ({reason})")).collect::<Vec<_>>().join(", ");
                     parts.push(tr!("settings-lyricslide-rejected", count = report.rejected.len(), names = names));
                 }
                 if !parts.is_empty() {
@@ -2965,6 +2975,15 @@ impl App {
         #[cfg(target_os = "ios")]
         for path in &temp {
             let _ = std::fs::remove_file(path);
+            // Staged as `<tmp>/ytm-rs-picker-<id>/<index>/<name>` by DocumentPicker.swift:
+            // drop the emptied directories too, but only ones that match that layout.
+            if let Some(index_dir) = path.parent()
+                && let Some(staging) = index_dir.parent()
+                && staging.file_name().is_some_and(|n| n.to_string_lossy().starts_with("ytm-rs-picker-"))
+            {
+                let _ = std::fs::remove_dir(index_dir);
+                let _ = std::fs::remove_dir(staging);
+            }
         }
         #[cfg(not(target_os = "ios"))]
         let _ = temp;

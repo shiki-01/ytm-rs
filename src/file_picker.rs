@@ -15,8 +15,21 @@
 
 use std::path::PathBuf;
 
-/// What to do with the chosen files; an empty list means the picker was cancelled.
-pub type Callback = Box<dyn FnOnce(Vec<PathBuf>) + Send>;
+/// How a picker request ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PickOutcome {
+    /// The files the user chose (never empty).
+    Picked(Vec<PathBuf>),
+    /// The user dismissed the picker without choosing.
+    Cancelled,
+    /// The picker could not be shown, or the chosen files could not be handed over.
+    /// (Only the iOS bridge constructs it outside tests.)
+    #[cfg_attr(not(any(target_os = "ios", all(test, unix))), allow(dead_code))]
+    Failed(String),
+}
+
+/// What to do with the outcome of a picker request.
+pub type Callback = Box<dyn FnOnce(PickOutcome) + Send>;
 
 /// One outstanding request at a time, matched by id. (Only the iOS bridge uses it
 /// outside tests.)
@@ -51,8 +64,7 @@ impl Tracker {
 }
 
 /// Lets the user choose files (`extensions` without dots, e.g. `["json"]`, shown as
-/// `filter_name`); `done` gets the paths, or an empty list when cancelled or when no
-/// picker could be shown. It's always called exactly once: on desktop from the dialog's
+/// `filter_name`); `done` gets the [`PickOutcome`] (picked, cancelled, or failed). It's always called exactly once: on desktop from the dialog's
 /// own thread; on iOS from the UI thread when Swift reports back (or at once, from the
 /// calling thread, if no picker could be started). On iOS the paths are temporary
 /// copies the caller should delete when it's done with them.
@@ -60,8 +72,8 @@ pub fn pick(title: String, filter_name: &'static str, extensions: &'static [&'st
     #[cfg(not(target_os = "ios"))]
     std::thread::spawn(move || {
         let dialog = rfd::FileDialog::new().set_title(title).add_filter(filter_name, extensions);
-        let paths = if multiple { dialog.pick_files().unwrap_or_default() } else { dialog.pick_file().into_iter().collect() };
-        done(paths);
+        let paths: Vec<PathBuf> = if multiple { dialog.pick_files().unwrap_or_default() } else { dialog.pick_file().into_iter().collect() };
+        done(if paths.is_empty() { PickOutcome::Cancelled } else { PickOutcome::Picked(paths) });
     });
     #[cfg(target_os = "ios")]
     {
@@ -72,7 +84,7 @@ pub fn pick(title: String, filter_name: &'static str, extensions: &'static [&'st
 
 #[cfg(any(target_os = "ios", all(test, unix)))]
 mod ios {
-    use super::{Callback, Tracker};
+    use super::{Callback, PickOutcome, Tracker};
     use std::ffi::{CStr, CString, c_char};
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -91,22 +103,22 @@ mod ios {
         let begun = TRACKER.lock().unwrap().begin(done);
         let id = match begun {
             Ok(id) => id,
-            Err(done) => return done(Vec::new()),
+            Err(done) => return done(PickOutcome::Failed("file picker is already open".into())),
         };
         let open = *OPEN.lock().unwrap();
         let Some(open) = open else {
             log::error!("file picker: no opener registered by the Swift side");
-            return complete(id, Vec::new());
+            return complete(id, PickOutcome::Failed("iOS file picker is not registered".into()));
         };
         let csv = CString::new(extensions.join(",")).unwrap_or_default();
         open(id, multiple as u8, csv.as_ptr());
     }
 
-    fn complete(id: u64, paths: Vec<PathBuf>) {
+    fn complete(id: u64, outcome: PickOutcome) {
         // Taken under the lock, run outside it.
         let cb = TRACKER.lock().unwrap().finish(id);
         match cb {
-            Some(cb) => cb(paths),
+            Some(cb) => cb(outcome),
             None => log::debug!("file picker: ignoring a result for request {id}"),
         }
     }
@@ -118,9 +130,10 @@ mod ios {
 
     /// # Safety
     /// `paths` must point to `count` valid NUL-terminated strings (or be null with
-    /// `count == 0`); they're only read during this call.
+    /// `count == 0`); `error_message` is null or a valid NUL-terminated string. They're
+    /// only read during this call.
     #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
-    pub unsafe extern "C" fn ytm_rs_ios_file_picker_result(request_id: u64, paths: *const *const c_char, count: usize) {
+    pub unsafe extern "C" fn ytm_rs_ios_file_picker_result(request_id: u64, paths: *const *const c_char, count: usize, error_message: *const c_char) {
         use std::os::unix::ffi::OsStrExt;
         let mut out = Vec::new();
         if !paths.is_null() {
@@ -131,7 +144,15 @@ mod ios {
                 }
             }
         }
-        complete(request_id, out);
+        let error = if error_message.is_null() { String::new() } else { unsafe { CStr::from_ptr(error_message) }.to_string_lossy().into_owned() };
+        let outcome = if !error.is_empty() {
+            PickOutcome::Failed(error)
+        } else if out.is_empty() {
+            PickOutcome::Cancelled
+        } else {
+            PickOutcome::Picked(out)
+        };
+        complete(request_id, outcome);
     }
 }
 
@@ -140,7 +161,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    fn recorder() -> (Arc<Mutex<Vec<Vec<PathBuf>>>>, impl Fn() -> Callback) {
+    fn recorder() -> (Arc<Mutex<Vec<PickOutcome>>>, impl Fn() -> Callback) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let l = log.clone();
         (log, move || {
@@ -154,7 +175,7 @@ mod tests {
         let (log, make) = recorder();
         let mut t = Tracker::default();
         let id = t.begin(make()).ok().unwrap();
-        t.finish(id).unwrap()(vec!["a.json".into()]);
+        t.finish(id).unwrap()(PickOutcome::Picked(vec!["a.json".into()]));
         assert!(t.finish(id).is_none());
         assert_eq!(log.lock().unwrap().len(), 1);
     }
@@ -165,7 +186,8 @@ mod tests {
         let mut t = Tracker::default();
         let id = t.begin(make()).ok().unwrap();
         assert!(t.begin(make()).is_err());
-        t.finish(id).unwrap()(Vec::new());
+        t.finish(id).unwrap()(PickOutcome::Failed("boom".into()));
+        assert_eq!(*_log.lock().unwrap(), vec![PickOutcome::Failed("boom".into())]);
         assert!(t.begin(make()).is_ok());
     }
 
@@ -174,7 +196,7 @@ mod tests {
         let (_log, make) = recorder();
         let mut t = Tracker::default();
         let old = t.begin(make()).ok().unwrap();
-        t.finish(old).unwrap()(Vec::new());
+        t.finish(old).unwrap()(PickOutcome::Cancelled);
         let new = t.begin(make()).ok().unwrap();
         assert!(t.finish(old).is_none());
         assert!(t.finish(new + 1).is_none());
@@ -184,6 +206,7 @@ mod tests {
 
 #[cfg(all(test, unix))]
 mod ios_tests {
+    use super::PickOutcome;
     use super::ios::*;
     use std::ffi::{CStr, CString, c_char};
     use std::path::PathBuf;
@@ -196,7 +219,7 @@ mod ios_tests {
         *LAST.lock().unwrap() = Some((id, csv, multiple));
     }
 
-    fn capture() -> (Arc<Mutex<Vec<Vec<PathBuf>>>>, super::Callback) {
+    fn capture() -> (Arc<Mutex<Vec<PickOutcome>>>, super::Callback) {
         let got = Arc::new(Mutex::new(Vec::new()));
         let g = got.clone();
         (got, Box::new(move |p| g.lock().unwrap().push(p)))
@@ -205,11 +228,11 @@ mod ios_tests {
     /// One test: the bridge's statics are process-wide, so the steps must not interleave.
     #[test]
     fn bridge_round_trips() {
-        // Nothing registered: cancelled at once, and the next request still works.
+        // Nothing registered: failed at once, and the next request still works.
         ytm_rs_register_ios_file_picker(None);
         let (got, cb) = capture();
         pick(&["json"], false, cb);
-        assert_eq!(*got.lock().unwrap(), vec![Vec::<PathBuf>::new()]);
+        assert_eq!(*got.lock().unwrap(), vec![PickOutcome::Failed("iOS file picker is not registered".into())]);
 
         // Registered: the request reaches Swift's function; a busy second one is refused.
         ytm_rs_register_ios_file_picker(Some(fake_open));
@@ -219,25 +242,42 @@ mod ios_tests {
         assert_eq!((csv.as_str(), multiple), ("json,txt", 1));
         let (busy, cb2) = capture();
         pick(&["json"], false, cb2);
-        assert_eq!(*busy.lock().unwrap(), vec![Vec::<PathBuf>::new()]);
+        assert_eq!(*busy.lock().unwrap(), vec![PickOutcome::Failed("file picker is already open".into())]);
         assert!(LAST.lock().unwrap().is_none());
 
         // A stale id changes nothing; the right one delivers the paths once.
-        unsafe { ytm_rs_ios_file_picker_result(id + 100, std::ptr::null(), 0) };
+        unsafe { ytm_rs_ios_file_picker_result(id + 100, std::ptr::null(), 0, std::ptr::null()) };
         assert!(got.lock().unwrap().is_empty());
         let a = CString::new("/tmp/a.json").unwrap();
         let b = CString::new("/tmp/b.json").unwrap();
         let paths = [a.as_ptr(), b.as_ptr()];
-        unsafe { ytm_rs_ios_file_picker_result(id, paths.as_ptr(), paths.len()) };
-        unsafe { ytm_rs_ios_file_picker_result(id, paths.as_ptr(), paths.len()) };
-        assert_eq!(*got.lock().unwrap(), vec![vec![PathBuf::from("/tmp/a.json"), PathBuf::from("/tmp/b.json")]]);
+        unsafe { ytm_rs_ios_file_picker_result(id, paths.as_ptr(), paths.len(), std::ptr::null()) };
+        unsafe { ytm_rs_ios_file_picker_result(id, paths.as_ptr(), paths.len(), std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![PickOutcome::Picked(vec![PathBuf::from("/tmp/a.json"), PathBuf::from("/tmp/b.json")])]);
 
         // NULL paths with count 0 is a cancel.
         let (got, cb) = capture();
         pick(&["json"], false, cb);
         let (id, ..) = LAST.lock().unwrap().take().unwrap();
-        unsafe { ytm_rs_ios_file_picker_result(id, std::ptr::null(), 0) };
-        assert_eq!(*got.lock().unwrap(), vec![Vec::<PathBuf>::new()]);
+        unsafe { ytm_rs_ios_file_picker_result(id, std::ptr::null(), 0, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![PickOutcome::Cancelled]);
+
+        // An empty error string is no error; a real one wins over any paths.
+        let (got, cb) = capture();
+        pick(&["json"], false, cb);
+        let (id, ..) = LAST.lock().unwrap().take().unwrap();
+        let empty = CString::new("").unwrap();
+        unsafe { ytm_rs_ios_file_picker_result(id, std::ptr::null(), 0, empty.as_ptr()) };
+        assert_eq!(*got.lock().unwrap(), vec![PickOutcome::Cancelled]);
+
+        let (got, cb) = capture();
+        pick(&["json"], false, cb);
+        let (id, ..) = LAST.lock().unwrap().take().unwrap();
+        let msg = CString::new("copy failed").unwrap();
+        let a = CString::new("/tmp/a.json").unwrap();
+        let paths = [a.as_ptr()];
+        unsafe { ytm_rs_ios_file_picker_result(id, paths.as_ptr(), paths.len(), msg.as_ptr()) };
+        assert_eq!(*got.lock().unwrap(), vec![PickOutcome::Failed("copy failed".into())]);
         ytm_rs_register_ios_file_picker(None);
     }
 }

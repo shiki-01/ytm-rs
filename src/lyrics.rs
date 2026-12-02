@@ -2216,4 +2216,42 @@ Two");
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn lyricslide_real_export_shape_imports_and_lists() {
+        let base = std::env::temp_dir().join(format!("ytm-rs-lyricslide-real-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let store_dir = base.join("store");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&src_dir).unwrap();
+
+        // Same schema as an app export: top-level array, camelCase keys, optional endTimestamp.
+        let json = r#"[
+            {
+                "videoId": "EGo_m887aJg",
+                "title": "Dummy Song",
+                "lines": [
+                    {"timestamp": 1000, "endTimestamp": 2500, "text": "first line"},
+                    {"timestamp": 2500, "text": "second line"}
+                ],
+                "createdAt": 1700000000000,
+                "updatedAt": 1700000100000
+            }
+        ]"#;
+        let file = src_dir.join("lyricslide-EGo_m887aJg.json");
+        std::fs::write(&file, json).unwrap();
+
+        let report = import_lyricslide_files(&store_dir, std::slice::from_ref(&file));
+        assert!(report.rejected.is_empty(), "rejected: {:?}", report.rejected);
+        assert_eq!((report.imported, report.updated), (1, 0));
+
+        let list = list_lyricslide_files(&store_dir);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].file_name, "lyricslide-EGo_m887aJg.json");
+        assert_eq!(list[0].songs.len(), 1);
+        assert_eq!(list[0].songs[0].title.as_deref(), Some("Dummy Song"));
+        assert_eq!(load_lyricslide(&store_dir, "EGo_m887aJg", 0).unwrap().lines.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
