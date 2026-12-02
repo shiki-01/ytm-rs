@@ -1,3 +1,4 @@
+import ObjectiveC
 import UIKit
 import UniformTypeIdentifiers
 
@@ -36,13 +37,13 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         if types.isEmpty {
             types = [UTType.item]
         }
-        let picker = DismissReportingPicker(forOpeningContentTypes: types, asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.allowsMultipleSelection = allowMultiple
         picker.modalPresentationStyle = .formSheet
         let owner = IosDocumentPicker(requestId: requestId)
         picker.delegate = owner
         picker.presentationController?.delegate = owner
-        picker.owner = owner
+        objc_setAssociatedObject(picker, &sentinelKey, DeinitSentinel(owner: owner), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         current = owner
         host.present(picker, animated: true)
         // UIKit may refuse the presentation without telling anyone.
@@ -111,19 +112,21 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
     }
 }
 
-/// Reports a dismissal that neither delegate callback saw (e.g. a programmatic
-/// `dismiss`); `IosDocumentPicker.finish` ignores it if already answered.
-private final class DismissReportingPicker: UIDocumentPickerViewController {
-    var owner: IosDocumentPicker?
+/// Fallback for a picker that goes away without any delegate callback (e.g. a
+/// programmatic `dismiss`): when the picker is released, answer with "nothing picked".
+/// `IosDocumentPicker.finish` ignores it if already answered. Deferred to the main
+/// queue so it never runs ahead of a delegate callback still being delivered.
+private final class DeinitSentinel {
+    let owner: IosDocumentPicker
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if isBeingDismissed || isMovingFromParent {
-            owner?.finish([])
-        }
+    init(owner: IosDocumentPicker) {
+        self.owner = owner
     }
 
     deinit {
-        owner?.finish([])
+        let owner = self.owner
+        DispatchQueue.main.async { owner.finish([]) }
     }
 }
+
+private var sentinelKey: UInt8 = 0
