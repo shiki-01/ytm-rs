@@ -11,3 +11,7 @@ server/node_modules/
 .playwright-cli/
 target-bisect/
 result
+.orca/
+.claude/agents/
+AGENTS.md
+CLAUDE.md
