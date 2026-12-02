@@ -58,4 +58,15 @@ void ytm_rs_register_ios_media(
 //   6=SetPosition(arg_secs), 7=SeekForward(arg_secs), 8=SeekBackward(arg_secs)
 void ytm_rs_ios_media_event(uint32_t kind, double arg_secs);
 
+// The sign-in WebView modal (src/login.rs, Sources/LoginWebView.swift). Swift registers
+// `open_fn` once before calling ytm_rs_main(), and answers every request_id exactly once
+// with ytm_rs_ios_login_result. `payload` only needs to stay valid during that call.
+// site: 0 = Google (YouTube Music), 1 = Spotify
+typedef void (*ytm_rs_ios_login_open_fn)(uint64_t request_id, uint8_t site);
+
+void ytm_rs_register_ios_login(ytm_rs_ios_login_open_fn open_fn);
+
+// status: 0 = Cookie (payload = cookie string), 1 = Cancelled (payload = NULL), 2 = Failed (payload = error message)
+void ytm_rs_ios_login_result(uint64_t request_id, uint8_t status, const char *payload);
+
 #endif

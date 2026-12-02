@@ -4,9 +4,11 @@
 //! WKWebView on macOS, WebKitGTK on Linux), waits until the flow lands on the app's
 //! site, then hands the session cookies (HttpOnly ones included) to the app.
 //!
-//! The window runs in a child process (`ytm-rs --login <dir>`): tao and winit crash
-//! when both pump windows in one process (STATUS_FATAL_USER_CALLBACK_EXCEPTION), and a
-//! separate process also returns all webview memory to the OS once sign-in ends.
+//! The window runs in a child process on desktop (`ytm-rs --login <dir>`): tao and winit
+//! crash when both pump windows in one process (STATUS_FATAL_USER_CALLBACK_EXCEPTION),
+//! and a separate process also returns all webview memory to the OS once sign-in ends.
+//! On iOS there is no child process: [`spawn`] asks `ios/Sources/LoginWebView.swift` to
+//! present a modal `WKWebView` over a small C ABI registered before `ytm_rs_main()`.
 
 use std::path::PathBuf;
 
@@ -22,7 +24,7 @@ use tao::window::WindowBuilder;
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// Which sign-in.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Site {
     /// youtube.com, for YouTube Music.
     Google,
@@ -30,6 +32,7 @@ pub enum Site {
     Spotify,
 }
 
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 impl Site {
     fn flag(self) -> &'static str {
         match self {
@@ -69,11 +72,49 @@ impl Site {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Google: the `Cookie` header value for youtube.com. Spotify: the `sp_dc` cookie's value.
     Cookie(String),
     Cancelled,
     Failed(String),
+}
+
+/// What to do with the outcome of a sign-in request. (Only the iOS bridge uses it
+/// outside tests.)
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+type Callback = Box<dyn FnOnce(Outcome) + Send>;
+
+/// One outstanding request at a time, matched by id. (Only the iOS bridge uses it
+/// outside tests.)
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+#[derive(Default)]
+struct Tracker {
+    next_id: u64,
+    active: Option<(u64, Callback)>,
+}
+
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+impl Tracker {
+    /// Starts a request, returning its id; `Err` gives the callback back if one is
+    /// already outstanding.
+    fn begin(&mut self, cb: Callback) -> Result<u64, Callback> {
+        if self.active.is_some() {
+            return Err(cb);
+        }
+        self.next_id += 1;
+        self.active = Some((self.next_id, cb));
+        Ok(self.next_id)
+    }
+
+    /// Takes the callback of request `id`; `None` for a stale, unknown or already
+    /// answered id (so a duplicate notification is ignored).
+    fn finish(&mut self, id: u64) -> Option<Callback> {
+        match self.active {
+            Some((active, _)) if active == id => self.active.take().map(|(_, cb)| cb),
+            _ => None,
+        }
+    }
 }
 
 /// Safari's user agent (macOS always reports 10_15_7 here, whatever the version).
@@ -84,12 +125,11 @@ const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWe
 pub const FLAG: &str = "--login";
 pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
-/// iOS has no child process to run a webview in; sign-in there happens through the
-/// native host's own `WKWebView` (outside this crate), which hands the session cookie
-/// in through the FFI boundary instead of calling this.
+/// Show the sign-in sheet on iOS (`ios/Sources/LoginWebView.swift`, a modal
+/// `WKWebView`); `done` is called exactly once.
 #[cfg(target_os = "ios")]
-pub fn spawn(_site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
-    done(Outcome::Failed("sign-in is not available in this build".into()));
+pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+    ios::spawn(site, Box::new(done));
 }
 
 /// Show the sign-in window in a child process; `done` is called exactly once.
@@ -296,10 +336,98 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     Ok(outcome)
 }
 
+#[cfg(any(target_os = "ios", all(test, unix)))]
+mod ios {
+    use super::{Callback, Outcome, Site, Tracker};
+    use std::ffi::{CStr, c_char};
+    use std::sync::Mutex;
+
+    /// The Swift entry that presents the sign-in sheet (`request_id`, `site`:
+    /// 0 = Google, 1 = Spotify); it must later call `ytm_rs_ios_login_result` with
+    /// the same id exactly once.
+    type OpenFn = extern "C" fn(u64, u8);
+
+    const SITE_GOOGLE: u8 = 0;
+    const SITE_SPOTIFY: u8 = 1;
+
+    const STATUS_COOKIE: u8 = 0;
+    const STATUS_CANCELLED: u8 = 1;
+    const STATUS_FAILED: u8 = 2;
+
+    static OPEN: Mutex<Option<OpenFn>> = Mutex::new(None);
+    static TRACKER: Mutex<Tracker> = Mutex::new(Tracker { next_id: 0, active: None });
+
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub fn spawn(site: Site, done: Callback) {
+        // The lock is released before `done` or `open` can run.
+        let begun = TRACKER.lock().unwrap().begin(done);
+        let id = match begun {
+            Ok(id) => id,
+            Err(done) => return done(Outcome::Failed("sign-in window is already open".into())),
+        };
+        let open = *OPEN.lock().unwrap();
+        let Some(open) = open else {
+            log::error!("login: no opener registered by the Swift side");
+            return complete(id, Outcome::Failed("iOS sign-in is not registered".into()));
+        };
+        let raw_site = match site {
+            Site::Google => SITE_GOOGLE,
+            Site::Spotify => SITE_SPOTIFY,
+        };
+        open(id, raw_site);
+    }
+
+    fn complete(id: u64, outcome: Outcome) {
+        // Taken under the lock, run outside it.
+        let cb = TRACKER.lock().unwrap().finish(id);
+        match cb {
+            Some(cb) => cb(outcome),
+            None => log::debug!("login: ignoring a result for request {id}"),
+        }
+    }
+
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub extern "C" fn ytm_rs_register_ios_login(open_fn: Option<OpenFn>) {
+        *OPEN.lock().unwrap() = open_fn;
+    }
+
+    /// # Safety
+    /// `payload` must be null or point to a valid NUL-terminated string, which is only
+    /// read during this call.
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub unsafe extern "C" fn ytm_rs_ios_login_result(request_id: u64, status: u8, payload: *const c_char) {
+        let text = if payload.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(payload) }.to_string_lossy().into_owned()
+        };
+        let outcome = match status {
+            STATUS_COOKIE if !text.is_empty() => Outcome::Cookie(text),
+            STATUS_COOKIE => Outcome::Failed("sign-in returned an empty cookie".into()),
+            STATUS_CANCELLED => Outcome::Cancelled,
+            STATUS_FAILED if !text.is_empty() => Outcome::Failed(text),
+            STATUS_FAILED => Outcome::Failed("sign-in failed".into()),
+            other => Outcome::Failed(format!("unknown iOS sign-in status ({other})")),
+        };
+        complete(request_id, outcome);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::domain_matches;
+    use super::*;
+    use std::sync::{Arc, Mutex};
 
+    fn recorder() -> (Arc<Mutex<Vec<Outcome>>>, impl Fn() -> Callback) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let l = log.clone();
+        (log, move || {
+            let l = l.clone();
+            Box::new(move |o| l.lock().unwrap().push(o))
+        })
+    }
+
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn parent_domain_cookies_go_to_subdomains() {
         assert!(domain_matches("music.youtube.com", ".youtube.com"));
@@ -308,5 +436,134 @@ mod tests {
         assert!(!domain_matches("music.youtube.com", "accounts.google.com"));
         assert!(!domain_matches("music.youtube.com", "tube.com"));
         assert!(!domain_matches("evilyoutube.com", ".youtube.com"));
+    }
+
+    #[test]
+    fn answers_once_and_ignores_duplicates() {
+        let (log, make) = recorder();
+        let mut t = Tracker::default();
+        let id = t.begin(make()).ok().unwrap();
+        t.finish(id).unwrap()(Outcome::Cookie("SAPISID=1".into()));
+        assert!(t.finish(id).is_none());
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn refuses_a_second_request_while_busy() {
+        let (log, make) = recorder();
+        let mut t = Tracker::default();
+        let id = t.begin(make()).ok().unwrap();
+        assert!(t.begin(make()).is_err());
+        t.finish(id).unwrap()(Outcome::Failed("boom".into()));
+        assert_eq!(*log.lock().unwrap(), vec![Outcome::Failed("boom".into())]);
+        assert!(t.begin(make()).is_ok());
+    }
+
+    #[test]
+    fn stale_ids_do_not_release_the_current_request() {
+        let (_log, make) = recorder();
+        let mut t = Tracker::default();
+        let old = t.begin(make()).ok().unwrap();
+        t.finish(old).unwrap()(Outcome::Cancelled);
+        let new = t.begin(make()).ok().unwrap();
+        assert!(t.finish(old).is_none());
+        assert!(t.finish(new + 1).is_none());
+        assert!(t.finish(new).is_some());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod ios_tests {
+    use super::ios::*;
+    use super::{Callback, Outcome, Site};
+    use std::ffi::CString;
+    use std::sync::{Arc, Mutex};
+
+    static LAST: Mutex<Option<(u64, u8)>> = Mutex::new(None);
+
+    extern "C" fn fake_open(id: u64, site: u8) {
+        *LAST.lock().unwrap() = Some((id, site));
+    }
+
+    fn capture() -> (Arc<Mutex<Vec<Outcome>>>, Callback) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        (got, Box::new(move |o| g.lock().unwrap().push(o)))
+    }
+
+    /// One test: the bridge's statics are process-wide, so the steps must not interleave.
+    #[test]
+    fn bridge_round_trips() {
+        // Nothing registered: fails immediately and releases the tracker slot.
+        ytm_rs_register_ios_login(None);
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Failed("iOS sign-in is not registered".into())]);
+
+        // Registered (Google = 0): reaches Swift; a busy second request is refused.
+        ytm_rs_register_ios_login(Some(fake_open));
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        let (id, site) = LAST.lock().unwrap().take().unwrap();
+        assert_eq!(site, 0);
+
+        let (busy, cb2) = capture();
+        spawn(Site::Spotify, cb2);
+        assert_eq!(*busy.lock().unwrap(), vec![Outcome::Failed("sign-in window is already open".into())]);
+        assert!(LAST.lock().unwrap().is_none());
+
+        // Stale id is ignored; matching id delivers Cookie once and ignores duplicate.
+        unsafe { ytm_rs_ios_login_result(id + 100, 1, std::ptr::null()) };
+        assert!(got.lock().unwrap().is_empty());
+
+        let cookie = CString::new("SAPISID=abc; HSID=def").unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 0, cookie.as_ptr()) };
+        unsafe { ytm_rs_ios_login_result(id, 0, cookie.as_ptr()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Cookie("SAPISID=abc; HSID=def".into())]);
+
+        // Spotify = 1: delivers raw sp_dc token value.
+        let (got, cb) = capture();
+        spawn(Site::Spotify, cb);
+        let (id, site) = LAST.lock().unwrap().take().unwrap();
+        assert_eq!(site, 1);
+        let sp_dc = CString::new("AQB_spotify_sp_dc_token").unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 0, sp_dc.as_ptr()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Cookie("AQB_spotify_sp_dc_token".into())]);
+
+        // Status 1 (Cancelled) with NULL payload.
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        let (id, _) = LAST.lock().unwrap().take().unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 1, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Cancelled]);
+
+        // Status 2 (Failed) with error payload, and with NULL payload fallback.
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        let (id, _) = LAST.lock().unwrap().take().unwrap();
+        let err = CString::new("network error").unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 2, err.as_ptr()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Failed("network error".into())]);
+
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        let (id, _) = LAST.lock().unwrap().take().unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 2, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Failed("sign-in failed".into())]);
+
+        // Defensive: empty cookie payload or unknown status code still resolves as Failed.
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        let (id, _) = LAST.lock().unwrap().take().unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 0, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Failed("sign-in returned an empty cookie".into())]);
+
+        let (got, cb) = capture();
+        spawn(Site::Google, cb);
+        let (id, _) = LAST.lock().unwrap().take().unwrap();
+        unsafe { ytm_rs_ios_login_result(id, 99, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![Outcome::Failed("unknown iOS sign-in status (99)".into())]);
+
+        ytm_rs_register_ios_login(None);
     }
 }
