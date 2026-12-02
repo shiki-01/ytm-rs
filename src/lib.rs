@@ -222,7 +222,9 @@ pub fn boot() -> eframe::Result {
         // doesn't exist there, since the crate's `glow` feature is off for that target.
         #[cfg(target_os = "ios")]
         renderer: eframe::Renderer::Wgpu,
-        persist_window: !background,
+        // iOS uses a single full-screen UIWindow; restoring persisted desktop-style position/size
+        // would call `set_outer_position` on launch and makes no sense on mobile.
+        persist_window: !background && !cfg!(target_os = "ios"),
         // Settings live with the rest of the data: beside the portable exe, or a
         // YTM_DATA_DIR profile (e.g. a clean signed-out one for screenshots).
         persistence_path: Some(data_dir().join("app.ron")),

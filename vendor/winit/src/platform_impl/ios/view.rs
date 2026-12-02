@@ -80,11 +80,13 @@ declare_class!(
             .to_physical(scale_factor as f64);
 
             // If the app is started in landscape, the view frame and window bounds can be mismatched.
-            // The view frame will be in portrait and the window bounds in landscape. So apply the
-            // window bounds to the view frame to make it consistent.
+            // The view frame will be in portrait and the window bounds in landscape. Pin the view's
+            // origin to `(0, 0)` while matching `window_bounds.size` so a non-zero `window.bounds.origin`
+            // never offsets `WinitView.frame`.
             let view_frame = self.frame();
-            if view_frame != window_bounds {
-                self.setFrame(window_bounds);
+            let expected_frame = CGRect { origin: CGPoint::ZERO, size: window_bounds.size };
+            if view_frame != expected_frame {
+                self.setFrame(expected_frame);
             }
 
             app_state::handle_nonuser_event(
@@ -517,7 +519,9 @@ impl WinitView {
         let mut touch_events = Vec::new();
         let os_supports_force = app_state::os_capabilities().force_touch;
         for touch in touches {
-            let logical_location = touch.locationInView(None);
+            // Read touch coordinates in `WinitView`'s own coordinate space so they always match
+            // the surface rendered into `self`.
+            let logical_location = touch.locationInView(Some(self));
             let touch_type = touch.r#type();
             let force = if os_supports_force {
                 let trait_collection = self.traitCollection();

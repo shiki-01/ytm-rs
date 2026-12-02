@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_foundation::{
-    CGFloat, CGPoint, CGRect, CGSize, MainThreadBound, MainThreadMarker, NSObjectProtocol,
+    CGFloat, CGRect, CGSize, MainThreadBound, MainThreadMarker, NSObjectProtocol,
 };
 use objc2_ui_kit::{
     UICoordinateSpace, UIResponder, UIScreen, UIScreenOverscanCompensation, UIViewController,
@@ -158,7 +158,7 @@ impl Inner {
     pub fn inner_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
         // NOTE: this intentionally does *not* subtract the safe area (notch/status bar/home
         // indicator). The window's actual frame (set in `set_inner_size`/initialization via
-        // `setFrame(bounds)`) and touch coordinates (via `locationInView(None)` in
+        // `setFrame(bounds)`) and touch coordinates (via `locationInView(Some(self))` in
         // `view.rs::handle_touches`) are both in full-screen space, with no safe area
         // reduction applied. Returning a safe-area-shrunk position here would desync egui's
         // canvas origin from the real drawing surface and touch input, producing the stretched
@@ -178,16 +178,11 @@ impl Inner {
         Ok(position.to_physical(scale_factor))
     }
 
-    pub fn set_outer_position(&self, physical_position: Position) {
-        let scale_factor = self.scale_factor();
-        let position = physical_position.to_logical::<f64>(scale_factor);
-        let screen_frame = self.screen_frame();
-        let new_screen_frame = CGRect {
-            origin: CGPoint { x: position.x as _, y: position.y as _ },
-            size: screen_frame.size,
-        };
-        let bounds = self.rect_from_screen_space(new_screen_frame);
-        self.window.setBounds(bounds);
+    pub fn set_outer_position(&self, _physical_position: Position) {
+        // Mutating `UIWindow.bounds.origin` on iOS's full-screen `UIWindow` shifts all child
+        // content (leaving an undrawn strip and polluting `WinitView.frame` via `layoutSubviews`),
+        // so outer window positioning is intentionally ignored on iOS.
+        debug!("`Window::set_outer_position` is ignored on iOS");
     }
 
     pub fn inner_size(&self) -> PhysicalSize<u32> {
@@ -673,6 +668,7 @@ impl Inner {
         self.window.convertRect_toCoordinateSpace(rect, &screen_space)
     }
 
+    #[allow(dead_code)]
     fn rect_from_screen_space(&self, rect: CGRect) -> CGRect {
         let screen_space = self.window.screen().coordinateSpace();
         self.window.convertRect_fromCoordinateSpace(rect, &screen_space)
