@@ -27,6 +27,8 @@ pub struct Prefs {
     /// The theme whose lyrics look the lyrics take (its fonts, sweep, glow, blur and
     /// breaks), the rest of the app keeping its own. `None`: the theme in use.
     pub look: Option<String>,
+    /// Font for the lyrics in place of the theme's / app's font. `None`: theme/app default.
+    pub font: Option<String>,
 }
 
 /// The range and step of the lyrics text size setting.
@@ -78,6 +80,7 @@ impl Prefs {
             deco_scale: super::shell::load_factor(get("lyric_deco_scale"), DECO_SCALE),
             // A theme since removed: the one in use.
             look: get("lyric_look").filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
+            font: get("lyric_font").map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
             song_offsets: get("lyric_song_offsets").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             pins: get("lyric_pins")
                 .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
@@ -97,6 +100,7 @@ impl Prefs {
         storage.set_string("lyric_weight", self.weight.map_or("", Weight::key).to_owned());
         storage.set_string("lyric_deco_scale", format!("{:.2}", self.deco_scale));
         storage.set_string("lyric_look", self.look.clone().unwrap_or_default());
+        storage.set_string("lyric_font", self.font.clone().unwrap_or_default());
         storage.set_string("lyric_song_offsets", serde_json::to_string(&self.song_offsets).unwrap_or_default());
         let pins: HashMap<&String, &str> = self.pins.iter().map(|(k, p)| (k, p.key())).collect();
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());

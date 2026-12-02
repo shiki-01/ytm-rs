@@ -801,6 +801,154 @@ pub fn load_lyricslide(dir: &Path, video_id: &str, song_ms: i32) -> Option<Lyric
     lyricslide_from(files.iter().map(|(n, t)| (n.as_str(), t.as_str())), video_id, song_ms)
 }
 
+/// インポートした LyricSlide JSON に含まれる1曲分の概要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlideSongMeta {
+    pub video_id: String,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub line_count: usize,
+}
+
+/// `<data dir>/lyricslide` に保存されている1ファイル分の情報。
+#[derive(Debug, Clone)]
+pub struct SlideFileInfo {
+    pub file_name: String,
+    pub path: PathBuf,
+    pub songs: Vec<SlideSongMeta>,
+}
+
+/// 複数ファイルのインポート結果。
+#[derive(Debug, Default, Clone)]
+pub struct SlideImportReport {
+    pub imported: usize,
+    pub updated: usize,
+    pub rejected: Vec<(String, String)>,
+}
+
+fn validate_slide_entry(v: &Value) -> Result<SlideSongMeta, String> {
+    if !v.is_object() {
+        return Err("entry is not a JSON object".into());
+    }
+    let video_id = v["videoId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing or empty videoId".to_owned())?
+        .to_owned();
+    let lines = v["lines"].as_array().ok_or_else(|| "missing lines array".to_owned())?;
+    let mut line_count = 0usize;
+    for l in lines {
+        if !l.is_object() {
+            return Err("line entry is not a JSON object".to_owned());
+        }
+        let has_text = match &l["text"] {
+            Value::String(s) => !s.trim().is_empty(),
+            Value::Number(_) => true,
+            _ => false,
+        };
+        if has_text {
+            line_count += 1;
+        }
+    }
+    if line_count == 0 {
+        return Err("no non-empty lyric lines".to_owned());
+    }
+    let title = v["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let artist = v["artist"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    Ok(SlideSongMeta { video_id, title, artist, line_count })
+}
+
+/// LyricSlide JSON の形式を検証し、含まれる曲の概要を返す。形式が違えば `Err`。
+pub fn validate_lyricslide_json(text: &str) -> Result<Vec<SlideSongMeta>, String> {
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("invalid JSON: {e}"))?;
+    match &v {
+        Value::Object(_) => Ok(vec![validate_slide_entry(&v)?]),
+        Value::Array(items) => {
+            if items.is_empty() {
+                return Err("empty JSON array".into());
+            }
+            items.iter().map(validate_slide_entry).collect()
+        }
+        _ => Err("expected a JSON object or array".into()),
+    }
+}
+
+/// `<data dir>/lyricslide` 内の `*.json` 一覧をファイル名順で返す。
+pub fn list_lyricslide_files(dir: &Path) -> Vec<SlideFileInfo> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))).collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let songs = std::fs::read_to_string(&path).ok().and_then(|t| validate_lyricslide_json(&t).ok()).unwrap_or_default();
+            SlideFileInfo { file_name, path, songs }
+        })
+        .collect()
+}
+
+/// 複数の JSON ファイルを検証し、有効なものだけを `dir` に保存（同名ファイルは上書き）する。
+pub fn import_lyricslide_files(dir: &Path, paths: &[PathBuf]) -> SlideImportReport {
+    let mut report = SlideImportReport::default();
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        for p in paths {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+            report.rejected.push((name, e.to_string()));
+        }
+        return report;
+    }
+    for src in paths {
+        let Some(raw_name) = src.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()) else {
+            report.rejected.push((src.display().to_string(), "invalid file name".into()));
+            continue;
+        };
+        let file_name = if raw_name.to_ascii_lowercase().ends_with(".json") { raw_name } else { format!("{raw_name}.json") };
+        let text = match std::fs::read_to_string(src) {
+            Ok(t) => t,
+            Err(e) => {
+                report.rejected.push((file_name, e.to_string()));
+                continue;
+            }
+        };
+        if let Err(e) = validate_lyricslide_json(&text) {
+            report.rejected.push((file_name, e));
+            continue;
+        }
+        let dest = dir.join(&file_name);
+        let existed = dest.exists();
+        if let Err(e) = std::fs::write(&dest, text.as_bytes()) {
+            report.rejected.push((file_name, e.to_string()));
+            continue;
+        }
+        if existed {
+            report.updated += 1;
+        } else {
+            report.imported += 1;
+        }
+    }
+    report
+}
+
+/// 既存の LyricSlide ファイル `dest` を、検証済みの `src` で上書き更新する。
+pub fn overwrite_lyricslide_file(dest: &Path, src: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(src).map_err(|e| e.to_string())?;
+    validate_lyricslide_json(&text)?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(dest, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// 保存済みの LyricSlide ファイルを削除する。
+pub fn delete_lyricslide_file(path: &Path) -> std::io::Result<()> {
+    if path.is_file() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------- shared helpers
 
 /// Gaps over this long between sung lines become instrumental lines.
@@ -2009,5 +2157,63 @@ Two");
         assert_eq!(bl.sync, Sync::Word);
         assert!(bl.lines.iter().any(|l| l.timed_roman.len() > 3));
         assert_eq!(bl.songwriters, vec!["野田洋次郎"]);
+    }
+
+    #[test]
+    fn lyricslide_validation_rejects_invalid_formats() {
+        assert!(validate_lyricslide_json(r#"{"videoId":"a","title":"Song","artist":"Artist","lines":[{"timestamp":1000,"text":"hi"}]}"#).is_ok());
+        assert!(validate_lyricslide_json("\u{feff}[{\"videoId\":\"a\",\"lines\":[{\"timestamp\":0,\"text\":\"ok\"}]}]").is_ok());
+        assert!(validate_lyricslide_json("{ not json").is_err());
+        assert!(validate_lyricslide_json("42").is_err());
+        assert!(validate_lyricslide_json("[]").is_err());
+        assert!(validate_lyricslide_json(r#"{"title":"no video id","lines":[{"timestamp":0,"text":"hi"}]}"#).is_err());
+        assert!(validate_lyricslide_json(r#"{"videoId":"a"}"#).is_err());
+        assert!(validate_lyricslide_json(r#"{"videoId":"a","lines":[{"timestamp":0,"text":"  "}]}"#).is_err());
+        assert!(validate_lyricslide_json(r#"[{"videoId":"a","lines":[{"timestamp":0,"text":"ok"}]},{"foo":"bar"}]"#).is_err());
+    }
+
+    #[test]
+    fn lyricslide_import_list_overwrite_and_delete() {
+        let base = std::env::temp_dir().join(format!("ytm-rs-lyricslide-mgr-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let store_dir = base.join("store");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&src_dir).unwrap();
+
+        let valid1 = src_dir.join("song1.json");
+        let valid2 = src_dir.join("song2.json");
+        let invalid = src_dir.join("bad.json");
+        std::fs::write(&valid1, r#"{"videoId":"v1","title":"One","lines":[{"timestamp":1000,"text":"hello"}]}"#).unwrap();
+        std::fs::write(&valid2, r#"[{"videoId":"v2","lines":[{"timestamp":2000,"text":"world"}]}]"#).unwrap();
+        std::fs::write(&invalid, r#"{"not":"lyricslide"}"#).unwrap();
+
+        let report = import_lyricslide_files(&store_dir, &[valid1.clone(), valid2.clone(), invalid.clone()]);
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.updated, 0);
+        assert_eq!(report.rejected.len(), 1);
+        assert_eq!(report.rejected[0].0, "bad.json");
+
+        let list = list_lyricslide_files(&store_dir);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].file_name, "song1.json");
+        assert_eq!(list[0].songs[0].title.as_deref(), Some("One"));
+        assert_eq!(list[1].file_name, "song2.json");
+
+        // Re-importing counts as update, invalid overwrite is rejected without clobbering.
+        let report2 = import_lyricslide_files(&store_dir, &[valid1.clone()]);
+        assert_eq!((report2.imported, report2.updated), (0, 1));
+        assert!(overwrite_lyricslide_file(&list[0].path, &invalid).is_err());
+        assert_eq!(load_lyricslide(&store_dir, "v1", 0).unwrap().lines[0].text, "hello");
+
+        let v1_new = src_dir.join("v1_new.json");
+        std::fs::write(&v1_new, r#"{"videoId":"v1","lines":[{"timestamp":1000,"text":"updated"}]}"#).unwrap();
+        overwrite_lyricslide_file(&list[0].path, &v1_new).unwrap();
+        assert_eq!(load_lyricslide(&store_dir, "v1", 0).unwrap().lines[0].text, "updated");
+
+        delete_lyricslide_file(&list[0].path).unwrap();
+        assert_eq!(list_lyricslide_files(&store_dir).len(), 1);
+        assert!(load_lyricslide(&store_dir, "v1", 0).is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

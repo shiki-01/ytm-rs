@@ -825,6 +825,8 @@ pub struct App {
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
+    lyricslide_files: Option<Vec<crate::lyrics::SlideFileInfo>>,
+    lyricslide_status: Option<(bool, String)>,
     /// Rotation of a "record" cover (radians); advances only while playing.
     record_angle: f64,
 
@@ -1310,6 +1312,8 @@ impl App {
             },
             lyric_view: Default::default(),
             lyric_clock: Default::default(),
+            lyricslide_files: None,
+            lyricslide_status: None,
             record_angle: 0.0,
             logged_in,
             signing_in: Default::default(),
@@ -2053,13 +2057,13 @@ impl eframe::App for App {
         if self.chrome_applied.is_some() && theme::fonts_became_ready() {
             self.chrome_applied = Some(String::new());
         }
-        // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        // With the lyrics look or font picked by the listener, whose font may be another too.
+        let chrome = format!("{}|{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default(), self.lyric_prefs.font.as_deref().unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
             }
-            theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look));
+            theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look), self.lyric_prefs.font.as_deref());
             self.chrome_applied = Some(chrome);
         }
         let accent = self.accent_color();
