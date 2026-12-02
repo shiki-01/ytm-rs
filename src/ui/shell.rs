@@ -2810,7 +2810,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
     let screen = ctx.viewport_rect();
     let bottom = screen.bottom() - (app.bar_height(ctx) + 12.0);
-    let max_w = (screen.width() - 32.0).min(520.0).max(120.0);
+    let max_w = (screen.width() - 32.0).clamp(120.0, 520.0);
     let mut clicked = false;
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)

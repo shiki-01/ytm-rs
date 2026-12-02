@@ -186,7 +186,7 @@ impl ListFind {
         if total < MIN_SONGS && self.query.is_empty() {
             return false;
         }
-        let w = ui.available_width().min(BOX_W).max(0.0);
+        let w = ui.available_width().clamp(0.0, BOX_W);
         let (rect, field) = ui.allocate_exact_size(vec2(w, BOX_H), Sense::click());
         let field = field.on_hover_cursor(egui::CursorIcon::Text);
         ui.painter().rect_filled(rect, BOX_H / 2.0, theme::glass(0.09));

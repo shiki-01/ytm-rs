@@ -2037,7 +2037,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     let narrow = region.width() < SETTINGS_NARROW;
     let safe = super::safe_area::insets(ctx);
     // Clear of the window's own buttons, which stay over it, and any top safe area.
-    let top = (if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 }).max(safe.top + 8.0);
+    let top = (if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0_f32 } else { 16.0_f32 }).max(safe.top + 8.0);
     let sheet = if narrow {
         region.with_min_y(region.top() + top)
     } else {
