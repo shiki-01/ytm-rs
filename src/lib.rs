@@ -17,6 +17,7 @@
 mod i18n;
 mod appicon;
 mod autostart;
+mod file_picker;
 mod fullscreen;
 mod hls;
 mod proxy;

@@ -559,6 +559,10 @@ pub struct App {
     /// A picture chosen for Edit playlist, made a cover (`art::playlist_cover`) on the
     /// picker's thread, with the playlist it's for.
     picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
+    /// Settings › Lyrics › LyricSlide: files chosen in the import/update picker.
+    picked_lyricslide: Arc<std::sync::Mutex<Option<pages::LyricSlidePick>>>,
+    /// Set while that picker is open, so a second click doesn't open another.
+    lyricslide_picking: Arc<std::sync::atomic::AtomicBool>,
     liked: HashSet<String>,
     /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
     download_liked: bool,
@@ -1092,6 +1096,8 @@ impl App {
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
+            picked_lyricslide: Default::default(),
+            lyricslide_picking: Default::default(),
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
             kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
@@ -1880,6 +1886,7 @@ impl eframe::App for App {
         if !files.is_empty() {
             self.upload_files(files);
         }
+        self.apply_lyricslide_pick();
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
