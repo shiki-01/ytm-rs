@@ -50,10 +50,9 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         objc_setAssociatedObject(picker, &sentinelKey, DeinitSentinel(owner: owner), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         current = owner
         host.present(picker, animated: true)
-        // UIKit may refuse the presentation without telling anyone.
-        if picker.presentingViewController == nil {
-            owner.fail("UIKit refused to present file picker")
-        }
+        // No synchronous presentingViewController check: on iOS 16+ the remote
+        // picker presents asynchronously, so it is still nil here. If UIKit
+        // refuses, the picker is released and DeinitSentinel reports failure.
     }
 
     /// The frontmost view controller: winit makes a plain `UIWindow` (no scene
