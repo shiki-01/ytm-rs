@@ -1619,6 +1619,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         own: super::karaoke::Own {
             scale: 1.0,
             weight: None,
+            font: app.lyric_prefs.font.clone(),
             deco_scale: 1.0,
             size: Some(13.0),
             anchor: Some(0.5),
@@ -1716,6 +1717,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         own: super::karaoke::Own {
             scale: app.lyric_prefs.text_scale,
             weight: app.lyric_prefs.weight,
+            font: app.lyric_prefs.font.clone(),
             deco_scale: app.lyric_prefs.deco_scale,
             size: None,
             anchor: None,

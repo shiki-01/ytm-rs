@@ -1140,18 +1140,31 @@ pub fn effective_font(theme_font: &str) -> String {
     if choice.is_empty() { theme_font.to_owned() } else { choice.clone() }
 }
 
-/// The family key for a font name: a bundled face, "choice" for the installed font the
-/// listener picked (once loaded), else Inter.
-fn font_key(name: &str) -> &'static str {
-    let name = effective_font(name);
-    if let Some(k) = lyric_key(&name) {
+/// The font name to draw lyrics with: the listener's lyrics font pick if set, else the
+/// app/theme font.
+pub fn effective_lyric_font(theme_font: &str, lyric_font: Option<&str>) -> String {
+    match lyric_font.filter(|f| !f.is_empty()) {
+        Some(f) => f.to_owned(),
+        None => effective_font(theme_font),
+    }
+}
+
+/// The family key for an already-resolved font name (without applying `FONT_CHOICE`).
+fn font_key_exact(name: &str) -> &'static str {
+    if let Some(k) = lyric_key(name) {
         return k;
     }
-    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(&name);
+    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(name);
     if CHOICE.read().unwrap().as_ref().is_some_and(named) {
         return "choice";
     }
     EXTRAS.read().unwrap().iter().position(named).map_or("inter", |i| EXTRA_KEYS[i])
+}
+
+/// The family key for a font name: a bundled face, "choice" for the installed font the
+/// listener picked (once loaded), else Inter.
+fn font_key(name: &str) -> &'static str {
+    font_key_exact(&effective_font(name))
 }
 
 fn family(key: &str, weight: crate::preset::Weight, size: f32) -> FontId {
@@ -1175,8 +1188,17 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// Lyric font for one piece of text. When the font lacks letters the text uses and
 /// Inter has them (Vietnamese, Greek or Cyrillic in DM Sans, Figtree, …), the whole
 /// text is set in Inter rather than mixing two typefaces letter by letter.
+#[cfg(test)]
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
     let key = font_key(name);
+    let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
+    family(key, weight, size)
+}
+
+/// Like [`lyric_font_for`], but `name` is already resolved (e.g. from [`effective_lyric_font`])
+/// and is not overridden by `FONT_CHOICE`.
+pub fn lyric_font_for_exact(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let key = font_key_exact(name);
     let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
     family(key, weight, size)
 }
@@ -1356,9 +1378,9 @@ fn load_choice(ui_font: &str, others: &[&str]) {
     let ui_name = effective_font(ui_font);
     let mut extras: Vec<String> = Vec::new();
     for other in others {
-        let n = effective_font(other);
-        if wanted(&n) && !n.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&n)) {
-            extras.push(n);
+        let n = other.trim();
+        if wanted(n) && !n.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(n)) {
+            extras.push(n.to_owned());
         }
     }
     extras.truncate(EXTRA_KEYS.len());
@@ -1389,6 +1411,8 @@ fn load_installed(all: &[SysFamily], name: String) -> Option<Chosen> {
 // 20 MB CJK collection costs only the glyph pages actually drawn.
 #[cfg(windows)]
 const WIN_JA: (&str, u32) = ("C:\\Windows\\Fonts\\YuGothM.ttc", 0);
+#[cfg(windows)]
+const WIN_JA_FALLBACK: (&str, u32) = ("C:\\Windows\\Fonts\\meiryo.ttc", 0);
 #[cfg(windows)]
 const WIN_ZH_CN: (&str, u32) = ("C:\\Windows\\Fonts\\msyh.ttc", 0);
 #[cfg(windows)]
@@ -1429,6 +1453,7 @@ fn windows_candidates() -> Vec<(&'static str, u32)> {
         ("C:\\Windows\\Fonts\\seguisym.ttf", 0), // symbols, arrows, dingbats
     ];
     out.extend(cjk);
+    out.push(WIN_JA_FALLBACK);
     out.extend([
         ("C:\\Windows\\Fonts\\Nirmala.ttc", 0),  // Indic scripts
         ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
@@ -1446,6 +1471,7 @@ fn windows_candidates() -> Vec<(&'static str, u32)> {
 const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
     ("C:\\Windows\\Fonts\\segoeui.ttf", [("C:\\Windows\\Fonts\\seguisb.ttf", 0), ("C:\\Windows\\Fonts\\segoeuib.ttf", 0)]),
     ("C:\\Windows\\Fonts\\YuGothM.ttc", [("C:\\Windows\\Fonts\\YuGothB.ttc", 0), ("C:\\Windows\\Fonts\\YuGothB.ttc", 0)]),
+    ("C:\\Windows\\Fonts\\meiryo.ttc", [("C:\\Windows\\Fonts\\meiryob.ttc", 0), ("C:\\Windows\\Fonts\\meiryob.ttc", 0)]),
     ("C:\\Windows\\Fonts\\msyh.ttc", [("C:\\Windows\\Fonts\\msyhbd.ttc", 0), ("C:\\Windows\\Fonts\\msyhbd.ttc", 0)]),
     ("C:\\Windows\\Fonts\\msjh.ttc", [("C:\\Windows\\Fonts\\msjhbd.ttc", 0), ("C:\\Windows\\Fonts\\msjhbd.ttc", 0)]),
     ("C:\\Windows\\Fonts\\malgun.ttf", [("C:\\Windows\\Fonts\\malgunbd.ttf", 0), ("C:\\Windows\\Fonts\\malgunbd.ttf", 0)]),
@@ -1453,15 +1479,19 @@ const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
     ("C:\\Windows\\Fonts\\LeelawUI.ttf", [("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0), ("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0)]),
     ("C:\\Windows\\Fonts\\ebrima.ttf", [("C:\\Windows\\Fonts\\ebrimabd.ttf", 0), ("C:\\Windows\\Fonts\\ebrimabd.ttf", 0)]),
 ];
-#[cfg(not(windows))]
-const HEAVIER: &[(&str, [(&str, u32); 2])] = &[];
 
 #[cfg(target_os = "macos")]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+    ("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0),
     ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
     ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
+];
+#[cfg(target_os = "macos")]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
+    ("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", [("/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", 0), ("/System/Library/Fonts/ヒラギノ角ゴシック W8.ttc", 0)]),
+    ("/System/Library/Fonts/Hiragino Sans GB.ttc", [("/System/Library/Fonts/Hiragino Sans GB.ttc", 2), ("/System/Library/Fonts/Hiragino Sans GB.ttc", 2)]),
 ];
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
@@ -1471,14 +1501,29 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 0),
+    ("/usr/share/fonts/opentype/noto/NotoSansJP-Regular.otf", 0),
+    ("/usr/share/fonts/noto-cjk/NotoSansJP-Regular.otf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+];
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
+    ("/usr/share/fonts/noto/NotoSans-Regular.ttf", [("/usr/share/fonts/noto/NotoSans-SemiBold.ttf", 0), ("/usr/share/fonts/noto/NotoSans-Bold.ttf", 0)]),
+    ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", [("/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf", 0), ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 0)]),
+    ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", [("/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc", 0), ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 0)]),
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", [("/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", 0), ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 0)]),
+    ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", [("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Medium.ttc", 0), ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Bold.ttc", 0)]),
+    ("/usr/share/fonts/opentype/noto/NotoSansJP-Regular.otf", [("/usr/share/fonts/opentype/noto/NotoSansJP-Medium.otf", 0), ("/usr/share/fonts/opentype/noto/NotoSansJP-Bold.otf", 0)]),
+    ("/usr/share/fonts/noto-cjk/NotoSansJP-Regular.otf", [("/usr/share/fonts/noto-cjk/NotoSansJP-Medium.otf", 0), ("/usr/share/fonts/noto-cjk/NotoSansJP-Bold.otf", 0)]),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", [("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0), ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0)]),
 ];
 
 /// No filesystem paths double as system-font fallbacks on iOS (CoreText fonts aren't
 /// loose files like this); the bundled Inter/Lucide faces cover the app's own UI.
 #[cfg(target_os = "ios")]
 const CANDIDATES: &[(&str, u32)] = &[];
+#[cfg(target_os = "ios")]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[];
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
 /// values when the font asks for them, else hhea).
@@ -1668,14 +1713,18 @@ fn map(path: impl AsRef<std::path::Path>) -> Option<&'static [u8]> {
 /// Apply a theme preset's chrome: how strong glass surfaces are and how round
 /// buttons, pills and fields are.
 /// `lyrics`: the lyrics look in use, another theme's when the listener picked one.
-pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle) {
+pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle, lyric_font: Option<&str>) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
     TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     install_style(ctx);
-    install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
+    let mut others = vec![p.lyrics.font.as_str(), lyrics.font.as_str()];
+    if let Some(f) = lyric_font.filter(|f| !f.is_empty()) {
+        others.push(f);
+    }
+    install_fonts(ctx, &p.app.font, &others);
 }
 
 /// Linux: tell the window the pages' light or dark, once a frame (only a change is sent). An

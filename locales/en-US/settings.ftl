@@ -197,6 +197,8 @@ settings-translation-desc = Translated by Unison, or Google when it can't. Lyric
 settings-translate-into = Translate into
 settings-lyrics-look = Lyrics style
 settings-lyrics-look-desc = Another theme's lyrics, such as Spicy's, while the rest of the app keeps yours.
+settings-lyrics-font = Lyrics font
+settings-lyrics-font-desc = Font used for lyrics, choosing from built-in or installed fonts.
 settings-text-size = Text size
 settings-text-size-desc = Make the lyrics larger or smaller. Works on top of the theme's own size.
 settings-larger = Larger
@@ -235,6 +237,21 @@ settings-lyrics-sources = Lyrics sources
 settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
 settings-lower = Lower
 settings-higher = Higher
+
+## LyricSlide
+
+settings-lyricslide = LyricSlide
+settings-lyricslide-desc = Import local LyricSlide JSON files (multiple selection supported). Invalid files are rejected.
+settings-lyricslide-import = Import JSON…
+settings-lyricslide-empty = No LyricSlide files imported yet.
+settings-lyricslide-update = Update
+settings-lyricslide-delete = Delete
+settings-lyricslide-songs = { $count } songs
+settings-lyricslide-imported = Imported { $imported }, updated { $updated }.
+settings-lyricslide-rejected = Rejected { $count } invalid file(s): { $names }
+settings-lyricslide-updated-one = Updated { $name }.
+settings-lyricslide-deleted-one = Deleted { $name }.
+settings-lyricslide-overwrite-failed = Rejected { $name }: { $reason }
 
 ## Appearance
 

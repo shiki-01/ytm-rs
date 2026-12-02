@@ -2753,6 +2753,13 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
+        setting_row(ui, tr!("settings-lyrics-font"), Some(tr!("settings-lyrics-font-desc")), |ui| {
+            let current = app.lyric_prefs.font.as_deref().unwrap_or("");
+            if let Some(name) = font_picker_for(ui, current, tr!("settings-theme-default"), tr!("settings-lyrics-font")) {
+                app.lyric_prefs.font = (!name.is_empty()).then_some(name);
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-text-size"), Some(tr!("settings-text-size-desc")), |ui| {
             percent_stepper(ui, &mut app.lyric_prefs.text_scale, super::lyric_prefs::TEXT_SCALE, tr!("settings-larger"), tr!("settings-smaller"));
         });
@@ -2871,6 +2878,162 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             app.lyric_prefs.share();
         }
         ui.add_space(6.0);
+    });
+    settings_lyricslide(app, ui);
+}
+
+/// A LyricSlide file choice made in the picker: files to import, or the one that
+/// overwrites `target`.
+pub(super) enum LyricSlidePick {
+    Import(Vec<std::path::PathBuf>),
+    Update { target: std::path::PathBuf, src: std::path::PathBuf },
+}
+
+impl App {
+    /// Opens the picker for Import (`target: None`) or Update of `target`, off the UI
+    /// thread; the choice arrives in `picked_lyricslide` (see `apply_lyricslide_pick`).
+    /// A click while a picker is already open does nothing.
+    fn start_lyricslide_pick(&self, ctx: &egui::Context, target: Option<std::path::PathBuf>) {
+        use std::sync::atomic::Ordering;
+        if self.lyricslide_picking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (slot, busy, ctx) = (self.picked_lyricslide.clone(), self.lyricslide_picking.clone(), ctx.clone());
+        let title = if target.is_some() { tr!("settings-lyricslide-update") } else { tr!("settings-lyricslide-import") }.to_string();
+        let multiple = target.is_none();
+        crate::file_picker::pick(
+            title,
+            "JSON",
+            &["json"],
+            multiple,
+            Box::new(move |paths| {
+                let pick = match (target, paths.len()) {
+                    (_, 0) => None,
+                    (None, _) => Some(LyricSlidePick::Import(paths)),
+                    (Some(target), _) => Some(LyricSlidePick::Update { target, src: paths.into_iter().next().unwrap() }),
+                };
+                if let Some(pick) = pick {
+                    *slot.lock().unwrap() = Some(pick);
+                }
+                // Released on cancel and error too.
+                busy.store(false, Ordering::Release);
+                ctx.request_repaint();
+            }),
+        );
+    }
+
+    /// Handles a choice from the LyricSlide picker, if one arrived. Called every frame
+    /// from `App::logic`, so it isn't missed when the settings page isn't showing.
+    pub(super) fn apply_lyricslide_pick(&mut self) {
+        let Some(pick) = self.picked_lyricslide.lock().unwrap().take() else { return };
+        let dir = self.backend.data_dir().join(crate::lyrics::LYRICSLIDE_DIR);
+        // iOS hands over temporary copies (`asCopy`): removed once they're dealt with.
+        let temp = match pick {
+            LyricSlidePick::Import(paths) => {
+                let report = crate::lyrics::import_lyricslide_files(&dir, &paths);
+                let mut parts = Vec::new();
+                if report.imported > 0 || report.updated > 0 {
+                    parts.push(tr!("settings-lyricslide-imported", imported = report.imported, updated = report.updated));
+                }
+                if !report.rejected.is_empty() {
+                    let names = report.rejected.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+                    parts.push(tr!("settings-lyricslide-rejected", count = report.rejected.len(), names = names));
+                }
+                if !parts.is_empty() {
+                    self.lyricslide_status = Some((report.rejected.is_empty(), parts.join(" ")));
+                }
+                if report.imported > 0 || report.updated > 0 {
+                    self.reload_current_lyrics();
+                }
+                paths
+            }
+            LyricSlidePick::Update { target, src } => {
+                let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match crate::lyrics::overwrite_lyricslide_file(&target, &src) {
+                    Ok(()) => {
+                        self.lyricslide_status = Some((true, tr!("settings-lyricslide-updated-one", name = name.as_str())));
+                        self.reload_current_lyrics();
+                    }
+                    Err(reason) => {
+                        let picked = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        self.lyricslide_status = Some((false, tr!("settings-lyricslide-overwrite-failed", name = picked, reason = reason)));
+                    }
+                }
+                vec![src]
+            }
+        };
+        #[cfg(target_os = "ios")]
+        for path in &temp {
+            let _ = std::fs::remove_file(path);
+        }
+        #[cfg(not(target_os = "ios"))]
+        let _ = temp;
+        self.lyricslide_files = Some(crate::lyrics::list_lyricslide_files(&dir));
+    }
+}
+
+/// Settings › Lyrics › LyricSlide: import, list, overwrite/update, and delete local JSON files.
+fn settings_lyricslide(app: &mut App, ui: &mut Ui) {
+    let dir = app.backend.data_dir().join(crate::lyrics::LYRICSLIDE_DIR);
+    if app.lyricslide_files.is_none() {
+        app.lyricslide_files = Some(crate::lyrics::list_lyricslide_files(&dir));
+    }
+    settings_section(ui, tr!("settings-lyricslide"), None, None, |ui| {
+        if !filter_show(ui, &format!("{} {} {}", tr!("settings-lyricslide"), tr!("settings-lyricslide-desc"), tr!("settings-lyricslide-import"))) {
+            return;
+        }
+        setting_row(ui, tr!("settings-lyricslide-import"), Some(tr!("settings-lyricslide-desc")), |ui| {
+            if pill(ui, tr!("settings-lyricslide-import"), Some(icon::UPLOAD), true).clicked() {
+                app.start_lyricslide_pick(ui.ctx(), None);
+            }
+        });
+        if let Some((ok, msg)) = &app.lyricslide_status {
+            ui.add_space(6.0);
+            let color = if *ok { theme::text_dim() } else { theme::RED };
+            widgets::note(ui, msg, theme::regular(12.5), color);
+        }
+        divider(ui);
+        let files = app.lyricslide_files.clone().unwrap_or_default();
+        if files.is_empty() {
+            ui.add_space(8.0);
+            widgets::note(ui, tr!("settings-lyricslide-empty"), theme::regular(13.0), theme::text_dim());
+            ui.add_space(8.0);
+            return;
+        }
+        let mut refresh = false;
+        for (i, file) in files.iter().enumerate() {
+            if i > 0 {
+                divider(ui);
+            }
+            let summary = match file.songs.as_slice() {
+                [] => String::new(),
+                [s] => match (&s.title, &s.artist) {
+                    (Some(t), Some(a)) => format!("{t} - {a} ({})", s.video_id),
+                    (Some(t), None) => format!("{t} ({})", s.video_id),
+                    _ => s.video_id.clone(),
+                },
+                many => {
+                    let first = many[0].title.as_deref().unwrap_or(&many[0].video_id);
+                    format!("{} · {first}, …", tr!("settings-lyricslide-songs", count = many.len()))
+                }
+            };
+            let desc = (!summary.is_empty()).then_some(summary.as_str());
+            setting_row(ui, &file.file_name, desc, |ui| {
+                if pill(ui, tr!("settings-lyricslide-delete"), None, false).clicked()
+                    && crate::lyrics::delete_lyricslide_file(&file.path).is_ok()
+                {
+                    app.lyricslide_status = Some((true, tr!("settings-lyricslide-deleted-one", name = file.file_name.as_str())));
+                    refresh = true;
+                }
+                if pill(ui, tr!("settings-lyricslide-update"), None, false).clicked() {
+                    app.start_lyricslide_pick(ui.ctx(), Some(file.path.clone()));
+                }
+            });
+        }
+        if refresh {
+            app.lyricslide_files = Some(crate::lyrics::list_lyricslide_files(&dir));
+            app.reload_current_lyrics();
+        }
     });
 }
 
@@ -3996,7 +4159,11 @@ fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
 /// Returns the new choice ("" for the theme's).
 fn font_picker(ui: &mut Ui) -> Option<String> {
     let current = theme::font_choice();
-    let btn = dropdown_button(ui, if current.is_empty() { tr!("settings-themes-font") } else { &current }, 220.0, tr!("settings-font"));
+    font_picker_for(ui, &current, tr!("settings-themes-font"), tr!("settings-font"))
+}
+
+fn font_picker_for(ui: &mut Ui, current: &str, default_label: &str, a11y: &str) -> Option<String> {
+    let btn = dropdown_button(ui, if current.is_empty() { default_label } else { current }, 220.0, a11y);
     let just_opened = btn.clicked();
     let mut picked = None;
     widgets::menu_popup(&btn).show(|ui| {
@@ -4013,7 +4180,7 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
                     ui.close();
                 }
             };
-            row(ui, tr!("settings-themes-font"), "");
+            row(ui, default_label, "");
             for name in theme::BUNDLED_FONTS {
                 row(ui, name, name);
             }

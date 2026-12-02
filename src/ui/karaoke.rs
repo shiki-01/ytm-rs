@@ -295,7 +295,7 @@ impl Cfg {
 
     /// `width`: the lyrics panel; `viewport`: the window (the theme's media queries).
     #[allow(clippy::too_many_arguments)]
-    fn new(s: &LyricStyle, accent: Color32, width: f32, viewport: f32, viewport_h: f32, centered: bool, own: Own, fullscreen: bool) -> Self {
+    fn new(s: &LyricStyle, accent: Color32, width: f32, viewport: f32, viewport_h: f32, centered: bool, own: &Own, fullscreen: bool) -> Self {
         let mut rem = s.rem;
         let steps = s.font_rem.iter().filter(|st| viewport >= st[0]).map(|st| st[1]).next_back();
         let vw_step = s.font_vw_steps.iter().find(|st| viewport < st[0]).map(|st| [st[1], st[2], st[3]]).or(s.font_vw);
@@ -331,7 +331,7 @@ impl Cfg {
         let colour = |c: &str| crate::preset::hex(c);
         let ink = own.ink;
         Self {
-            font: theme::effective_font(&s.font),
+            font: theme::effective_lyric_font(&s.font, own.font.as_deref()),
             weight: own.weight.unwrap_or(s.weight),
             size,
             deco_scale: own.deco_scale,
@@ -513,16 +513,16 @@ impl Cfg {
     }
     // Each takes the text it sets, so a line in a script the font lacks is all Inter.
     fn main_font(&self, text: &str) -> FontId {
-        theme::lyric_font_for(&self.font, self.weight, self.size, text)
+        theme::lyric_font_for_exact(&self.font, self.weight, self.size, text)
     }
     fn bg_font(&self, text: &str) -> FontId {
-        theme::lyric_font_for(&self.font, self.bg_weight, self.size * self.bg_em, text)
+        theme::lyric_font_for_exact(&self.font, self.bg_weight, self.size * self.bg_em, text)
     }
     fn roman_font(&self, text: &str) -> FontId {
-        theme::lyric_font_for(&self.font, Weight::Semibold, self.deco_rem() * ROMAN_REM, text)
+        theme::lyric_font_for_exact(&self.font, Weight::Semibold, self.deco_rem() * ROMAN_REM, text)
     }
     fn trans_font(&self, text: &str) -> FontId {
-        theme::lyric_font_for(&self.font, Weight::Semibold, self.deco_rem() * TRANS_REM, text)
+        theme::lyric_font_for_exact(&self.font, Weight::Semibold, self.deco_rem() * TRANS_REM, text)
     }
 }
 
@@ -1235,6 +1235,7 @@ struct CfgKey {
     fullscreen: bool,
     soft: bool,
     fonts: u32,
+    font_hash: u64,
 }
 
 pub struct Frame<'a> {
@@ -1264,12 +1265,14 @@ pub struct Frame<'a> {
 }
 
 /// Settings › Lyrics over the theme's own look.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Own {
     /// Text size, a multiple of the theme's.
     pub scale: f32,
     /// The lines' weight in place of the theme's.
     pub weight: Option<Weight>,
+    /// Font for the lyrics in place of the theme's / app's font.
+    pub font: Option<String>,
     /// Translations' and romanizations' size, a multiple of the theme's.
     pub deco_scale: f32,
     /// A fixed text size in points in place of the theme's, for a compact view.
@@ -1289,7 +1292,7 @@ pub struct Own {
 
 impl Default for Own {
     fn default() -> Self {
-        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false }
+        Self { scale: 1.0, weight: None, font: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false }
     }
 }
 
@@ -1357,11 +1360,12 @@ impl View {
             fullscreen: f.fullscreen,
             soft: f.soft,
             fonts: theme::fonts_generation(),
+            font_hash: hash(&f.own.font),
         };
         let cfg = match &self.cfg {
             Some((key, font, cfg)) if *key == cfg_key && theme::font_choice_is(font) => cfg.clone(),
             _ => {
-                let mut soft = Cfg::new(f.style, f.accent, rect.width(), viewport, viewport_h, f.centered, f.own, f.fullscreen);
+                let mut soft = Cfg::new(f.style, f.accent, rect.width(), viewport, viewport_h, f.centered, &f.own, f.fullscreen);
                 if f.soft {
                     soft.soften_neighbors();
                 }

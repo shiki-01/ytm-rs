@@ -582,6 +582,17 @@ impl App {
         self.request_segments();
     }
 
+    /// Re-fetch lyrics for the currently playing track (e.g. after LyricSlide files change).
+    pub(super) fn reload_current_lyrics(&mut self) {
+        if let Some(playing) = self.current().cloned() {
+            self.lyrics = None;
+            self.lyrics_extras = None;
+            self.extras_asked = None;
+            self.lyric_view.reset();
+            self.backend.request(Req::Lyrics(playing));
+        }
+    }
+
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {

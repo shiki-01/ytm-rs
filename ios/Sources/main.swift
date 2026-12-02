@@ -8,4 +8,6 @@
 // never returns; this file exists only to give the linked `libytm_rs.a` (src/lib.rs)
 // that one process entry point, since this target has no AppDelegate/SceneDelegate of
 // its own (路線1: see docs/ios/feasibility-packaging.md §2.2).
+// Registers the document picker's entry point with Rust first (src/file_picker.rs).
+IosDocumentPicker.register()
 ytm_rs_main()

@@ -160,6 +160,8 @@ settings-translation-desc = 歌詞に付属する翻訳を優先します。そ�
 settings-translate-into = 翻訳先の言語
 settings-lyrics-look = 歌詞のスタイル
 settings-lyrics-look-desc = 別のテーマの歌詞（Spicy など）を使い、アプリのほかの部分は今のテーマのままにします。
+settings-lyrics-font = 歌詞のフォント
+settings-lyrics-font-desc = 歌詞に使うフォントです。内蔵フォントやこの PC にあるフォントから選べます。
 settings-text-size = 文字サイズ
 settings-text-size-desc = テーマで指定されたサイズを基準に、歌詞を大きくしたり小さくしたりします。
 settings-larger = 大きく
@@ -198,6 +200,21 @@ settings-lyrics-sources = 歌詞の配信元
 settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに選ぶには、歌詞の下のツールバーを使います。
 settings-lower = 下へ
 settings-higher = 上へ
+
+## LyricSlide
+
+settings-lyricslide = LyricSlide
+settings-lyricslide-desc = ローカルの LyricSlide JSON ファイルをインポートします（複数選択対応）。形式が異なるファイルは弾かれます。
+settings-lyricslide-import = JSON をインポート…
+settings-lyricslide-empty = インポート済みの LyricSlide ファイルはありません。
+settings-lyricslide-update = 更新
+settings-lyricslide-delete = 削除
+settings-lyricslide-songs = { $count } 曲
+settings-lyricslide-imported = { $imported } 件インポート、{ $updated } 件上書き更新しました。
+settings-lyricslide-rejected = 形式が不正なため { $count } 件を弾きました: { $names }
+settings-lyricslide-updated-one = { $name } を上書き更新しました。
+settings-lyricslide-deleted-one = { $name } を削除しました。
+settings-lyricslide-overwrite-failed = { $name } を弾きました: { $reason }
 
 ## Appearance
 
