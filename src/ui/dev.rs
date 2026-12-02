@@ -346,9 +346,9 @@ pub(super) fn note_menu(ctx: &egui::Context, which: &'static str, rect: egui::Re
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("probe-menu"), (which, rect, pass)));
 }
 
-/// Whether the touch probe is on: always under iOS, and on `YTM_TOUCH_PROBE=1` anywhere.
+/// Whether the touch probe is on: enabled via `YTM_TOUCH_PROBE=1` anywhere.
 fn probing() -> bool {
-    cfg!(target_os = "ios") || dev_var("YTM_TOUCH_PROBE").is_some()
+    dev_var("YTM_TOUCH_PROBE").is_some()
 }
 
 /// A finger, from where it landed to where it last was.
@@ -500,8 +500,7 @@ fn ground_truth(painter: &egui::Painter, vp: egui::Rect, sa_top: f32, sa_bottom:
 }
 
 /// Diagnostic overlay for the iOS touch offset (the top bar's buttons answering taps
-/// somewhere other than where they're drawn). Always on under iOS, and on
-/// `YTM_TOUCH_PROBE=1` anywhere, since there's no way to read any of this off a device.
+/// somewhere other than where they're drawn). Enabled on `YTM_TOUCH_PROBE=1` anywhere.
 ///
 /// What it shows, over everything, down the left edge below the top bar:
 /// - `vp`: [`egui::Context::viewport_rect`], the whole window as the app lays itself out,

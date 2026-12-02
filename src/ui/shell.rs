@@ -917,25 +917,31 @@ pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
     if t <= 0.001 {
         return;
     }
-    egui::Area::new(egui::Id::unique("sidebar-scrim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-        let resp = ui.allocate_rect(screen, Sense::click());
-        ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
-        if resp.clicked() {
-            app.sidebar_drawer_open = false;
-        }
-    });
     // Slid left by what's still shut; at `t` 1.0 this is `open_rect`.
     let slid = Rect::from_min_size(pos2(screen.left() - w * (1.0 - t), screen.top()), vec2(w, screen.height()));
     let content = slid - frame.total_margin();
-    egui::Area::new(egui::Id::unique("sidebar-drawer")).order(egui::Order::Foreground).fixed_pos(slid.min).show(ctx, |ui| {
-        // Claims the whole drawer for input, so a tap on it (not on a nav item) doesn't
-        // fall through to the scrim behind and close it.
-        ui.allocate_rect(slid, Sense::click());
-        ui.painter().add(frame.paint(content));
-        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content));
-        inner.set_clip_rect(slid);
-        sidebar(app, &mut inner, true);
-    });
+    let scrim = Rect::from_min_max(pos2(slid.right().max(screen.left()), screen.top()), screen.max);
+    let resp = egui::Area::new(egui::Id::unique("sidebar-drawer"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .constrain(false)
+        .show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
+            if ui.allocate_rect(scrim, Sense::click()).clicked() {
+                app.sidebar_drawer_open = false;
+            }
+            // Claims the whole drawer for input, so a tap on it (not on a nav item) doesn't
+            // fall through to the page behind.
+            ui.allocate_rect(slid, Sense::click());
+            ui.painter().add(frame.paint(content));
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            inner.set_clip_rect(slid);
+            sidebar(app, &mut inner, true);
+        });
+    if !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.top_modal_layer()).is_none() {
+        ctx.move_to_top(resp.response.layer_id);
+    }
 }
 
 /// The sidebar's edge, held.
@@ -1142,14 +1148,15 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         // id to the back arrow the moment the drawer opened — a tap that straddled that
         // frame would be credited to the wrong button, and the probe's `hit` and `now`
         // would be two different buttons. Each spot in the row keeps its id either way.
-        if sidebar_narrow(ui.ctx()) && !app.sidebar_drawer_open {
+        let narrow = sidebar_narrow(ui.ctx());
+        if narrow && !app.sidebar_drawer_open {
             drawer_open_button(app, ui);
             ui.add_space(4.0);
         } else {
             // `drawer_open_button`'s one `allocate_exact_size`; `add_space` takes no id.
             ui.skip_ahead_auto_ids(1);
         }
-        if logo_in_bar(tb, is_rail(app), ui.available_width()) {
+        if !narrow && logo_in_bar(tb, is_rail(app), ui.available_width()) {
             ui.add_space(6.0);
             let accent = app.accent_color();
             let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
@@ -1167,20 +1174,28 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
             app.nav_back(ui.ctx());
         }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
-            app.nav_forward();
+        if !narrow {
+            if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+                app.nav_forward();
+            }
+            if refresh_button(ui).clicked() {
+                app.refresh();
+            }
+            ui.add_space(12.0);
+        } else {
+            // `CHEVRON_RIGHT`'s `icon_button` and `refresh_button`: one `allocate_exact_size` each.
+            ui.skip_ahead_auto_ids(2);
+            ui.add_space(4.0);
         }
-        if refresh_button(ui).clicked() {
-            app.refresh();
-        }
-        ui.add_space(12.0);
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
-        let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
-        let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
+        let right_pad = if narrow { 14.0 } else { 20.0 };
+        let reserve = if in_notch { 0.0 } else if narrow { 44.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad);
+        let narrowest = if narrow { 80.0 } else if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
-        let width = (ui.available_width() - reserve).clamp(narrowest, sl.max_px.max(narrowest));
+        let avail_w = (ui.available_width() - reserve).max(80.0);
+        let width = avail_w.clamp(narrowest, sl.max_px.max(narrowest)).min(avail_w);
         // Anywhere on the pill focuses the box, not just on the text area inside it.
         let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
@@ -1335,12 +1350,12 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0));
+            ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad));
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
             }
-            if app.loading {
+            if app.loading && !narrow {
                 ui.add_space(10.0);
                 widgets::loader(ui);
             }
@@ -2794,14 +2809,17 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
     let screen = ctx.viewport_rect();
+    let bottom = screen.bottom() - (app.bar_height(ctx) + 12.0);
+    let max_w = (screen.width() - 32.0).min(520.0).max(120.0);
     let mut clicked = false;
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
         .pivot(Align2::CENTER_BOTTOM)
         // Above the player bar; in the mini player, over the strip's middle.
-        .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { screen.bottom() - 104.0 } + 14.0 * (1.0 - t)))
+        .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { bottom } + 14.0 * (1.0 - t)))
         .show(ctx, |ui| {
             ui.set_opacity(t);
+            ui.set_max_width(max_w);
             let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
             if let (Some(g), Some(last)) = (glass, ctx.memory(|m| m.area_rect(egui::Id::unique("toast")))) {
                 crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius: tl.radius, opacity: t, fade: 0.0 });
@@ -2819,13 +2837,18 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
                 .inner_margin(egui::Margin::symmetric(18, 12))
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
-                    ui.set_max_width(520.0);
+                    let inner_max = (max_w - 36.0).max(80.0);
+                    ui.set_max_width(inner_max);
                     let color = crate::preset::hex(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
-                        if undo {
+                        let undo_text = undo.then(|| ui.painter().layout_no_wrap(crate::tr!("ui-undo").to_owned(), theme::semibold(14.0), color));
+                        let label_max = undo_text.as_ref().map_or(inner_max, |g| (inner_max - g.size().x - 14.0).max(60.0));
+                        ui.scope(|ui| {
+                            ui.set_max_width(label_max);
+                            ui.add(egui::Label::new(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color)).wrap());
+                        });
+                        if let Some(text) = undo_text {
                             ui.add_space(10.0);
-                            let text = ui.painter().layout_no_wrap(crate::tr!("ui-undo").to_owned(), theme::semibold(14.0), color);
                             let (r, resp) = ui.allocate_exact_size(text.size(), Sense::click());
                             let resp = named(resp, crate::tr!("ui-undo")).on_hover_text(crate::tr!("ui-undo-shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if resp.hovered() {

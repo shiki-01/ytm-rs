@@ -29,8 +29,8 @@ const SIZE: Vec2 = mini::SIZE;
 const MARGIN: f32 = 16.0;
 /// The card's corners over the app (its own window's are the system's).
 const RADIUS: f32 = 12.0;
-/// The player bar and a gap: where the toasts sit too.
-const OVER_BAR: f32 = 104.0;
+/// Gap between the player bar and the inline card, matching the toast's clearance.
+const BAR_GAP: f32 = 12.0;
 
 #[derive(Default)]
 pub(super) struct Recognizing {
@@ -214,13 +214,14 @@ pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
     let Some(v) = view(app) else { return };
     let screen = ctx.viewport_rect();
     let fade = opacity(app, ctx);
+    let size = Vec2::new(SIZE.x.min((screen.width() - 2.0 * MARGIN).max(240.0)), SIZE.y);
     let out = egui::Area::new(egui::Id::unique("recognize-card"))
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(pos2(screen.right() - MARGIN, screen.bottom() - OVER_BAR))
+        .fixed_pos(pos2(screen.right() - MARGIN, screen.bottom() - (app.bar_height(ctx) + BAR_GAP)))
         .show(ctx, |ui| {
             ui.multiply_opacity(fade);
-            let (r, _) = ui.allocate_exact_size(SIZE, Sense::hover());
+            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             let shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) };
             ui.painter().add(shadow.as_shape(r, RADIUS));
             let mut out = card(app, ui, r, &v, RADIUS);
@@ -355,7 +356,7 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 6.0), Vec2::splat(28.0));
     let name = if v.busy { tr!("recognize-cancel") } else { tr!("recognize-dismiss") };
     let resp = named(ui.interact(b, egui::Id::unique("recognize-close"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let over = ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));
+    let over = shell::sidebar_narrow(&ctx) || cfg!(target_os = "ios") || ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "recognize-close-reveal", over || resp.has_focus(), 0.15);
     if reveal > 0.0 {
         let backdrop = theme::lerp_color(base, if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);

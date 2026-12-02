@@ -2212,7 +2212,14 @@ impl eframe::App for App {
             let safe = safe_area::insets(&ctx);
             // On iOS, the drawer this becomes on a narrow window (below) keeps its own
             // clear of the notch and the home indicator; so does the fixed column.
-            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below + safe.top as i8, bottom: 16 + safe.bottom as i8 };
+            let safe_top_i8 = safe.top.clamp(0.0, 100.0) as i8;
+            let safe_bottom_i8 = safe.bottom.clamp(0.0, 100.0) as i8;
+            let side_margin = egui::Margin {
+                left: 14,
+                right: 14,
+                top: titlebar::top_margin(16, 32.0).saturating_add(below).saturating_add(safe_top_i8),
+                bottom: 16_i8.saturating_add(safe_bottom_i8),
+            };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
             let side_frame = match app_style.sidebar {
                 SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
@@ -2222,7 +2229,12 @@ impl eframe::App for App {
                     .fill(theme::panel(side_alpha.max(0.3)))
                     .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
                     .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
-                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
+                    .outer_margin(egui::Margin {
+                        left: 10,
+                        right: 4,
+                        top: 10_i8.saturating_add(below).saturating_add(safe_top_i8),
+                        bottom: 10_i8.saturating_add(safe_bottom_i8),
+                    })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
             // As wide as it's drawn: the rail's width once collapsed. Shut while the
@@ -2263,12 +2275,14 @@ impl eframe::App for App {
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height(&ctx)));
                 self.queue_float = Some(r);
-                egui::Area::new(egui::Id::unique("queue-float")).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("queue-float")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false).show(&ctx, |ui| {
+                    ui.set_clip_rect(r);
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
                     titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
-                    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(egui::vec2(14.0, 16.0))));
+                    let inner_rect = egui::Rect::from_min_max(egui::pos2(r.left() + 14.0, r.top() + 16.0 + safe.top), egui::pos2(r.right() - 14.0, r.bottom() - 16.0));
+                    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
                 });
@@ -2278,7 +2292,12 @@ impl eframe::App for App {
                 let w = shell::queue_w(self, room);
                 let panel = egui::Panel::right("queue").resizable(false)
                     .exact_size(w * q)
-                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
+                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin {
+                        left: 14,
+                        right: 14,
+                        top: 16_i8.saturating_add(safe_top_i8),
+                        bottom: 16,
+                    }))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
                 // Once it's all the way out: the left edge drags.
@@ -2288,7 +2307,12 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0) + safe.top as i8, bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin {
+                    left: if narrow { 14 } else { 28 },
+                    right: 0,
+                    top: titlebar::top_margin(14, 42.0).saturating_add(safe_top_i8),
+                    bottom: 0,
+                }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();

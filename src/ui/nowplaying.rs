@@ -51,12 +51,13 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     egui::Area::new(layer().id)
         .order(layer().order)
         .fixed_pos(sheet.min)
+        .constrain(false)
         // While it's moving, the pointer stays with what's under it, so a click doesn't
         // flash the hand of whatever slides past.
         .interactable(t >= 1.0)
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
-            ui.set_clip_rect(shown.intersect(ui.clip_rect()));
+            ui.set_clip_rect(shown);
             // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
             // Once it's all the way up that's above the window.
             if !app.fullscreen && t < 1.0 {
@@ -85,8 +86,14 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
+            let safe = super::safe_area::insets(ctx);
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
-            let area = rect.shrink2(vec2(pad_x, pad_y));
+            let pad_x = if super::shell::sidebar_narrow(ctx) && !app.fullscreen { pad_x.min(16.0) } else { pad_x };
+            let bottom_pad = if app.fullscreen { pad_y + safe.bottom } else { pad_y };
+            let area = Rect::from_min_max(
+                pos2(rect.left() + pad_x, rect.top() + pad_y + safe.top),
+                pos2(rect.right() - pad_x, rect.bottom() - bottom_pad),
+            );
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -116,7 +123,7 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
     let track = app.current()?;
     // A video takes the middle instead of the cover.
     let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now).art_vis };
-    let (_, content) = np_rects(area, app.fullscreen);
+    let (_, _, content) = np_rects(ctx, area, app.fullscreen);
     Some(BehindPanel { beside: content_wide(ctx, content), vis })
 }
 
@@ -319,7 +326,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let area = ui.max_rect();
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
-    let (header, content) = np_rects(area, app.fullscreen);
+    let (header, extras_row, content) = np_rects(ui.ctx(), area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(ui.ctx(), content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
@@ -335,7 +342,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let quiet = hide && now - ui.ctx().data(|d| d.get_temp::<f64>(moved_id)).unwrap_or(now) > 2.5;
     let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
-    let header = header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header)));
+    let hide_shift = -(header.height() + extras_row.map_or(0.0, |r| r.height() + 4.0) + 20.0) * (1.0 - shown_header);
+    let header = header.translate(vec2(0.0, hide_shift));
+    let extras_row = extras_row.map(|r| r.translate(vec2(0.0, hide_shift)));
     if hide && !quiet {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
     }
@@ -377,19 +386,22 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
+    let always_extras = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let id = egui::Id::unique("np-header-extras-state");
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
         options_menu(app, ui, &heard, lyrics_menu, false);
-        // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
-        // screen slide out to its left, and stay while one of them has keyboard focus.
-        // Their full width and whether one has focus, from the last frame they showed.
-        let id = egui::Id::unique("np-header-extras-state");
+        if extras_row.is_some() {
+            return;
+        }
+        // Just the ⋯ menu until the pointer comes near it (always out on touch / narrow);
+        // then Lyrics, Up next and full screen slide out to its left, and stay while one
+        // of them has keyboard focus.
         let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
-        // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
-        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
+        let t = if always_extras { 1.0 } else { theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2) };
         if t <= 0.0 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
             return;
@@ -398,6 +410,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
+    if let Some(row) = extras_row {
+        let (full_w, _) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
+        let row_w = full_w.min(row.width());
+        let centered = Rect::from_center_size(row.center(), vec2(row_w, row.height()));
+        let mut rui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header-extras-row")).max_rect(centered).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let (w, focused) = header_extras(app, &mut rui, full_w, 1.0, 1.0, false, no_lyrics, video_mode);
+        ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
+    }
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
@@ -839,12 +859,22 @@ fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     }
 }
 
-/// Header and content rects inside `area`, shared by `behind_panel` and `body`.
-fn np_rects(area: Rect, fullscreen: bool) -> (Rect, Rect) {
+/// Header, optional narrow extras strip, and content rects inside `area`, shared by
+/// `behind_panel` and `body`.
+fn np_rects(ctx: &egui::Context, area: Rect, fullscreen: bool) -> (Rect, Option<Rect>, Rect) {
     let lift = if fullscreen { 0.0 } else { 20.0 - f32::from(super::titlebar::top_margin(20, 44.0)) };
     let header = Rect::from_min_size(area.min - vec2(0.0, lift), vec2(area.width(), 44.0));
-    let content = Rect::from_min_max(pos2(area.left(), header.bottom() + 12.0), area.max);
-    (header, content)
+    let stack_extras = (super::shell::sidebar_narrow(ctx) || cfg!(target_os = "ios"))
+        && area.width() < 560.0
+        && !super::titlebar::notch_shown(ctx);
+    if stack_extras {
+        let extras = Rect::from_min_size(pos2(area.left(), header.bottom() + 4.0), vec2(area.width(), 36.0));
+        let content = Rect::from_min_max(pos2(area.left(), extras.bottom() + 8.0), area.max);
+        (header, Some(extras), content)
+    } else {
+        let content = Rect::from_min_max(pos2(area.left(), header.bottom() + 12.0), area.max);
+        (header, None, content)
+    }
 }
 
 /// Whether the cover stacks over the panel in `content` (a portrait monitor, or a tall,
@@ -887,11 +917,19 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     // The card has the title, so it takes the text's place (12 apart from the cover).
     let card_h = if np.shows_info_card(fullscreen) { info_card_room(np, content).height() + np.info_card_margin + 12.0 } else { 0.0 };
     let (above, below) = if np.info_card_top { (card_h, text_h) } else { (0.0, text_h + card_h) };
-    let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
-    // Up to about half the height, but the panel under it keeps 600 points at least: a few
-    // lines even in a theme with large lyrics, in a window only just tall enough to stack.
-    let column = (content.height() * 0.48).min(content.height() - 600.0);
-    let max_h = (column - top_pad - above - below - 16.0).max(100.0);
+    let (top_pad, column, gap) = if content.height() < 900.0 {
+        let top_pad = (content.height() * 0.02).clamp(6.0, 20.0);
+        let min_panel = 240.0_f32.min(content.height() * 0.52);
+        let column = (content.height() * 0.42 + (above + below) * 0.5).min(content.height() - min_panel);
+        (top_pad, column, 12.0)
+    } else {
+        // Up to about half the height, but the panel under it keeps 600 points at least: a few
+        // lines even in a theme with large lyrics, in a window only just tall enough to stack.
+        let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
+        let column = (content.height() * 0.48).min(content.height() - 600.0);
+        (top_pad, column, 16.0)
+    };
+    let max_h = (column - top_pad - above - below - gap).max(100.0);
     let cs = &look.cover;
     // The theme's limit, but not its steps by window width: here the cover has the whole width.
     let cap = (content.width() * 0.82).min(max_h).min(art_max_px(cs, fullscreen, None));
