@@ -316,14 +316,12 @@ fn hamburger_glyph(ui: &Ui, center: Pos2, color: Color32) {
     }
 }
 
-/// The ☰ button at the top of the sidebar. On a wide window it collapses the sidebar to
-/// an icon rail and back; on a narrow one, where the sidebar only ever shows open (as a
-/// drawer, see `sidebar_narrow`), it closes that drawer instead (opening it is
-/// `drawer_open_button`, in the top bar, since this button isn't drawn while it's shut).
+/// The ☰ button at the top of the sidebar: collapses it to an icon rail and back. Only
+/// drawn on a wide window now (`sidebar()`'s only caller there) — a narrow one's
+/// navigation is the bottom tab bar (`bottom_tab_bar`), not this sidebar at all.
 fn menu_button(app: &mut App, ui: &mut Ui) {
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-    let narrow = sidebar_narrow(ui.ctx());
-    let label = if !narrow && is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
+    let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
@@ -331,30 +329,7 @@ fn menu_button(app: &mut App, ui: &mut Ui) {
     hamburger_glyph(ui, r.center(), color);
     super::dev::note_menu(ui.ctx(), "side", r);
     if resp.clicked() || tapped(ui, resp.id, finger_rect(r)) {
-        if narrow {
-            app.sidebar_drawer_open = false;
-        } else {
-            app.sidebar_collapsed = !app.sidebar_collapsed;
-        }
-    }
-}
-
-/// The ☰ that opens the drawer, shown in the top bar on a narrow window while it's shut
-/// (the sidebar itself, with its own ☰ to close it, isn't drawn then).
-fn drawer_open_button(app: &mut App, ui: &mut Ui) {
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-    let label = crate::tr!("nav-expand-sidebar");
-    let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
-    let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
-    hamburger_glyph(ui, r.center(), color);
-    super::dev::note_menu(ui.ctx(), "bar", r);
-    // While the drawer slides shut this button is back in the row, under the drawer's own
-    // ☰, and a finger over both opens it here and closes it there: the drawer's, drawn
-    // after this row, has the last word, so it stays shut, as the click used to do.
-    if resp.clicked() || tapped(ui, resp.id, finger_rect(r)) {
-        app.sidebar_drawer_open = true;
+        app.sidebar_collapsed = !app.sidebar_collapsed;
     }
 }
 
@@ -522,8 +497,9 @@ pub fn rail_w(app: &App) -> f32 {
 /// column: a phone's screen, or a desktop window narrowed a lot.
 pub const NARROW_W: f32 = 600.0;
 
-/// Whether the window is narrow enough for the sidebar to be a drawer (see
-/// [`sidebar_drawer`]) instead of the wide window's fixed, rail-collapsible column.
+/// Whether the window is narrow enough for navigation to be the bottom tab bar
+/// (`bottom_tab_bar`, `App::shows_nav_tabs`) instead of the wide window's fixed,
+/// rail-collapsible sidebar column.
 pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
     ctx.viewport_rect().width() < NARROW_W
 }
@@ -566,13 +542,12 @@ fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> 
 
 /// One layout for both states, so collapsing animates: the panel narrows while icons
 /// and covers keep their column (24 pt from the left) and the labels fade and clip.
-/// `force_expanded` is for the narrow-window drawer (`sidebar_drawer`), which always
-/// shows the sidebar in full, whatever the wide window's own rail/expanded preference
-/// (`sidebar_collapsed`) happens to be set to.
-pub fn sidebar(app: &mut App, ui: &mut Ui, force_expanded: bool) {
+/// Only drawn on a wide window now — a narrow one's navigation is the bottom tab bar
+/// (`bottom_tab_bar`), not this sidebar at all.
+pub fn sidebar(app: &mut App, ui: &mut Ui) {
     const ICON_X: f32 = 24.0;
-    let t = if force_expanded { 0.0 } else { sidebar_collapse(app, ui.ctx()) };
-    let collapsed = !force_expanded && is_rail(app);
+    let t = sidebar_collapse(app, ui.ctx());
+    let collapsed = is_rail(app);
     let rail_w = rail_w(app);
     let item = app.look().app.nav_item.clone();
     let idle = app.look().app.controls.idle_alpha.clamp(0.5, 1.0);
@@ -897,63 +872,51 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, force_expanded: bool) {
     }
 }
 
-/// How dark the scrim behind the drawer gets, fully open.
-const DRAWER_SCRIM: f32 = 0.45;
+/// The narrow-window bottom tab bar's height, home indicator excluded (`App::bar_height`
+/// adds that separately, since the tab bar is the one owning it there, not the player bar).
+pub const NAV_TABS_H: f32 = 54.0;
 
-/// The sidebar as a swipe-in overlay, on a narrow window (`sidebar_narrow`): hidden until
-/// opened (`drawer_open_button`, in the top bar, or a finger swiping in from the left
-/// edge), then drawn over the page in full, a scrim dimming everything behind it. Tapping
-/// the scrim, or swiping the drawer to the left, closes it again. `frame` is the same
-/// frame the wide window's fixed column uses, for the same look either way.
-pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
-    let open = app.sidebar_drawer_open;
-    let t = ctx.animate_bool_with_time(egui::Id::unique("sidebar-drawer-open"), open, 0.28 * theme::speed());
-    let screen = ctx.viewport_rect();
-    let w = sidebar_w(app, ctx).min((screen.width() - 24.0).max(0.0));
-    // Fully open, for the swipe-to-close zone: swiping left closes it well before it's
-    // slid all the way back out, so this doesn't need to track `t`.
-    let open_rect = Rect::from_min_size(screen.min, vec2(w, screen.height()));
-    super::sidebar_swipe::swipe(app, ctx, screen, open_rect);
-    if t <= 0.001 {
-        return;
+/// The narrow-window bottom tab bar, replacing the sidebar there (`App::shows_nav_tabs`):
+/// no room for its playlists or its own Settings row, so just the handful of top-level
+/// destinations, each a thumb's reach away. A tap on the one already open refreshes it,
+/// as the sidebar's own nav rows do.
+pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
+    let p = app.page.clone();
+    let accent = app.accent_color();
+    let item_w = ui.available_width() / 5.0;
+    let mut go_to: Option<Page> = None;
+    let mut open_settings = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let tab = |ui: &mut Ui, glyph: char, label: &str, selected: bool| -> bool {
+            let (rect, resp) = ui.allocate_exact_size(vec2(item_w, ui.available_height()), Sense::click());
+            let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let color = if selected { accent } else { theme::text_dim() };
+            icon_at(ui, pos2(rect.center().x, rect.center().y - 9.0), glyph, 21.0, color);
+            ui.painter().text(pos2(rect.center().x, rect.center().y + 15.0), Align2::CENTER_CENTER, label, theme::regular(10.0), color);
+            resp.clicked()
+        };
+        if tab(ui, icon::HOUSE, crate::tr!("settings-home"), p == Page::Home) {
+            go_to = Some(Page::Home);
+        }
+        if tab(ui, icon::COMPASS, crate::tr!("nav-explore"), matches!(p, Page::Explore | Page::Mood(_))) {
+            go_to = Some(Page::Explore);
+        }
+        if tab(ui, icon::LIBRARY, crate::tr!("nav-library"), matches!(p, Page::Library(_))) {
+            go_to = Some(Page::Library(LibTab::Playlists));
+        }
+        if tab(ui, icon::USERS, crate::tr!("nav-listen-together"), p == Page::Jam) {
+            go_to = Some(Page::Jam);
+        }
+        if tab(ui, icon::SETTINGS, crate::tr!("settings-title"), app.settings_open) {
+            open_settings = true;
+        }
+    });
+    if let Some(page) = go_to {
+        app.actions.push(Action::Go(page));
     }
-    // Slid left by what's still shut; at `t` 1.0 this is `open_rect`.
-    let slid = Rect::from_min_size(pos2(screen.left() - w * (1.0 - t), screen.top()), vec2(w, screen.height()));
-    let content = slid - frame.total_margin();
-    let scrim = Rect::from_min_max(pos2(slid.right().max(screen.left()), screen.top()), screen.max);
-    let response = egui::Area::new(egui::Id::unique("sidebar-drawer"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(screen.min)
-        .constrain(false)
-        .show(ctx, |ui| {
-            // `Area::begin` sets the clip rect to `content_rect` (the window minus the
-            // safe area) whenever `.constrain_to` isn't called, regardless of
-            // `.constrain(false)` — that only disables pushing the *position* back
-            // inside the window. Left alone, the scrim and the drawer's own fill below
-            // would both be clipped right at the safe area's edges, cutting them off a
-            // seam short of the status bar and the home indicator.
-            ui.set_clip_rect(screen);
-            // The full-screen scrim, behind the drawer, dimming the page under it.
-            ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
-            if ui.allocate_rect(scrim, Sense::click()).clicked() {
-                app.sidebar_drawer_open = false;
-            }
-            // Claims the whole drawer for input, so a tap on it (not on a nav item) doesn't
-            // fall through to the page behind.
-            ui.allocate_rect(slid, Sense::click());
-            // Opaque and edge to edge over the whole drawer (`slid`, not `content`, which
-            // is inset from it by the frame's margins): the fixed column's own frame can
-            // be `Glass`/`Transparent` (see-through, over that layout's own panel) or
-            // `Floating` (an outer margin around it, for the gap that gives it), and
-            // either would otherwise leave a band around the drawer showing only the
-            // scrim — or the page under it — rather than the sidebar itself.
-            ui.painter().rect_filled(slid, 0.0, theme::panel(1.0));
-            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content));
-            inner.set_clip_rect(slid);
-            sidebar(app, &mut inner, true);
-        });
-    if !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.top_modal_layer()).is_none() {
-        ctx.move_to_top(response.response.layer_id);
+    if open_settings {
+        app.actions.push(Action::Go(Page::Settings));
     }
 }
 
@@ -1154,23 +1117,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if gap > 0.0 {
             ui.add_space(gap);
         }
-        // A widget drawn only some of the time renumbers every one after it in the row:
-        // `egui` gives each an id counted off from the start of the `Ui`, and the state
-        // that goes with an id (what is pressed, what a release will click, the hover
-        // animations) is kept between frames. So the ☰ opening the drawer would hand its
-        // id to the back arrow the moment the drawer opened — a tap that straddled that
-        // frame would be credited to the wrong button, and the probe's `hit` and `now`
-        // would be two different buttons. Each spot in the row keeps its id either way.
+        // A narrow window's navigation is the bottom tab bar (`bottom_tab_bar`), not a
+        // drawer opened from here.
         let narrow = sidebar_narrow(ui.ctx());
-        // Not while Settings covers the window full screen: nothing would be left to
-        // open the drawer onto, and the tap would otherwise fall through to it anyway.
-        if narrow && !app.sidebar_drawer_open && !app.settings_open {
-            drawer_open_button(app, ui);
-            ui.add_space(4.0);
-        } else {
-            // `drawer_open_button`'s one `allocate_exact_size`; `add_space` takes no id.
-            ui.skip_ahead_auto_ids(1);
-        }
         if !narrow && logo_in_bar(tb, is_rail(app), ui.available_width()) {
             ui.add_space(6.0);
             let accent = app.accent_color();
@@ -1366,7 +1315,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad));
-            if !in_notch {
+            // On a narrow window, Settings (which is where this led anyway) is its own
+            // tab in `bottom_tab_bar` now, so the header doesn't need its own way there.
+            if !in_notch && !narrow {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
             }
@@ -2897,45 +2848,9 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, Rect, Sense, Vec2, pos2, vec2};
+    use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, tapped};
-
-    /// The top bar's buttons keep their ids when the drawer's ☰ comes and goes. `egui`
-    /// counts the ids off from the start of the row, so the ☰'s slot has to be spent
-    /// either way, and the `skip_ahead_auto_ids` in `top_bar` is only right while
-    /// `drawer_open_button` spends exactly one: an `allocate_exact_size`, the `add_space`
-    /// after it none. This pins that, so an id-shifting edit to either fails here rather
-    /// than on a phone.
-    #[test]
-    fn the_rows_ids_stay_put_when_the_menu_button_goes() {
-        let ctx = egui::Context::default();
-        let next = |menu: bool| {
-            let out = std::cell::Cell::new(None);
-            for _ in 0..2 {
-                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), ..Default::default() };
-                ctx.run_ui(raw, |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if menu {
-                                // What `drawer_open_button` does, and the space after it.
-                                ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-                                ui.add_space(4.0);
-                            } else {
-                                ui.skip_ahead_auto_ids(1);
-                            }
-                            // The back arrow after it.
-                            out.set(Some(ui.allocate_exact_size(Vec2::splat(36.0), Sense::click()).1.id));
-                        });
-                    });
-                })
-                .textures_delta
-                .clear();
-            }
-            out.get().expect("a pass ran")
-        };
-        assert_eq!(next(true), next(false));
-    }
 
     /// A finger that lands on a button and rolls as it lifts still taps it: `egui` drops
     /// the click once it has moved six points (`InputOptions::max_click_dist`), which a

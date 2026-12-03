@@ -38,7 +38,7 @@ mod safe_area;
 mod seek_wheel;
 mod shell;
 mod shuffle;
-mod sidebar_swipe;
+mod edge_swipe;
 mod titlebar;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
@@ -933,11 +933,6 @@ pub struct App {
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
     sidebar_collapsed: bool,
-    /// On a narrow window, the sidebar is a swipe-in overlay rather than a fixed column
-    /// (see `shell::sidebar_narrow`); this is whether it's open. Unrelated to
-    /// `sidebar_collapsed`, which is the wide window's rail toggle; never persisted, so
-    /// it starts shut each launch.
-    sidebar_drawer_open: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     share_pending: Option<String>,
@@ -1196,7 +1191,6 @@ impl App {
             window_hidden: false,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
-            sidebar_drawer_open: false,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -1465,9 +1459,6 @@ impl App {
             p => p,
         };
         self.np_open = false;
-        // Picking a destination closes the narrow-window drawer it was picked from (it
-        // would otherwise stay open, on top, over the page or Settings sheet underneath).
-        self.sidebar_drawer_open = false;
         // Settings opens over the page, which stays where it is.
         if page == Page::Settings {
             self.settings_open = true;
@@ -1779,13 +1770,35 @@ impl App {
         }
     }
 
-    /// `ctx` for the screen's safe area: the bar reaches the window's bottom edge, home
-    /// indicator included, and `player_bar` keeps its controls clear of it.
-    fn bar_height(&self, ctx: &egui::Context) -> f32 {
+    /// A narrow window's sidebar is a bottom tab bar instead (`shell::bottom_tab_bar`):
+    /// no room for its playlists and settings row, so it keeps the handful of top-level
+    /// destinations, in reach with a thumb. Hidden the same as the sidebar would be: full
+    /// screen, or Now Playing fully up (`covered`, over everything including the bar).
+    fn shows_nav_tabs(&self, ctx: &egui::Context) -> bool {
+        shell::sidebar_narrow(ctx) && !self.fullscreen
+    }
+
+    /// The tab bar's own height, home-indicator room included (it's then the one at the
+    /// window's true bottom edge, not the player bar). 0 where there is no tab bar.
+    fn nav_tabs_height(&self, ctx: &egui::Context) -> f32 {
+        if self.shows_nav_tabs(ctx) { shell::NAV_TABS_H + safe_area::insets(ctx).bottom } else { 0.0 }
+    }
+
+    /// `ctx` for the screen's safe area: the player bar reaches the window's bottom edge,
+    /// home indicator included, and `player_bar` keeps its controls clear of it — unless
+    /// the tab bar is also up, in which case that's the one at the true edge instead.
+    fn player_bar_height(&self, ctx: &egui::Context) -> f32 {
         let c = &self.look().chrome;
         let base = if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height };
         // The extra room is blank, under the controls: `player_bar` keeps them clear of it.
-        base + safe_area::insets(ctx).bottom
+        base + if self.shows_nav_tabs(ctx) { 0.0 } else { safe_area::insets(ctx).bottom }
+    }
+
+    /// The player bar and, on a narrow window, the tab bar under it combined: every
+    /// other caller (Now Playing, Settings, the floating queue, toasts...) clears both
+    /// through this one call, unchanged, rather than each adding the tab bar itself.
+    fn bar_height(&self, ctx: &egui::Context) -> f32 {
+        self.player_bar_height(ctx) + self.nav_tabs_height(ctx)
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
@@ -2151,6 +2164,11 @@ impl eframe::App for App {
             ctx.set_sublayer(layout::layer(), bar);
             bar
         });
+        if self.shows_nav_tabs(&ctx) {
+            egui::Panel::bottom("nav-tabs").resizable(false).exact_size(self.nav_tabs_height(&ctx)).frame(egui::Frame::new().fill(theme::panel(1.0))).show_separator_line(false).show(ui, |ui| {
+                shell::bottom_tab_bar(self, ui);
+            });
+        }
         if !self.fullscreen {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
@@ -2170,7 +2188,7 @@ impl eframe::App for App {
                 f
             };
             egui::Panel::bottom("player").resizable(false)
-                .exact_size(self.bar_height(&ctx))
+                .exact_size(self.player_bar_height(&ctx))
                 // Over now playing its fill goes on the bar's own layer, with the rest of it.
                 .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
                 .show_separator_line(false)
@@ -2202,10 +2220,13 @@ impl eframe::App for App {
         }
         if !self.fullscreen && !covered {
             use crate::preset::SidebarStyle;
-            // On a narrow window the sidebar is a swipe-in drawer over the page, not a
-            // fixed column: it takes no room here, and `shell::sidebar_drawer` draws it
-            // once the page itself (the `CentralPanel` below) has the full width.
+            // On a narrow window there's no fixed sidebar column at all: navigation is
+            // the bottom tab bar (`shows_nav_tabs`) instead, and a finger near the left
+            // edge goes back a page rather than opening a drawer.
             let narrow = shell::sidebar_narrow(&ctx);
+            if narrow {
+                edge_swipe::back(self, &ctx, screen);
+            }
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
@@ -2261,7 +2282,7 @@ impl eframe::App for App {
                             bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                             shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                         }
-                        shell::sidebar(self, ui, false)
+                        shell::sidebar(self, ui)
                     });
                 // Once it's all the way open, and Now Playing isn't over it: its edge drags.
                 if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
@@ -2348,13 +2369,6 @@ impl eframe::App for App {
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
                     shell::top_bar(self, &mut row);
                 });
-            // Not while Settings is open: it covers the same narrow window full screen,
-            // and the drawer is `Order::Foreground` — above it regardless of what either
-            // one claims for clicks — so left open underneath it would still show (and
-            // still answer taps for) its own ☰ and nav items right on top of Settings.
-            if narrow && !self.settings_open {
-                shell::sidebar_drawer(self, &ctx, side_frame);
-            }
         }
         if let Some(r) = floating_slot {
             let mut builder = egui::UiBuilder::new().max_rect(r);
