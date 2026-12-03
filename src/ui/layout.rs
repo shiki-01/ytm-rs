@@ -121,8 +121,11 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
         return None;
     }
     let track = app.current()?;
+    // Lyrics sheet (see `np_content`): behaves as if Art were picked, same as there.
+    let lyrics_sheet = app.look().now_playing.lyrics_sheet;
+    let tab = if lyrics_sheet && app.np_tab == NpTab::Lyrics { NpTab::Art } else { app.np_tab };
     // A video takes the middle instead of the cover.
-    let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now).art_vis };
+    let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now, tab).art_vis };
     let (_, _, content) = np_rects(ctx, area, app.fullscreen);
     Some(BehindPanel { beside: content_wide(ctx, content), vis })
 }
