@@ -2035,25 +2035,40 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
+    // Narrow mode: full page fill under the window chrome, not a sheet.
     let safe = super::safe_area::insets(ctx);
-    // Clear of the window's own buttons, which stay over it, and any top safe area.
     let top = (if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0_f32 } else { 16.0_f32 }).max(safe.top + 8.0);
-    let sheet = if narrow {
-        region.with_min_y(region.top() + top)
-    } else {
+    
+    // iOS/safari: settings takes the entire window area under chrome (fullscreen, not a sheet).
+    let fullscreen = narrow && cfg!(target_os = "ios");
+    let sheet = if fullscreen {
+        // Full-width, full-height under chrome, no fade animation
+        region.with_min_y(top).constrain(false)
+    } else if narrow {
         let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
-    // Over the queue, when it floats over the page too.
+    // Over the content underneath (or not at all when fullscreen).
     ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet")));
-    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
-        ui.set_clip_rect(region);
-        // The app shows through, dimmed, and a click on it closes Settings.
-        let scrim = ui.allocate_rect(region, Sense::click());
-        ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
-        super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
-        ui.multiply_opacity(e);
+    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle)
+        .fixed_pos(region.min).constrain(fullscreen).show(ctx, |ui| {
+        ui.set_clip_rect(fullscreen && region);
+        
+        // The app shows through, dimmed (or not at all when fullscreen on iOS). 
+        if !fullscreen {
+            let scrim = ui.allocate_rect(region, Sense::click());
+            ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
+            super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
+        } else {
+            // On iOS/narrow fullscreen, the sheet is draggable by the header title bar.
+            let drag_top = if cfg!(target_os = "ios") { 34.0 } else { top.max(44.0) };
+            super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_top)), "settings-full-scrim");
+        } 
+        // Apply opacity to both fullscreen and sheet modes (for macOS).
+        if !fullscreen || cfg!(target_os = "macos") {
+            ui.multiply_opacity(e);
+        }
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
         let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
