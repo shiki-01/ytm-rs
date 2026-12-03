@@ -20,6 +20,9 @@ final class IosMediaSession {
     private static var launchObserver: NSObjectProtocol?
 
     private var configured = false
+    /// Set once the audio session has actually been made `.playback`/active, which only
+    /// happens from `ensureActive()` (just before this app itself starts playing).
+    private var sessionActivated = false
     private var observers: [NSObjectProtocol] = []
     private var commandTargets: [Any] = []
 
@@ -81,7 +84,11 @@ final class IosMediaSession {
         guard !configured else { return }
         configured = true
 
-        applyCategoryAndActivate()
+        // Not `applyCategoryAndActivate()` here: this runs right at launch (see
+        // `register()`'s `didFinishLaunchingNotification` observer), before the user
+        // has asked to play anything. Activating a `.playback` session deactivates
+        // whatever else is already playing, so that's deferred to `ensureActive()`,
+        // called only once this app is actually about to start playing audio.
 
         let nc = NotificationCenter.default
         observers.append(
@@ -118,7 +125,7 @@ final class IosMediaSession {
 
     func ensureActive() {
         configureIfNeeded()
-        activateSession()
+        applyCategoryAndActivate()
     }
 
     func setMetadata(
@@ -190,6 +197,7 @@ final class IosMediaSession {
         do {
             try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true)
+            sessionActivated = true
         } catch {
             NSLog("ytm-rs: AVAudioSession setup failed: %@", "\(error)")
         }
@@ -271,7 +279,11 @@ final class IosMediaSession {
     }
 
     private func handleMediaServicesWereReset() {
-        applyCategoryAndActivate()
+        // Only restores a session this app had actually activated; otherwise this
+        // app hasn't asked to play anything yet, and shouldn't start now either.
+        if sessionActivated {
+            applyCategoryAndActivate()
+        }
         if !nowPlayingInfo.isEmpty {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
         }
