@@ -877,15 +877,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
 pub const NAV_TABS_H: f32 = 54.0;
 
 /// The narrow-window bottom tab bar, replacing the sidebar there (`App::shows_nav_tabs`):
-/// no room for its playlists or its own Settings row, so just the handful of top-level
-/// destinations, each a thumb's reach away. A tap on the one already open refreshes it,
-/// as the sidebar's own nav rows do.
+/// no room for its playlists, and Settings is reached from the header instead
+/// (`settings_button`) rather than spending a fifth of this bar on it — just the
+/// destinations someone actually switches between. A tap on the one already open
+/// refreshes it, as the sidebar's own nav rows do.
 pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let p = app.page.clone();
     let accent = app.accent_color();
-    let item_w = ui.available_width() / 5.0;
+    let item_w = ui.available_width() / 4.0;
     let mut go_to: Option<Page> = None;
-    let mut open_settings = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let tab = |ui: &mut Ui, glyph: char, label: &str, selected: bool| -> bool {
@@ -908,14 +908,22 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
         if tab(ui, icon::USERS, crate::tr!("nav-listen-together"), p == Page::Jam) {
             go_to = Some(Page::Jam);
         }
-        if tab(ui, icon::SETTINGS, crate::tr!("settings-title"), app.settings_open) {
-            open_settings = true;
-        }
     });
     if let Some(page) = go_to {
         app.actions.push(Action::Go(page));
     }
-    if open_settings {
+}
+
+/// Settings' way in on a narrow window, in the header where the account button used to
+/// be (that led here anyway) — not a fifth tab in `bottom_tab_bar`, which has no room to
+/// spare for a destination this infrequent.
+pub fn settings_button(app: &mut App, ui: &mut Ui) {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    let resp = named(resp, crate::tr!("settings-title")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
+    icon_at(ui, r.center(), icon::SETTINGS, 18.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
+    if resp.clicked() {
         app.actions.push(Action::Go(Page::Settings));
     }
 }
@@ -1315,11 +1323,16 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad));
-            // On a narrow window, Settings (which is where this led anyway) is its own
-            // tab in `bottom_tab_bar` now, so the header doesn't need its own way there.
-            if !in_notch && !narrow {
-                let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
-                account_button(app, ui, r, resp, 18.0);
+            if !in_notch {
+                if narrow {
+                    // Settings, not the account button: `bottom_tab_bar` has no room
+                    // for a fifth tab, so this is Settings' way in there instead (the
+                    // account button only led to Settings anyway).
+                    settings_button(app, ui);
+                } else {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                    account_button(app, ui, r, resp, 18.0);
+                }
             }
             if app.loading && !narrow {
                 ui.add_space(10.0);
