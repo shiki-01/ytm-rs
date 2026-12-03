@@ -664,7 +664,7 @@ impl App {
     pub(super) fn set_video_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
         self.set_fullscreen(ctx, on);
         self.video_full = on;
-        super::nowplaying::wake_video_controls(ctx);
+        super::layout::wake_video_controls(ctx);
     }
 
     pub(super) fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
@@ -672,7 +672,7 @@ impl App {
         self.video_full = false;
         // A seek dragged when the view changed under it ends, and the cover player starts out shown.
         self.seek_drag = None;
-        super::nowplaying::wake_cover_player(ctx);
+        super::layout::wake_cover_player(ctx);
         // Windows: in one step, without winit's unthemed-frame flash.
         if !crate::fullscreen::set(on) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
