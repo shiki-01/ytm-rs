@@ -934,10 +934,13 @@ pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
             // Claims the whole drawer for input, so a tap on it (not on a nav item) doesn't
             // fall through to the page behind.
             ui.allocate_rect(slid, Sense::click());
-            // Opaque regardless of the fixed column's own fill (`Glass`/`Transparent` sidebar
-            // styles are see-through there, over that layout's own panel; here, over the
-            // scrim and page, that would show the page through the drawer itself).
-            ui.painter().add(frame.fill(theme::panel(1.0)).paint(content));
+            // Opaque and edge to edge over the whole drawer (`slid`, not `content`, which
+            // is inset from it by the frame's margins): the fixed column's own frame can
+            // be `Glass`/`Transparent` (see-through, over that layout's own panel) or
+            // `Floating` (an outer margin around it, for the gap that gives it), and
+            // either would otherwise leave a band around the drawer showing only the
+            // scrim — or the page under it — rather than the sidebar itself.
+            ui.painter().rect_filled(slid, 0.0, theme::panel(1.0));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content));
             inner.set_clip_rect(slid);
             sidebar(app, &mut inner, true);
