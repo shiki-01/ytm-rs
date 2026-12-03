@@ -2073,11 +2073,18 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         }
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
+        // Fullscreen is edge to edge, with nothing of the page left showing past its
+        // corners, so it's square there rather than the popup sheet's rounded one.
+        let radius = if fullscreen { egui::CornerRadius::ZERO } else { frame.corner_radius };
         let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
-        ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
+        // Fullscreen paints (and claims clicks over) the whole region, not just `sheet`
+        // (inset from its top for the header's own safe-area clearance): otherwise the
+        // strip above `sheet` would show the page through, and the narrow top bar's own
+        // ☰ underneath it would still catch taps.
+        let backing = if fullscreen { region } else { sheet };
+        ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(backing));
         // Clicks on the sheet are its own.
-        ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
+        ui.interact(backing, ui.scope_id().with("sheet"), Sense::click());
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
             settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
