@@ -926,6 +926,13 @@ pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
         .fixed_pos(screen.min)
         .constrain(false)
         .show(ctx, |ui| {
+            // `Area::begin` sets the clip rect to `content_rect` (the window minus the
+            // safe area) whenever `.constrain_to` isn't called, regardless of
+            // `.constrain(false)` — that only disables pushing the *position* back
+            // inside the window. Left alone, the scrim and the drawer's own fill below
+            // would both be clipped right at the safe area's edges, cutting them off a
+            // seam short of the status bar and the home indicator.
+            ui.set_clip_rect(screen);
             // The full-screen scrim, behind the drawer, dimming the page under it.
             ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
             if ui.allocate_rect(scrim, Sense::click()).clicked() {
@@ -1418,6 +1425,10 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         // Never pushed up over the box to stay in the window: its height is capped below.
         .constrain(false)
         .show(ctx, |ui| {
+            // See the drawer's own comment on this: `.constrain(false)` doesn't stop
+            // `Area::begin` from clipping to `content_rect` (the safe-area-inset
+            // window), which would cut this off early if it ever reaches that band.
+            ui.set_clip_rect(ctx.viewport_rect());
             ui.set_opacity(t);
             let drop_r = app.look().app.search_look.drop_radius.unwrap_or(14.0).clamp(0.0, 40.0);
             if let (Some(g), Some(last)) = (app.look().app.glass.search_drop, ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions"))))
