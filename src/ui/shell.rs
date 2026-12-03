@@ -1858,7 +1858,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let stops = chrome.bar_tint.len();
         for i in 0..stops - 1 {
             let at = |k: usize| theme::with_alpha(crate::preset::paint(&chrome.bar_tint[k], app.accent_color()), chrome.bar_tint_alpha);
-            let seg = Rect::from_min_max(pos2(egui::lerp(full.x_range(), i as f32 / (stops - 1) as f32), full.top()), pos2(egui::lerp(full.x_range(), (i + 1) as f32 / (stops - 1) as f32), full.bottom()));
+            // `outer`, not `full`: a decoration, not something to keep clear of the home
+            // indicator, so it reaches the window's true edge like the bar's own fill does.
+            let seg = Rect::from_min_max(pos2(egui::lerp(full.x_range(), i as f32 / (stops - 1) as f32), outer.top()), pos2(egui::lerp(full.x_range(), (i + 1) as f32 / (stops - 1) as f32), outer.bottom()));
             hgradient(ui.painter(), seg, at(i), at(i + 1));
         }
     }
@@ -1892,7 +1894,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     {
         let b = &look.background;
         let screen = ui.ctx().viewport_rect();
-        bg.paint(&ui.painter().with_clip_rect(full), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: chrome.bar_cover_alpha, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
+        // `outer`, not `full`: the blur is a decoration, reaching the window's true
+        // bottom edge like the bar's own fill, not something to keep clear of it.
+        bg.paint(&ui.painter().with_clip_rect(outer), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: chrome.bar_cover_alpha, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
     }
 
     // Progress line along the top edge; thickens with a knob on hover.
