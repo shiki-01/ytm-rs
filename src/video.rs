@@ -11,7 +11,7 @@
 //! `src/stream.rs` and `src/m4a.rs` (audio, not video) need on every platform, plus
 //! [`Frame`] and the public [`Player`]/[`Loop`]/[`GLOW_SIZE`]/[`glow_colors`]/[`content_uv`]
 //! surface the UI calls — on iOS these are no-op stubs with the same signatures, so
-//! `src/ui/{mod,nowplaying,responses}.rs` need no `#[cfg]` of their own.
+//! `src/ui/{mod,layout,responses}.rs` need no `#[cfg]` of their own.
 
 use std::sync::Arc;
 
@@ -545,7 +545,7 @@ pub struct Player {
 }
 
 /// No video on iOS (see the module doc): a stub with [`Player`]'s desktop signature, so
-/// `src/ui/{mod,nowplaying,responses}.rs` need no `#[cfg]` of their own. It never plays
+/// `src/ui/{mod,layout,responses}.rs` need no `#[cfg]` of their own. It never plays
 /// anything: `failed()` is always true, so callers fall back the same way they would for a
 /// real player that couldn't start.
 #[cfg(target_os = "ios")]
@@ -905,7 +905,7 @@ pub struct Loop {
 }
 
 /// No video on iOS (see the module doc): a stub with [`Loop`]'s desktop signature, so
-/// `src/ui/nowplaying.rs`/`src/ui/responses.rs` need no `#[cfg]` of their own. It never
+/// `src/ui/layout.rs`/`src/ui/responses.rs` need no `#[cfg]` of their own. It never
 /// shows anything: `failed()` is always true, the same as a real clip that couldn't start.
 #[cfg(target_os = "ios")]
 pub struct Loop;

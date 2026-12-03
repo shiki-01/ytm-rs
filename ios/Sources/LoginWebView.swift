@@ -258,7 +258,15 @@ final class IosLoginWebView: NSObject, WKNavigationDelegate, WKUIDelegate, UIAda
         guard let urlString = url?.absoluteString, urlString.hasPrefix(site.homePrefix) else {
             return
         }
-        guard let webView = self.webView else { return }
+        captureSessionCookiesIfPresent()
+    }
+
+    /// Looks for the session cookie in the cookie store right now, finishing (and
+    /// dismissing) if it's there. Landing on the home URL, or a navigation to it, while
+    /// still signed out is not completion, so finding nothing is not an error: whatever
+    /// triggered this (`didFinish`, the URL KVO, or `decidePolicyFor`) just isn't it yet.
+    private func captureSessionCookiesIfPresent() {
+        guard !answered, let webView = self.webView else { return }
         let site = self.site
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             DispatchQueue.main.async {
@@ -269,7 +277,6 @@ final class IosLoginWebView: NSObject, WKNavigationDelegate, WKUIDelegate, UIAda
                 guard let sessionCookie = matched.first(where: { $0.name == site.sessionCookieName }),
                       !sessionCookie.value.isEmpty
                 else {
-                    // Landing on the home URL while still signed out is not completion.
                     return
                 }
                 let output: String
@@ -291,17 +298,30 @@ final class IosLoginWebView: NSObject, WKNavigationDelegate, WKUIDelegate, UIAda
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        guard let scheme = navigationAction.request.url?.scheme?.lowercased() else {
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
             decisionHandler(.cancel)
             return
         }
-        if scheme == "http" || scheme == "https" || scheme == "about" {
-            decisionHandler(.allow)
-        } else {
+        guard scheme == "http" || scheme == "https" || scheme == "about" else {
             // Keep sign-in inside the WebView instead of launching external apps
             // (`ytmusic://`, `spotify://`, etc.).
             decisionHandler(.cancel)
+            return
         }
+        // A top-level navigation to the signed-in site itself (`music.youtube.com`,
+        // `open.spotify.com`) can be handed off by iOS to that site's universal link,
+        // launching the official app instead of landing in this WebView. The session
+        // cookie is already in the cookie store by the time such a navigation starts
+        // (set while still on the sign-in domain, during the redirect chain), so grab it
+        // and close here instead of allowing the navigation through.
+        let host = url.host?.lowercased() ?? ""
+        let isTargetSite = host == site.cookieHost || host.hasSuffix("." + site.cookieHost)
+        if navigationAction.targetFrame?.isMainFrame == true, isTargetSite {
+            decisionHandler(.cancel)
+            captureSessionCookiesIfPresent()
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

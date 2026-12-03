@@ -24,7 +24,7 @@ mod lyric_prefs;
 mod mini;
 mod notes;
 mod presence;
-mod nowplaying;
+mod layout;
 mod pace;
 mod pages;
 mod palette;
@@ -645,11 +645,11 @@ pub struct App {
     video_content_at: f64,
     /// The glow around a video, from its colours.
     ambient_light: bool,
-    glow: Option<nowplaying::Glow>,
+    glow: Option<layout::Glow>,
     /// Animated covers in Now playing, where Apple Music has one for the song.
     animated_covers: bool,
     /// The song's animated cover: looked up, then playing.
-    cover_clip: Option<nowplaying::CoverClip>,
+    cover_clip: Option<layout::CoverClip>,
     /// The colours of the animated cover's first frame (and its song's): the accent and
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
@@ -1465,6 +1465,9 @@ impl App {
             p => p,
         };
         self.np_open = false;
+        // Picking a destination closes the narrow-window drawer it was picked from (it
+        // would otherwise stay open, on top, over the page or Settings sheet underneath).
+        self.sidebar_drawer_open = false;
         // Settings opens over the page, which stays where it is.
         if page == Page::Settings {
             self.settings_open = true;
@@ -2145,7 +2148,7 @@ impl eframe::App for App {
         // just above it, so the sheet slides up behind the bar instead of over it.
         let over_np = (!self.fullscreen && np > 0.001).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
-            ctx.set_sublayer(nowplaying::layer(), bar);
+            ctx.set_sublayer(layout::layer(), bar);
             bar
         });
         if !self.fullscreen {
@@ -2373,7 +2376,7 @@ impl eframe::App for App {
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         if np > 0.001 {
             theme::set_mode(&ctx, false);
-            nowplaying::overlay(self, &ctx, now);
+            layout::overlay(self, &ctx, now);
         } else if self.cover_clip.is_some() || self.video.is_some() {
             // Now playing's closed, and its own cleanup only runs while it's drawn.
             self.drop_cover_clip(now);

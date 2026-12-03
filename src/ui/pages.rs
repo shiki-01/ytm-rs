@@ -2039,32 +2039,34 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     let safe = super::safe_area::insets(ctx);
     let top = (if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0_f32 } else { 16.0_f32 }).max(safe.top + 8.0);
     
-    // iOS/safari: settings takes the entire window area under chrome (fullscreen, not a sheet).
-    let fullscreen = narrow && cfg!(target_os = "ios");
+    // Narrow (any platform) or iOS: settings takes the entire window area under chrome,
+    // full page rather than a popup sheet.
+    let fullscreen = narrow;
     let sheet = if fullscreen {
-        // Full-width, full-height under chrome, no fade animation
-        region.with_min_y(top).constrain(false)
-    } else if narrow {
+        // Full-width, full-height under chrome, no fade animation.
+        region.with_min_y(region.top() + top)
+    } else {
         let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
     // Over the content underneath (or not at all when fullscreen).
     ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet")));
+    let mut scrim_clicked = false;
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle)
         .fixed_pos(region.min).constrain(fullscreen).show(ctx, |ui| {
-        ui.set_clip_rect(fullscreen && region);
-        
-        // The app shows through, dimmed (or not at all when fullscreen on iOS). 
+        ui.set_clip_rect(region);
+
+        // The app shows through, dimmed (or not at all when fullscreen).
         if !fullscreen {
-            let scrim = ui.allocate_rect(region, Sense::click());
+            scrim_clicked = ui.allocate_rect(region, Sense::click()).clicked();
             ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
             super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
         } else {
             // On iOS/narrow fullscreen, the sheet is draggable by the header title bar.
             let drag_top = if cfg!(target_os = "ios") { 34.0 } else { top.max(44.0) };
             super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_top)), "settings-full-scrim");
-        } 
+        }
         // Apply opacity to both fullscreen and sheet modes (for macOS).
         if !fullscreen || cfg!(target_os = "macos") {
             ui.multiply_opacity(e);
@@ -2107,7 +2109,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
             ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
             settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
         }
-        if scrim.clicked() {
+        if scrim_clicked {
             app.settings_open = false;
         }
     });
@@ -2691,7 +2693,7 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
                 widgets::menu_body(ui, 120.0);
                 for h in super::VIDEO_QUALITIES {
                     if option_row(ui, &label(h), h == app.video_quality).clicked() {
-                        super::nowplaying::set_video_quality(app, h);
+                        super::layout::set_video_quality(app, h);
                         ui.close();
                     }
                 }
@@ -4406,7 +4408,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         // As tall as what's in it: it scrolls only past what the window has room for.
         let room = ui.ctx().viewport_rect().height() - 140.0;
         dropdown_list(ui, room.max(200.0), |ui| {
-            super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
+            super::layout::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
             if option_row_marked(ui, system_default(), speaker, app.destination == Destination::Local(None)).clicked() {
@@ -4420,7 +4422,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
                 }
             }
             widgets::menu_divider(ui);
-            super::nowplaying::menu_caption(ui, tr!("settings-on-your-network"));
+            super::layout::menu_caption(ui, tr!("settings-on-your-network"));
             // Speakers need the network looked over, which Windows' firewall asks about:
             // only once it's asked for. The menu stays open for them to turn up. It's the
             // setting in Settings › Playback, so it stays on: its switch turns it off here too.

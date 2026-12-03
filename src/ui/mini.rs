@@ -2099,7 +2099,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     ui.painter().rect_filled(r, 0.0, Color32::BLACK);
     let track = app.current().cloned();
     let video = app.shown_video().cloned();
-    let frame = video.as_ref().and_then(|t| super::nowplaying::video_frame(app, &ctx, t));
+    let frame = video.as_ref().and_then(|t| super::layout::video_frame(app, &ctx, t));
     // The window takes its shape (see `keep_shape`); a song without a video leaves it be.
     app.mini.video_shape = frame.as_ref().map(|tex| tex.size_vec2()).filter(|s| s.x > 0.0 && s.y > 0.0).map(|s| s.x / s.y);
     match (&frame, &video, &track) {
@@ -2110,7 +2110,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         }
         (None, Some(v), _) => {
             let fit = vec2(16.0, 9.0) * (r.width() / 16.0).min(r.height() / 9.0);
-            super::nowplaying::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
+            super::layout::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
         }
         (None, None, Some(t)) => paint_cover(ui, Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), &t.thumbs, theme::thumb_radius() + 2.0, 1.0),
         (None, None, None) => icon_at(ui, r.center(), icon::MUSIC, 32.0, theme::text_faint()),
