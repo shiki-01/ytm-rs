@@ -557,7 +557,7 @@ struct PanelState {
 /// The side panel (lyrics / up next / comments) slides in and out when toggled or when
 /// switching between songs with and without lyrics. Called again in the same pass it gives
 /// the same answer.
-fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool, now: f64) -> PanelMotion {
+fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool, now: f64, tab: NpTab) -> PanelMotion {
     let state_id = egui::Id::unique("np-panel-state");
     let pass = ctx.cumulative_pass_nr();
     let prev = ctx.data(|d| d.get_temp::<PanelState>(state_id));
@@ -565,15 +565,15 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
         Some(s) if s.pass == pass => s,
         prev => {
             let mut last_panel = prev.map_or(NpTab::Lyrics, |s| s.last_panel);
-            if app.np_tab != NpTab::Art {
-                last_panel = app.np_tab;
+            if tab != NpTab::Art {
+                last_panel = tab;
             }
             // Manually switching into Lyrics opens the panel even while lyrics are loading.
             let mut lyrics_open = prev.is_none_or(|s| s.lyrics_open);
-            if app.np_tab == NpTab::Lyrics && prev.is_some_and(|s| s.tab != NpTab::Lyrics) {
+            if tab == NpTab::Lyrics && prev.is_some_and(|s| s.tab != NpTab::Lyrics) {
                 lyrics_open = true;
             }
-            let want = match app.np_tab {
+            let want = match tab {
                 NpTab::Art => false,
                 NpTab::UpNext | NpTab::Comments => true,
                 NpTab::Lyrics => {
@@ -602,7 +602,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
                     open
                 }
             };
-            let next = PanelState { pass, tab: app.np_tab, last_panel, lyrics_open, want };
+            let next = PanelState { pass, tab, last_panel, lyrics_open, want };
             ctx.data_mut(|d| d.insert_temp(state_id, next));
             next
         }
@@ -621,6 +621,39 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
         (1.0 - theme::ease_out(q / 0.45), theme::ease_out((q - 0.3) / 0.7))
     };
     PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
+}
+
+/// Lyrics as a full-screen sheet over the cover, YTM-style, when `NowPlayingStyle::lyrics_sheet`
+/// is on: opened by the header's existing Lyrics chip (`header_extras`), which just toggles
+/// `app.np_tab` as it always has — this only changes how that tab is drawn once chosen.
+fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: f64) {
+    let open = app.np_tab == NpTab::Lyrics;
+    let e = theme::anim_bool_linear(ctx, "lyrics-sheet", open, 0.18);
+    if e <= 0.001 {
+        return;
+    }
+    let rect = content.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 24.0));
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lyrics-sheet")));
+    egui::Area::new(egui::Id::unique("lyrics-sheet")).order(egui::Order::Foreground).fixed_pos(content.min).constrain(false).show(ctx, |ui| {
+        // `.constrain(false)` alone doesn't stop `egui::Area` from clipping to `content_rect`
+        // (the safe-area-inset window) — see the drawer's own fix for this exact bug.
+        ui.set_clip_rect(content);
+        ui.multiply_opacity(e);
+        ui.painter().rect_filled(content, 0.0, theme::panel(1.0));
+        let header_h = 52.0;
+        let header = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
+        let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        hui.add_space(8.0);
+        if widgets::icon_button(&mut hui, icon::CHEVRON_DOWN, 18.0, crate::tr!("ui-close"), false).clicked() {
+            app.np_tab = NpTab::Art;
+        }
+        hui.add_space(8.0);
+        hui.label(egui::RichText::new(crate::tr!("settings-lyrics")).font(theme::semibold(16.0)).color(theme::text()));
+        let body = rect.with_min_y(rect.top() + header_h);
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        bui.set_clip_rect(body);
+        lyrics_panel(app, &mut bui, body, now, true);
+    });
 }
 
 /// What's under the header: the video, or the cover and the panel beside it.
@@ -651,7 +684,16 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         app.glow = None;
         app.restore_art();
     }
-    let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now);
+    // Lyrics as a full-screen sheet over the cover (YTM-style): drawn as its own overlay
+    // below, so the cover's own layout is worked out as if Art were picked instead —
+    // otherwise `panel_motion` would still shrink/slide the cover for a side panel that
+    // this preset never shows.
+    let lyrics_sheet = look.now_playing.lyrics_sheet;
+    let effective_tab = if lyrics_sheet && app.np_tab == NpTab::Lyrics { NpTab::Art } else { app.np_tab };
+    if lyrics_sheet {
+        lyrics_sheet_overlay(app, ui.ctx(), content, now);
+    }
+    let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now, effective_tab);
     let ppp = ui.ctx().pixels_per_point();
     let window_w = ui.ctx().viewport_rect().width();
     // The cover gliding between its two places (wide layouts): a gentle S-curve.
@@ -1485,6 +1527,27 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         // Each artist opens their own page (features included).
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
     }
+    // A like/dislike row and a shuffle/prev/play/next/repeat row, always shown rather than
+    // behind `cover_controls`' hover (a touch screen never hovers) or the `⋯` menu.
+    let mut extra_y = title_y + title_px * 1.4 + artist_px * 1.6 + 10.0;
+    if np.show_like_row {
+        let liked = app.heard_liked();
+        let r = Rect::from_min_size(pos2(col.left(), extra_y), vec2(col.width(), 54.0));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
+        let asked = app.actions.len();
+        widgets::like_dislike_row(&mut rui, track, liked, &mut app.actions);
+        if let Some(index) = app.actions[asked..].iter().position(|a| matches!(a, Action::Like(..)))
+            && let Some(rating) = app.heard_like_action(!liked)
+        {
+            app.actions[asked + index] = rating;
+        }
+        extra_y += 54.0;
+    }
+    if np.show_transport_row {
+        let r = Rect::from_min_size(pos2(col.left(), extra_y), vec2(col.width(), 60.0));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
+        transport_row(app, &mut rui);
+    }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
         // A brief note, faded out after a few seconds.
         let since = ui.ctx().memory_mut(|m| *m.data.get_temp_mut_or_insert_with(egui::Id::unique(("no-lyrics", &track.id)), || now));
@@ -1511,6 +1574,36 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
     }
+}
+
+/// Shuffle, previous, play/pause, next, repeat: always drawn, unlike [`cover_player`]'s
+/// row (hover-only, and a touch screen never hovers).
+fn transport_row(app: &mut App, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        if widgets::icon_button(ui, icon::SHUFFLE, 18.0, crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
+            app.toggle_shuffle();
+        }
+        if widgets::icon_button(ui, icon::SKIP_BACK, 22.0, crate::tr!("ui-previous"), false).clicked() {
+            app.prev();
+        }
+        let playing = app.playing() || app.buffering;
+        let play = if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
+        if widgets::icon_button(ui, if playing { icon::PAUSE } else { icon::PLAY }, 30.0, play, true).clicked() {
+            app.actions.push(Action::TogglePlay);
+        }
+        if widgets::icon_button(ui, icon::SKIP_FORWARD, 22.0, crate::tr!("ui-next"), false).clicked() {
+            app.next();
+        }
+        let (rep_glyph, rep_on) = match app.queue.repeat {
+            super::Repeat::Off => (icon::REPEAT, false),
+            super::Repeat::All => (icon::REPEAT, true),
+            super::Repeat::One => (icon::REPEAT_1, true),
+        };
+        if widgets::icon_button(ui, rep_glyph, 18.0, crate::tr!("ui-repeat"), rep_on).clicked() {
+            app.queue.repeat = app.queue.repeat.next();
+        }
+    });
 }
 
 /// Song or Video, in the middle of the header, as YouTube Music's own apps have it.

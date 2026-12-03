@@ -12,7 +12,14 @@
     "blur_transition": { "secs": 0.35 }
   },
   "cover": { "radius": 12, "shadow": 0.55, "shadow_blur": 60 },
-  "now_playing": { "title_align": "left", "title_px": 28, "artist_px": 17 },
+  "now_playing": {
+    "title_align": "left",
+    "title_px": 28,
+    "artist_px": 17,
+    "show_like_row": true,
+    "show_transport_row": true,
+    "lyrics_sheet": true
+  },
   "chrome": { "bar_height": 86, "bar_radius": 18, "bar_margin": [14, 14] },
   "app": {
     "page_bg": "same",

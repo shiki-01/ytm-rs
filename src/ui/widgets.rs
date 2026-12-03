@@ -1224,6 +1224,45 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     song_actions_rest(ui, t, acts);
 }
 
+/// A standalone like/dislike row (held to unlike, as [`song_action_icons`]' is), sized for
+/// Now Playing's persistent row rather than a menu's narrow cells.
+pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
+    let d = 44.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let cell = |ui: &mut Ui, label: &str| {
+            let (r, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
+            let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().circle_filled(r.center(), d / 2.0, theme::glass(0.08));
+            }
+            let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
+            (r, resp, color)
+        };
+        let label = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") };
+        let (r, resp, color) = cell(ui, label);
+        let like = if liked {
+            let gesture = super::ratings::like_gesture(ui, &resp, super::ratings::rating_id(t), true, None);
+            super::ratings::unlike_heart(ui, r.center(), 22.0, 1.0, color, color, gesture.progress);
+            if gesture.hint {
+                super::ratings::unlike_hint(ui, &resp);
+            }
+            gesture.activate
+        } else {
+            icon_at(ui, r.center(), icon::HEART, 22.0, color);
+            resp.clicked()
+        };
+        if like {
+            acts.push(Action::Like(t.clone(), !liked));
+        }
+        let (r, resp, color) = cell(ui, crate::tr!("ui-dislike-song"));
+        icon_at(ui, r.center(), icon::THUMBS_DOWN, 22.0, color);
+        if resp.clicked() {
+            acts.push(Action::Dislike(t.clone()));
+        }
+    });
+}
+
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
 /// has to stay short: like (held to unlike, as the row is), dislike, add to playlist,
 /// copy link, and download or show it in its folder.
