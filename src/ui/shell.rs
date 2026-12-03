@@ -888,7 +888,7 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let mut open_settings = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let mut tab = |ui: &mut Ui, glyph: char, label: &str, selected: bool| -> bool {
+        let tab = |ui: &mut Ui, glyph: char, label: &str, selected: bool| -> bool {
             let (rect, resp) = ui.allocate_exact_size(vec2(item_w, ui.available_height()), Sense::click());
             let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let color = if selected { accent } else { theme::text_dim() };
@@ -896,19 +896,19 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
             ui.painter().text(pos2(rect.center().x, rect.center().y + 15.0), Align2::CENTER_CENTER, label, theme::regular(10.0), color);
             resp.clicked()
         };
-        if tab(ui, icon::HOUSE, &crate::tr!("settings-home"), p == Page::Home) {
+        if tab(ui, icon::HOUSE, crate::tr!("settings-home"), p == Page::Home) {
             go_to = Some(Page::Home);
         }
-        if tab(ui, icon::COMPASS, &crate::tr!("nav-explore"), matches!(p, Page::Explore | Page::Mood(_))) {
+        if tab(ui, icon::COMPASS, crate::tr!("nav-explore"), matches!(p, Page::Explore | Page::Mood(_))) {
             go_to = Some(Page::Explore);
         }
-        if tab(ui, icon::LIBRARY, &crate::tr!("nav-library"), matches!(p, Page::Library(_))) {
+        if tab(ui, icon::LIBRARY, crate::tr!("nav-library"), matches!(p, Page::Library(_))) {
             go_to = Some(Page::Library(LibTab::Playlists));
         }
-        if tab(ui, icon::USERS, &crate::tr!("nav-listen-together"), p == Page::Jam) {
+        if tab(ui, icon::USERS, crate::tr!("nav-listen-together"), p == Page::Jam) {
             go_to = Some(Page::Jam);
         }
-        if tab(ui, icon::SETTINGS, &crate::tr!("settings-title"), app.settings_open) {
+        if tab(ui, icon::SETTINGS, crate::tr!("settings-title"), app.settings_open) {
             open_settings = true;
         }
     });
@@ -2848,7 +2848,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, Rect, Sense, Vec2, pos2, vec2};
+    use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, tapped};
 
