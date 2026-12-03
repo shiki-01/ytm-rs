@@ -1152,7 +1152,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         // frame would be credited to the wrong button, and the probe's `hit` and `now`
         // would be two different buttons. Each spot in the row keeps its id either way.
         let narrow = sidebar_narrow(ui.ctx());
-        if narrow && !app.sidebar_drawer_open {
+        // Not while Settings covers the window full screen: nothing would be left to
+        // open the drawer onto, and the tap would otherwise fall through to it anyway.
+        if narrow && !app.sidebar_drawer_open && !app.settings_open {
             drawer_open_button(app, ui);
             ui.add_space(4.0);
         } else {
