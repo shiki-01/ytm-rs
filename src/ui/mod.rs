@@ -2348,7 +2348,11 @@ impl eframe::App for App {
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
                     shell::top_bar(self, &mut row);
                 });
-            if narrow {
+            // Not while Settings is open: it covers the same narrow window full screen,
+            // and the drawer is `Order::Foreground` — above it regardless of what either
+            // one claims for clicks — so left open underneath it would still show (and
+            // still answer taps for) its own ☰ and nav items right on top of Settings.
+            if narrow && !self.settings_open {
                 shell::sidebar_drawer(self, &ctx, side_frame);
             }
         }
