@@ -921,20 +921,23 @@ pub fn sidebar_drawer(app: &mut App, ctx: &egui::Context, frame: egui::Frame) {
     let slid = Rect::from_min_size(pos2(screen.left() - w * (1.0 - t), screen.top()), vec2(w, screen.height()));
     let content = slid - frame.total_margin();
     let scrim = Rect::from_min_max(pos2(slid.right().max(screen.left()), screen.top()), screen.max);
-    let resp = egui::Area::new(egui::Id::unique("sidebar-drawer"))
+    let response = egui::Area::new(egui::Id::unique("sidebar-drawer"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .constrain(false)
         .show(ctx, |ui| {
-            ui.set_clip_rect(screen);
-            ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
+            // The darkened scrim behind the drawer only when it's opening (avoiding a hard cutoff when nearly open).
+            if slid.right().is_within(128.0_f32.abs_diff(), screen.width() - 128.0) || t <= theme::lerp(0.3, 0.65, e) {
+                ui.painter().rect_filled(screen, 0.0, theme::with_alpha(Color32::BLACK, DRAWER_SCRIM * t));
+            }
             if ui.allocate_rect(scrim, Sense::click()).clicked() {
                 app.sidebar_drawer_open = false;
             }
             // Claims the whole drawer for input, so a tap on it (not on a nav item) doesn't
             // fall through to the page behind.
             ui.allocate_rect(slid, Sense::click());
-            ui.painter().add(frame.paint(content));
+            // FIX #1: フレームを不透明黒で塗り（スクリムの半透明は維持）、背面スクリムは DRAWER_SCRIM (0.45) で黒
+            ui.painter().add(frame.paint(theme::with_alpha(Color32::BLACK, 1.0)));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content));
             inner.set_clip_rect(slid);
             sidebar(app, &mut inner, true);
