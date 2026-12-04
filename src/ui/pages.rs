@@ -557,7 +557,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
+        let mut row = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for (i, c) in h.chips.iter().enumerate() {
                 if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
@@ -565,7 +565,15 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                     app.actions.push(Action::HomeChip(params));
                 }
             }
-        });
+        };
+        if app.narrow {
+            // Wrapping these onto a second line, on a phone, was most of a screenful by
+            // itself for what's a row of filter pills, not a whole section — a single
+            // scrolling row, like the shelf right below, uses the width instead.
+            widgets::h_free_scroll(ui, "home-chips", |ui| ui.horizontal(row));
+        } else {
+            ui.horizontal_wrapped(row);
+        }
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
@@ -1621,15 +1629,29 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         return;
     }
     // `pinned`: on Library › Playlists, where playlists are pinned.
+    let narrow = app.narrow;
     let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], pinned: Option<&[String]>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
-            for (k, &i) in order.iter().enumerate() {
-                let pin = pinned.map(|p| matches!(&cards[i].target, Target::Playlist(id) if p.contains(id)));
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
-            }
-        });
+        if narrow {
+            // A column or two of cards, each barely over half the screen's width, used
+            // less of it than the shelves elsewhere on the app already do: a single
+            // scrolling row, the same shape as those, instead.
+            h_scroll(ui, "library-grid", 0, order.len(), CARD, 20.0, |ui| {
+                ui.spacing_mut().item_spacing.x = 20.0;
+                for (k, &i) in order.iter().enumerate() {
+                    let pin = pinned.map(|p| matches!(&cards[i].target, Target::Playlist(id) if p.contains(id)));
+                    arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
+                }
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+                for (k, &i) in order.iter().enumerate() {
+                    let pin = pinned.map(|p| matches!(&cards[i].target, Target::Playlist(id) if p.contains(id)));
+                    arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
+                }
+            });
+        }
     };
     let rows = Rows::new(app, now);
     let plain = |_: usize, _: &Track| None;
