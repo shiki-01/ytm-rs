@@ -1964,6 +1964,82 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     (left, right || (more && left))
 }
 
+/// A plain horizontal scroller for a row of variable-width items (chips, say) — the same
+/// drag-and-coast feel as [`h_scroll`]'s shelves, but no page-snap arrows: those page by a
+/// fixed item width, which a row of differently-sized chips doesn't have one of. The edge
+/// fade is the only hint that there's more past the edge, same as `h_scroll`'s own.
+pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let sid = egui::Id::unique(("hfree", id));
+    let anim_id = sid.with("anim");
+    let coast_id = sid.with("coast");
+    let max_id = sid.with("max");
+    let size_id = sid.with("size");
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
+    let state_id = ui.make_persistent_id(egui::IdSalt::new(sid));
+    let current = egui::scroll_area::State::load(ui.ctx(), state_id).map_or(0.0, |s| s.clamped_offset().x);
+    // Last frame's: this frame's own content width isn't known until `area.show` below.
+    let max_scroll = ui.ctx().data(|d| d.get_temp::<f32>(max_id)).unwrap_or(0.0);
+    let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut held = None;
+    let bounds = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
+    let stop_coast = |ctx: &egui::Context| ctx.data_mut(|d| d.remove::<f32>(coast_id));
+    if bounds.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
+        coast = None;
+        stop_coast(ui.ctx());
+    }
+    if let Some(rect) = bounds {
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        match shelf_drag(ui, &resp, sid.with("axis")) {
+            ShelfDrag::Move(dx) => {
+                coast = None;
+                stop_coast(ui.ctx());
+                held = Some((current - dx).clamp(0.0, max_scroll));
+            }
+            ShelfDrag::Coast(dx) => {
+                let c = (current - dx).clamp(0.0, max_scroll);
+                ui.ctx().animate_value_with_time(anim_id, current, 0.0);
+                coast = Some(c);
+                ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
+            }
+            ShelfDrag::Idle => {}
+        }
+    }
+    if let Some(x) = held {
+        area = area.horizontal_scroll_offset(x);
+    } else if let Some(t) = coast {
+        let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::speed());
+        area = area.horizontal_scroll_offset(v);
+        if (v - t).abs() < 0.5 {
+            stop_coast(ui.ctx());
+        }
+    }
+    let out = area.show(ui, add);
+    let max_scroll = (out.content_size.x - out.inner_rect.width()).max(0.0);
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
+        d.insert_temp(max_id, max_scroll);
+    });
+    let rect = out.inner_rect;
+    let x = coast.unwrap_or_else(|| out.state.clamped_offset().x);
+    let fade_w = 22.0_f32.min(rect.width() / 4.0);
+    if fade_w > 0.0 {
+        let painter = ui.painter();
+        if x > 0.5 {
+            let band = Rect::from_min_max(rect.left_top(), pos2(rect.left() + fade_w, rect.bottom()));
+            super::shell::hgradient(painter, band, theme::shade(0.16), theme::shade(0.0));
+        }
+        if x < max_scroll - 0.5 {
+            let band = Rect::from_min_max(pos2(rect.right() - fade_w, rect.top()), rect.right_bottom());
+            super::shell::hgradient(painter, band, theme::shade(0.0), theme::shade(0.16));
+        }
+    }
+    out.inner
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
@@ -2061,6 +2137,21 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let at = target.unwrap_or(out.state.clamped_offset().x);
     let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
+    // A hint that there's more past the edge, for whichever side a touch has no arrow
+    // button to show it on. Subtle on purpose: it's a cue, not a vignette.
+    let rect = out.inner_rect;
+    let fade_w = 22.0_f32.min(rect.width() / 4.0);
+    if fade_w > 0.0 {
+        let painter = ui.painter();
+        if arrows.0 {
+            let band = Rect::from_min_max(rect.left_top(), pos2(rect.left() + fade_w, rect.bottom()));
+            super::shell::hgradient(painter, band, theme::shade(0.16), theme::shade(0.0));
+        }
+        if arrows.1 {
+            let band = Rect::from_min_max(pos2(rect.right() - fade_w, rect.top()), rect.right_bottom());
+            super::shell::hgradient(painter, band, theme::shade(0.0), theme::shade(0.16));
+        }
+    }
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows || out.inner_rect.width() != viewport {
         ui.ctx().request_repaint();

@@ -20,6 +20,22 @@ const MAX_SEQ: usize = 14;
 /// under two seconds.
 const SLOWEST: f64 = 1.5;
 
+fn rise_id() -> Id {
+    Id::unique("arrive-rise-enabled")
+}
+
+/// Whether `item`'s own little rise plays, on top of its fade. A narrow window's page
+/// transition (`pages::page`) already slides the whole page sideways; its items rising at
+/// the same time reads as diagonal motion rather than two separate things, so that one
+/// turns this off for the fade alone while it's playing.
+pub fn set_rise(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(rise_id(), on));
+}
+
+fn rise_enabled(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(rise_id())).unwrap_or(true)
+}
+
 /// [`theme::motion`], as far as the cascade follows it: a slow theme is capped first, so
 /// Animation speed still shortens it from there.
 fn speed() -> f64 {
@@ -102,7 +118,7 @@ pub fn item<R>(ui: &mut Ui, since: Option<f64>, seq: usize, rise: f32, add: impl
     ui.ctx().request_repaint();
     let layer = ui.layer_id();
     let start = ui.painter().add(Shape::Noop);
-    let dy = rise * (1.0 - ease_out_quint(p));
+    let dy = if rise_enabled(ui.ctx()) { rise * (1.0 - ease_out_quint(p)) } else { 0.0 };
     // Moving the shapes down moves their clip with them: clipped as far up as they're
     // drawn down, the clip ends up where it was, and nothing shows past the page.
     let (clip, opacity) = (ui.clip_rect(), ui.opacity());

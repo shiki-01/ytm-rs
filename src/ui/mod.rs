@@ -1485,10 +1485,18 @@ impl App {
             self.refresh();
             return;
         }
+        let from = shell::bottom_tab_index(&self.page);
         let prev = std::mem::replace(&mut self.page, page);
         self.back.push(prev);
         self.forward.clear();
         self.page_loaded();
+        // Between two of the bottom tab bar's own sections (on any window, not only one
+        // that shows it, so going there some other way — a sidebar link, a shortcut —
+        // reads the same): which side it slides in from follows the tabs' own left-to-
+        // right order, not the back-stack's forward/back sense a drill-down uses.
+        if let (Some(from), Some(to)) = (from, shell::bottom_tab_index(&self.page)) {
+            self.page_back = to < from;
+        }
     }
 
     /// In full screen, back leaves it, as Esc does.
