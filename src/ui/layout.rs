@@ -1,6 +1,17 @@
 //! Now-playing overlay: big art + synced lyrics / up next, over the full-strength
 //! animated background. The lyrics themselves are drawn by `karaoke` (a port of the
 //! better-lyrics renderer); this adds their toolbar and the plain-text fallback.
+//!
+//! Layout map: `overlay` is the whole sliding sheet; `body` lays out everything
+//! inside it — the header (`notch_header`/`header_extras`: close chevron, the
+//! Lyrics/Up Next/Comments chip row, `options_menu`'s "⋯" menu), the cover/art
+//! (`np_content`), the title+artist block (the `at` closure inside `body`, just
+//! after the title-card block), the like/dislike row (`show_like_row` →
+//! `widgets::like_dislike_row`), and the transport row (shuffle/prev/play/next/
+//! repeat: `show_transport_row` → `transport_row`). The side panel (lyrics/up
+//! next/comments, when not shown as a sheet) is `panel_motion` + `lyrics_panel`.
+//! When `now_playing.lyrics_sheet` is on, Lyrics instead opens as a full-screen
+//! sheet over everything via `lyrics_sheet_overlay`, not the side panel.
 
 use std::time::{Duration, Instant};
 
@@ -641,13 +652,17 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
         return;
     }
     let rect = content.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 24.0));
+    // The page's own background colour, not a hardcoded opaque black: this sheet replaces
+    // the cover/art view entirely, so it should read as the same page continuing, not a
+    // separate black surface dropped on top of it.
+    let bg = app.look().solid();
     ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lyrics-sheet")));
     egui::Area::new(egui::Id::unique("lyrics-sheet")).order(egui::Order::Foreground).fixed_pos(content.min).constrain(false).show(ctx, |ui| {
         // `.constrain(false)` alone doesn't stop `egui::Area` from clipping to `content_rect`
         // (the safe-area-inset window) — see the drawer's own fix for this exact bug.
         ui.set_clip_rect(content);
         ui.multiply_opacity(e);
-        ui.painter().rect_filled(content, 0.0, theme::panel(1.0));
+        ui.painter().rect_filled(content, 0.0, bg);
         let header_h = 52.0;
         let header = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1513,10 +1528,16 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
                 }
             }
         }
-        // Laid out in the block's alignment.
+        // Laid out in the block's alignment. The theme's own left alignment (`ytm-rs.json`'s
+        // "left-aligned karaoke lyrics" look) is for the wide layout, where the title sits
+        // beside the cover; on a narrow/iOS window there's no side-by-side column to align
+        // with, so it reads like stray leftover indentation instead — centre there regardless
+        // of the theme's own setting, same as the stock YTM mobile app does.
+        let narrow = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+        let align = if narrow { crate::preset::Align::Center } else { np.title_align };
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
-            match np.title_align {
+            match align {
                 crate::preset::Align::Left => art.left() + pad,
                 crate::preset::Align::Center => col.center().x - g.size().x / 2.0,
                 crate::preset::Align::Right => art.right() - pad - g.size().x,
