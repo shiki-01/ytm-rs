@@ -1023,6 +1023,14 @@ const INTER: [&[u8]; 5] = [
 ];
 const LUCIDE: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
 
+/// Noto Sans JP (SIL OFL 1.1), subset to the Jōyō kanji (KANJIDIC2's Kyōiku and
+/// remaining Jōyō grades, 2,136 characters), kana, and the common CJK/full-width
+/// punctuation — iOS's own fallback, since there's no filesystem to look a system one
+/// up on there (`CANDIDATES`/`HEAVIER` are empty for it by design). A variable font, so
+/// one file stands in at every weight (`Face.wght`, same as `GoogleSansFlex`'s own axis).
+#[cfg(target_os = "ios")]
+const CJK_JP: &[u8] = include_bytes!("../assets/fonts/NotoSansJP-Subset.ttf");
+
 /// Lyric typefaces used by theme presets (all SIL OFL 1.1), as static
 /// regular / semibold / bold instances. They cover Latin only (their upstream has no
 /// Vietnamese, Greek or Cyrillic); `lyric_font_for` sets such lines in Inter instead.
@@ -1591,14 +1599,20 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
         #[cfg(not(windows))]
         let candidates = CANDIDATES;
         std::array::from_fn(|w| {
-            candidates
+            #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+            let mut fonts: Vec<(String, Face)> = candidates
                 .iter()
                 .filter_map(|&(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));
                     heavy.and_then(mapped).or_else(|| mapped((path, index)))
                 })
-                .collect()
+                .collect();
+            // Nothing above found anything (`candidates` is empty on iOS): the bundled
+            // CJK face, at this slot's weight on its own axis, stands in instead.
+            #[cfg(target_os = "ios")]
+            fonts.push(("cjk".to_owned(), Face { bytes: CJK_JP, index: 0, wght: Some([400.0f32, 600.0, 700.0][w]), opsz: None }));
+            fonts
         })
     });
     // Primary fonts: Inter, each lyric font, and the installed fonts in use, these with
