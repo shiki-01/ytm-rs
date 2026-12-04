@@ -2096,16 +2096,29 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
             settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
             ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
             let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
-            if app.settings_page && !filtering() {
-                settings_body(app, ui, below);
-            } else {
+            if filtering() {
                 let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 settings_search(app, &mut search);
                 let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
-                if filtering() {
-                    settings_body(app, ui, rest);
-                } else {
+                settings_body(app, ui, rest);
+            } else {
+                // A category picked pushes its page in from the right over the list,
+                // which slides out to the left; the back chevron or an edge swipe
+                // (`edge_swipe::back`, same gesture the drawer used on this edge) pops it
+                // back the other way. `0` is the list, `1` is the page.
+                let slide = theme::anim_bool(ctx, "settings-page-slide", app.settings_page, 0.3);
+                let w = below.width();
+                ui.set_clip_rect(below.intersect(ui.clip_rect()));
+                if slide < 0.999 {
+                    let nav_rect = below.translate(vec2(-w * slide, 0.0));
+                    let mut search = ui.new_child(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                    settings_search(app, &mut search);
+                    let rest = nav_rect.with_min_y(search.min_rect().bottom() + 6.0);
                     settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
+                }
+                if slide > 0.001 {
+                    let body_rect = below.translate(vec2(w * (1.0 - slide), 0.0));
+                    settings_body(app, ui, body_rect);
                 }
             }
         } else {
