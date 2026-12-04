@@ -463,6 +463,10 @@ pub struct App {
     listened_at: u64,
     queue_checked: Option<f64>,
     was_focused: bool,
+    /// This frame's `shell::sidebar_narrow`, cached so code without a `ctx` to hand (the
+    /// queue/playback layer, in particular) can read it too, such as to decide whether a
+    /// freshly started song should open Now Playing (`playback::start_queue`).
+    narrow: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
@@ -1043,6 +1047,7 @@ impl App {
             listenbrainz_result: Default::default(),
             queue_checked: None,
             was_focused: false,
+            narrow: false,
             queue_source: None,
             played_title: None,
             play_pending: None,
@@ -1853,6 +1858,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+        self.narrow = shell::sidebar_narrow(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
