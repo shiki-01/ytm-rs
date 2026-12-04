@@ -1896,6 +1896,8 @@ impl eframe::App for App {
         self.skip_segments(ctx, now);
         self.keep_looping(ctx);
         hotkeys::poll(self, ctx, frame);
+        #[cfg(debug_assertions)]
+        dev::debug_inspection_toggle(ctx);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         if let Some(m) = &mut self.media {

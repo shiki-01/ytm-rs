@@ -22,5 +22,10 @@ pub struct Insets {
 /// The screen's safe area, this frame. Zero wherever the platform reports none.
 pub fn insets(ctx: &egui::Context) -> Insets {
     let m = ctx.input(|i| i.safe_area_insets()).0;
-    Insets { top: m.top, bottom: m.bottom }
+    let real = Insets { top: m.top, bottom: m.bottom };
+    // `YTM_SIMULATE_IOS=1` (see `dev::simulate_ios`): no desktop platform ever reports a
+    // safe area, so insets-dependent layout (the player bar/tab bar clearing the home
+    // indicator, the NP sheet clearing the notch) can't be checked locally without this —
+    // plausible iPhone 14/15-class values, not read from any real device here.
+    if real.top == 0.0 && real.bottom == 0.0 && super::dev::simulate_ios() { Insets { top: 47.0, bottom: 34.0 } } else { real }
 }

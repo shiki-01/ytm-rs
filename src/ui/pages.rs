@@ -1959,7 +1959,7 @@ impl SettingsTab {
     /// and a taskbar/menu-entry icon picker (`settings_app_icon`'s own note already says
     /// it's a Windows/Linux desktop icon, not iOS's own separate alternate-icon mechanism).
     fn hidden_on_mobile(self) -> bool {
-        cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts | Self::AppIcon)
+        (cfg!(target_os = "ios") || super::dev::simulate_ios()) && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts | Self::AppIcon)
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -3625,7 +3625,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-window"), None, None, |ui| {
         // Neither a start page nor a tray makes sense on iOS: there's no persistent desktop
         // window to reopen onto, and no tray to minimize to.
-        if !cfg!(target_os = "ios") {
+        if !(cfg!(target_os = "ios") || super::dev::simulate_ios()) {
             setting_row(ui, tr!("settings-open-on"), Some(tr!("settings-open-on-desc")), |ui| {
                 let current = super::start_page_label(&app.start_page);
                 let btn = dropdown_button(ui, &current, 200.0, tr!("settings-open-on"));
