@@ -42,8 +42,13 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // stays over it (on its own layer, above this one), so it slides up behind the bar,
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
-    // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height(ctx) };
+    // Its content, where it sits once the sheet is up: above the bar, moving with the
+    // sheet — except on a narrow window, where nothing peeks above it (the bar's own
+    // layer trick is only for a wide one, `App::shows_nav_tabs`'s own narrow-window
+    // doc): there the chrome is simply painted over once this covers the screen, so
+    // reserving room for it here left a dead, unpainted, untappable band the width of
+    // the player bar and tab bar combined at the very bottom.
+    let content_h = if app.fullscreen || app.shows_nav_tabs(ctx) { screen.height() } else { screen.height() - app.bar_height(ctx) };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
