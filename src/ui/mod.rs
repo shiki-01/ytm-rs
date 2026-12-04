@@ -467,6 +467,11 @@ pub struct App {
     /// queue/playback layer, in particular) can read it too, such as to decide whether a
     /// freshly started song should open Now Playing (`playback::start_queue`).
     narrow: bool,
+    /// The last page change (`page_changed`) was a step back out of `back`, not a step
+    /// deeper: on a phone (`pages::page`) that slides in from the left instead of the
+    /// right, matching `edge_swipe::back`'s own direction. Reset to `false` by
+    /// `page_loaded` itself, so only `nav_back`'s own branch needs to set it.
+    page_back: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
@@ -1048,6 +1053,7 @@ impl App {
             queue_checked: None,
             was_focused: false,
             narrow: false,
+            page_back: false,
             queue_source: None,
             played_title: None,
             play_pending: None,
@@ -1502,6 +1508,7 @@ impl App {
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
+            self.page_back = true;
         }
     }
 
@@ -1551,6 +1558,7 @@ impl App {
     /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
         self.page_changed = -1.0; // stamped with the frame time on the next pass
+        self.page_back = false;
         // Its marker was over the page that went.
         self.autoscroll.cancel();
         // A page asked for afresh checks whether it's back soon again.

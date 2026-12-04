@@ -886,7 +886,13 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let accent = app.accent_color();
     let item_w = ui.available_width() / 4.0;
     let mut go_to: Option<Page> = None;
-    ui.horizontal(|ui| {
+    // The row itself is exactly `NAV_TABS_H`, pinned to the panel's top: the panel is
+    // taller than that on a phone with a home indicator (`App::nav_tabs_height` adds its
+    // inset), and centering the row across the whole thing would push it down into that
+    // reserved strip instead of leaving it as plain padding below the row.
+    let row = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), NAV_TABS_H));
+    let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row));
+    row_ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let tab = |ui: &mut Ui, glyph: char, label: &str, selected: bool| -> bool {
             let (rect, resp) = ui.allocate_exact_size(vec2(item_w, ui.available_height()), Sense::click());

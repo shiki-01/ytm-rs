@@ -1,4 +1,6 @@
-//! Page bodies. Every page fades and slides in when navigated to.
+//! Page bodies. Every page fades and rises in when navigated to on a wide window; on a
+//! narrow one it instead slides the whole way in from the edge it came from, matching
+//! `edge_swipe::back`'s own direction (see `page()`).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -21,15 +23,31 @@ const CARD: f32 = 180.0;
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
-    let rise = app.look().app.page_rise_px * (1.0 - t);
-    if rise > 0.0 {
-        ui.add_space(rise);
-    }
     if t < 1.0 {
         // The fade-in finishes even when nothing else is drawing frames.
         ui.ctx().request_repaint();
     }
+    if app.narrow {
+        // A phone's own feel: the new page slides the whole way in from the edge it
+        // came from (the right going deeper, the left coming back — the same edge
+        // `edge_swipe::back` reads from), rather than the wide window's gentle
+        // fade-and-rise below. No fade here: a push/pop is a clean cut, not a dissolve.
+        let clip = ui.max_rect();
+        let dx = clip.width() * (1.0 - t) * if app.page_back { -1.0 } else { 1.0 };
+        let mut slide = ui.new_child(egui::UiBuilder::new().max_rect(clip.translate(vec2(dx, 0.0))));
+        slide.set_clip_rect(clip);
+        page_body(app, &mut slide, now, t);
+        return;
+    }
+    let rise = app.look().app.page_rise_px * (1.0 - t);
+    if rise > 0.0 {
+        ui.add_space(rise);
+    }
     ui.set_opacity(0.15 + 0.85 * t);
+    page_body(app, ui, now, t);
+}
+
+fn page_body(app: &mut App, ui: &mut Ui, now: f64, t: f32) {
     let page = app.page.clone();
     let insets = app.page_insets;
     if page == Page::Home && app.look().app.scrollbar_home_hidden {
@@ -1906,9 +1924,11 @@ impl SettingsTab {
     }
 
     /// Desktop-only categories with nothing to show on iOS: a floating mini player, a
-    /// Discord presence integration, and keyboard shortcuts for a device with no keyboard.
+    /// Discord presence integration, keyboard shortcuts for a device with no keyboard,
+    /// and a taskbar/menu-entry icon picker (`settings_app_icon`'s own note already says
+    /// it's a Windows/Linux desktop icon, not iOS's own separate alternate-icon mechanism).
     fn hidden_on_mobile(self) -> bool {
-        cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts)
+        cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts | Self::AppIcon)
     }
 
     pub(super) fn label(self) -> &'static str {
