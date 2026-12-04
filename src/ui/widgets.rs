@@ -2027,14 +2027,18 @@ pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -
     let x = coast.unwrap_or_else(|| out.state.clamped_offset().x);
     let fade_w = 22.0_f32.min(rect.width() / 4.0);
     if fade_w > 0.0 {
+        // The page's own background colour fading in over the edge, not a shadow: it
+        // reads as the same surface continuing over what's there, the way the page
+        // itself would cover it a moment later if it scrolled.
+        let solid = crate::preset::active().solid();
         let painter = ui.painter();
         if x > 0.5 {
             let band = Rect::from_min_max(rect.left_top(), pos2(rect.left() + fade_w, rect.bottom()));
-            super::shell::hgradient(painter, band, theme::shade(0.16), theme::shade(0.0));
+            super::shell::hgradient(painter, band, solid, Color32::TRANSPARENT);
         }
         if x < max_scroll - 0.5 {
             let band = Rect::from_min_max(pos2(rect.right() - fade_w, rect.top()), rect.right_bottom());
-            super::shell::hgradient(painter, band, theme::shade(0.0), theme::shade(0.16));
+            super::shell::hgradient(painter, band, Color32::TRANSPARENT, solid);
         }
     }
     out.inner
@@ -2138,18 +2142,20 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
     // A hint that there's more past the edge, for whichever side a touch has no arrow
-    // button to show it on. Subtle on purpose: it's a cue, not a vignette.
+    // button to show it on: the page's own background colour fading in over it, not a
+    // shadow, so it reads as the same surface continuing rather than a vignette.
     let rect = out.inner_rect;
     let fade_w = 22.0_f32.min(rect.width() / 4.0);
     if fade_w > 0.0 {
+        let solid = crate::preset::active().solid();
         let painter = ui.painter();
         if arrows.0 {
             let band = Rect::from_min_max(rect.left_top(), pos2(rect.left() + fade_w, rect.bottom()));
-            super::shell::hgradient(painter, band, theme::shade(0.16), theme::shade(0.0));
+            super::shell::hgradient(painter, band, solid, Color32::TRANSPARENT);
         }
         if arrows.1 {
             let band = Rect::from_min_max(pos2(rect.right() - fade_w, rect.top()), rect.right_bottom());
-            super::shell::hgradient(painter, band, theme::shade(0.0), theme::shade(0.16));
+            super::shell::hgradient(painter, band, Color32::TRANSPARENT, solid);
         }
     }
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
