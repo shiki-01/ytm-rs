@@ -2870,9 +2870,12 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(done, true));
     // A saved size below the minimum (closed while minimized saves a tiny one, which
     // eframe restores as-is) would open a window too small to see: start over centred.
-    let min = egui::Vec2::from(crate::MIN_SIZE);
+    // `YTM_SIMULATE_IOS`'s phone-sized window (see `lib.rs`) is below the desktop
+    // `MIN_SIZE`/`DEFAULT_SIZE` on purpose — this ran right after launch and silently
+    // reset it back to desktop size on the very first frame without this check.
+    let (min, default) = if dev::simulate_ios() { (egui::vec2(320.0, 480.0), egui::vec2(390.0, 844.0)) } else { (egui::Vec2::from(crate::MIN_SIZE), egui::Vec2::from(crate::DEFAULT_SIZE)) };
     if maximized != Some(true) && (outer.width() < min.x || outer.height() < min.y) {
-        let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(monitor * 0.9).max(min);
+        let size = default.min(monitor * 0.9).max(min);
         log::info!("window {outer:?} is below the minimum size; resetting to {size:?}");
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(((monitor - size) / 2.0).max(egui::Vec2::ZERO).to_pos2()));
