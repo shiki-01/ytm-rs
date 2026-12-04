@@ -351,6 +351,35 @@ fn probing() -> bool {
     dev_var("YTM_TOUCH_PROBE").is_some()
 }
 
+/// Dev hook: `YTM_SIMULATE_IOS=1` makes a desktop build behave like a narrow iOS
+/// window everywhere that already checks for one (`shell::sidebar_narrow`), and hides
+/// the handful of settings rows the real iOS build hides
+/// (`SettingsTab::hidden_on_mobile`, `settings_window`'s start-page/tray row) — so the
+/// mobile layout and its settings can both be checked locally without a device or a
+/// TestFlight round trip. `lib.rs` also sizes the window like a phone and skips
+/// restoring a persisted desktop size when this is set.
+pub(super) fn simulate_ios() -> bool {
+    dev_var("YTM_SIMULATE_IOS").is_some()
+}
+
+/// Dev hook (debug builds only): F12 toggles egui's own inspection window — widget
+/// bounds, memory and style — the closest equivalent this app has to a browser's
+/// "inspect element", since it isn't a web page.
+#[cfg(debug_assertions)]
+pub(super) fn debug_inspection_toggle(ctx: &egui::Context) {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
+        OPEN.fetch_xor(true, Ordering::Relaxed);
+    }
+    if OPEN.load(Ordering::Relaxed) {
+        let mut open = true;
+        egui::Window::new("🔍 Inspection").open(&mut open).show(ctx, |ui| ctx.inspection_ui(ui));
+        if !open {
+            OPEN.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
 /// A finger, from where it landed to where it last was.
 #[derive(Clone, Copy)]
 struct Tap {

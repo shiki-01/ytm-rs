@@ -510,7 +510,11 @@ pub const NARROW_W: f32 = 600.0;
 /// (`bottom_tab_bar`, `App::shows_nav_tabs`) instead of the wide window's fixed,
 /// rail-collapsible sidebar column.
 pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
-    ctx.viewport_rect().width() < NARROW_W
+    // `YTM_SIMULATE_IOS=1` (see `dev::simulate_ios`) forces this on regardless of the
+    // actual window width, so every narrow/iOS-gated code path — not just the ones that
+    // also check `cfg!(target_os = "ios")` directly — behaves like a phone from launch,
+    // without having to drag the window narrow by hand first.
+    ctx.viewport_rect().width() < NARROW_W || super::dev::simulate_ios()
 }
 
 /// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme

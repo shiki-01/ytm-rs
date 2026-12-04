@@ -175,6 +175,9 @@ pub fn boot() -> eframe::Result {
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
+    // Dev hook: YTM_SIMULATE_IOS=1 (see `ui::dev::simulate_ios`) sizes the window like a
+    // phone from launch, instead of needing it dragged narrow by hand first.
+    let simulate_ios = std::env::var_os("YTM_SIMULATE_IOS").is_some();
     ui::init_titlebar(&data_dir());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("YT Music")
@@ -196,7 +199,12 @@ pub fn boot() -> eframe::Result {
     // as the window's real size. Asking for nothing starts at the screen's own bounds.
     #[cfg(not(target_os = "ios"))]
     {
-        viewport = viewport.with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE);
+        viewport = if simulate_ios {
+            // iPhone 14/15-class point size (matches `safe_area::insets`' simulated values).
+            viewport.with_inner_size([390.0, 844.0]).with_min_inner_size([320.0, 480.0])
+        } else {
+            viewport.with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE)
+        };
     }
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
@@ -223,8 +231,10 @@ pub fn boot() -> eframe::Result {
         #[cfg(target_os = "ios")]
         renderer: eframe::Renderer::Wgpu,
         // iOS uses a single full-screen UIWindow; restoring persisted desktop-style position/size
-        // would call `set_outer_position` on launch and makes no sense on mobile.
-        persist_window: !background && !cfg!(target_os = "ios"),
+        // would call `set_outer_position` on launch and makes no sense on mobile. Same reason
+        // `simulate_ios` skips it: restoring a previous desktop-sized window would override
+        // the phone-sized `with_inner_size` above on the very next launch.
+        persist_window: !background && !cfg!(target_os = "ios") && !simulate_ios,
         // Settings live with the rest of the data: beside the portable exe, or a
         // YTM_DATA_DIR profile (e.g. a clean signed-out one for screenshots).
         persistence_path: Some(data_dir().join("app.ron")),
