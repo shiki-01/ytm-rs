@@ -876,6 +876,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
 /// adds that separately, since the tab bar is the one owning it there, not the player bar).
 pub const NAV_TABS_H: f32 = 54.0;
 
+/// Which of the bottom tab bar's own destinations `page` is, left to right, for `App::go`'s
+/// own page-transition direction: between two of these it follows the tabs' left-right
+/// order instead of defaulting to "forward" the way a drill-down into a playlist does.
+pub fn bottom_tab_index(page: &Page) -> Option<u8> {
+    match page {
+        Page::Home => Some(0),
+        Page::Explore | Page::Mood(_) => Some(1),
+        Page::Library(_) => Some(2),
+        Page::Jam => Some(3),
+        _ => None,
+    }
+}
+
 /// The narrow-window bottom tab bar, replacing the sidebar there (`App::shows_nav_tabs`):
 /// no room for its playlists, and Settings is reached from the header instead
 /// (`settings_button`) rather than spending a fifth of this bar on it — just the

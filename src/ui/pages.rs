@@ -32,6 +32,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         // came from (the right going deeper, the left coming back — the same edge
         // `edge_swipe::back` reads from), rather than the wide window's gentle
         // fade-and-rise below. No fade here: a push/pop is a clean cut, not a dissolve.
+        // Its items' own little rise (`arrive::item`) is turned off too, on top of the
+        // whole page already moving sideways it read as a diagonal flight instead of a
+        // plain fade.
+        arrive::set_rise(ui.ctx(), false);
         let clip = ui.max_rect();
         let dx = clip.width() * (1.0 - t) * if app.page_back { -1.0 } else { 1.0 };
         let mut slide = ui.new_child(egui::UiBuilder::new().max_rect(clip.translate(vec2(dx, 0.0))));
@@ -39,6 +43,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         page_body(app, &mut slide, now, t);
         return;
     }
+    arrive::set_rise(ui.ctx(), true);
     let rise = app.look().app.page_rise_px * (1.0 - t);
     if rise > 0.0 {
         ui.add_space(rise);
@@ -557,7 +562,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
-        let mut row = |ui: &mut Ui| {
+        let row = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for (i, c) in h.chips.iter().enumerate() {
                 if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
