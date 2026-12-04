@@ -66,14 +66,17 @@ impl Swipe {
 pub(super) fn back(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let id = egui::Id::unique("edge-swipe-back");
     let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
-    let dragging = ctx.dragged_id().is_some();
     if !events.iter().any(|e| matches!(e, Event::Touch { .. })) && ctx.data(|d| d.get_temp::<Swipe>(id)).is_none_or(|s| s.start.is_none()) {
         // No finger in play: nothing to do (and nothing for a mouse, ever).
         return;
     }
     let mut swipe: Swipe = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let zone = Rect::from_min_max(screen.min, egui::pos2(screen.left() + EDGE_ZONE, screen.bottom()));
-    let swiped = swipe.feed(&events, zone, now, dragging);
+    // Never yields to some other drag (a horizontal shelf's cards reach almost to this
+    // edge, and egui counts a drag-only widget as dragged from the press itself, which
+    // would otherwise take every swipe that landed on one) — the same reason the
+    // drawer's own edge-open zone never yielded either.
+    let swiped = swipe.feed(&events, zone, now, false);
     ctx.data_mut(|d| d.insert_temp(id, swipe));
     if swiped {
         app.nav_back(ctx);

@@ -2157,9 +2157,15 @@ impl eframe::App for App {
         }
         let mut floating_slot = None;
         // While now playing is up or on its way, it's one sheet over the whole window, the
-        // part under the player bar included. The bar then goes on a layer of its own, kept
-        // just above it, so the sheet slides up behind the bar instead of over it.
-        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+        // part under the player bar included. On a wide window the bar then goes on a
+        // layer of its own, kept just above it, so the sheet slides up behind the bar
+        // instead of over it — peeking above Now Playing is the point there. On a narrow
+        // one, where Now Playing is a full-screen take rather than a bar peeked over,
+        // that reads instead as a second, stuck mini player under the real one: left
+        // alone, the bar stays opaque and on top the same way the tab bar (no such
+        // trick) doesn't — it's simply painted over by Now Playing's own sheet, same as
+        // every other narrow-window chrome once that covers the screen.
+        let over_np = (!self.fullscreen && np > 0.001 && !self.shows_nav_tabs(&ctx)).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(layout::layer(), bar);
             bar
@@ -2172,7 +2178,10 @@ impl eframe::App for App {
         if !self.fullscreen {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
-            let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
+            // A translucent bar (the default theme's own `bar_alpha: 0.55`) is a frosted
+            // look over a page's own content on a wide window — right over the opaque
+            // tab bar on a narrow one, it instead reads as a seam where the two overlap.
+            let bar_alpha = if self.shows_nav_tabs(&ctx) { 1.0 } else { app_style.bar_alpha.clamp(0.0, 1.0) };
             let frame = if floating {
                 let [x, y] = look.chrome.bar_margin;
                 egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 })
