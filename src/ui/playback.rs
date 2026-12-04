@@ -205,6 +205,14 @@ impl App {
         self.drop_pending_play();
         self.picked = true;
         self.play_current();
+        // On a phone, starting a song properly takes over the screen (as Now Playing
+        // rising from the bottom) rather than just quietly playing behind whatever page
+        // was tapped from. Not on a resume/pause toggle (`toggle`, `TogglePlay`) — those
+        // never go through here — and not on desktop, where the mini player staying put
+        // is still the better default.
+        if self.narrow {
+            self.np_open = true;
+        }
     }
 
     /// Whatever was about to play doesn't: something else does.
