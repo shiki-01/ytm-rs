@@ -1486,6 +1486,10 @@ impl App {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
+        } else if self.settings_open && self.settings_page {
+            // Out of the category's detail first, same as its own back chevron: the
+            // sheet itself only closes on a second back.
+            self.settings_page = false;
         } else if self.settings_open {
             self.settings_open = false;
         } else if self.search_all_shown().is_some() {
