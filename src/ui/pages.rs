@@ -1905,6 +1905,12 @@ impl SettingsTab {
         ]
     }
 
+    /// Desktop-only categories with nothing to show on iOS: a floating mini player, a
+    /// Discord presence integration, and keyboard shortcuts for a device with no keyboard.
+    fn hidden_on_mobile(self) -> bool {
+        cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts)
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Playback => tr!("settings-playback"),
@@ -2215,7 +2221,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
         egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
             ui.set_width(col);
             if filtering() {
-                for tab in SettingsTab::ALL {
+                for tab in SettingsTab::ALL.into_iter().filter(|t| !t.hidden_on_mobile()) {
                     FILTER.with_borrow_mut(|f| f.tab = tab.label());
                     settings_tab(app, ui, tab);
                 }
@@ -2340,6 +2346,9 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
             ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
             for &tab in tabs {
+                if tab.hidden_on_mobile() {
+                    continue;
+                }
                 let selected = !chevrons && !filtering() && tab == app.settings_tab;
                 if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
                     pick = Some(tab);
@@ -3550,43 +3559,47 @@ fn settings_song_info(app: &mut App, ui: &mut Ui) {
 /// Settings › Window.
 fn settings_window(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-window"), None, None, |ui| {
-        setting_row(ui, tr!("settings-open-on"), Some(tr!("settings-open-on-desc")), |ui| {
-            let current = super::start_page_label(&app.start_page);
-            let btn = dropdown_button(ui, &current, 200.0, tr!("settings-open-on"));
-            widgets::menu_popup(&btn).show(|ui| {
-                widgets::menu_body(ui, 200.0);
-                for (_, page) in super::START_PAGES {
-                    // Podcasts is a Library tab only with Settings › Playback › Show podcasts on.
-                    if page == Page::Library(LibTab::Podcasts) && !app.show_podcasts && app.start_page != page {
-                        continue;
+        // Neither a start page nor a tray makes sense on iOS: there's no persistent desktop
+        // window to reopen onto, and no tray to minimize to.
+        if !cfg!(target_os = "ios") {
+            setting_row(ui, tr!("settings-open-on"), Some(tr!("settings-open-on-desc")), |ui| {
+                let current = super::start_page_label(&app.start_page);
+                let btn = dropdown_button(ui, &current, 200.0, tr!("settings-open-on"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 200.0);
+                    for (_, page) in super::START_PAGES {
+                        // Podcasts is a Library tab only with Settings › Playback › Show podcasts on.
+                        if page == Page::Library(LibTab::Podcasts) && !app.show_podcasts && app.start_page != page {
+                            continue;
+                        }
+                        if option_row(ui, &super::start_page_label(&page), page == app.start_page).clicked() {
+                            app.start_page = page;
+                            ui.close();
+                        }
                     }
-                    if option_row(ui, &super::start_page_label(&page), page == app.start_page).clicked() {
-                        app.start_page = page;
-                        ui.close();
-                    }
-                }
+                });
             });
-        });
-        divider(ui);
-        // Linux tray icons only open their menu on click.
-        let how = if cfg!(target_os = "linux") {
-            tr!("settings-close-to-tray-desc-linux")
-        } else {
-            tr!("settings-close-to-tray-desc")
-        };
-        setting_row(ui, tr!("settings-close-to-tray"), Some(how), |ui| {
-            toggle(ui, &mut app.close_to_tray, tr!("settings-close-to-tray"));
-        });
-        if let Some(e) = &app.tray_error {
-            ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
-            ui.add_space(8.0);
-        }
-        // Linux tray icons can't tell a click from a menu request.
-        if app.close_to_tray && !cfg!(target_os = "linux") {
             divider(ui);
-            setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
-                toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
+            // Linux tray icons only open their menu on click.
+            let how = if cfg!(target_os = "linux") {
+                tr!("settings-close-to-tray-desc-linux")
+            } else {
+                tr!("settings-close-to-tray-desc")
+            };
+            setting_row(ui, tr!("settings-close-to-tray"), Some(how), |ui| {
+                toggle(ui, &mut app.close_to_tray, tr!("settings-close-to-tray"));
             });
+            if let Some(e) = &app.tray_error {
+                ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
+                ui.add_space(8.0);
+            }
+            // Linux tray icons can't tell a click from a menu request.
+            if app.close_to_tray && !cfg!(target_os = "linux") {
+                divider(ui);
+                setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
+                    toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
+                });
+            }
         }
         if crate::autostart::supported() {
             use crate::autostart::Start;
