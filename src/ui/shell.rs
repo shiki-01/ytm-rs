@@ -2512,10 +2512,22 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if compact_vol {
         let pop_id = ui.scope_id().with("vol-pop");
         let pop = Rect::from_center_size(pos2(vi.center().x, full.top() - 30.0), vec2(140.0, 40.0));
+        // A touch window has no hover to reveal this with at all (the mute icon would
+        // otherwise be the only way to reach the volume slider): a tap opens it instead,
+        // closed again by a tap anywhere else, or on the icon a second time.
+        let tap_id = pop_id.with("tap");
+        if app.narrow {
+            let was_open = ui.data(|d| d.get_temp::<bool>(tap_id).unwrap_or(false));
+            let outside = ui.ctx().input(|i| i.pointer.any_click())
+                && ui.ctx().input(|i| i.pointer.interact_pos()).is_some_and(|p| !pop.union(vi).expand(4.0).contains(p));
+            let now_open = if mresp.clicked() { !was_open } else { was_open && !outside };
+            ui.data_mut(|d| d.insert_temp(tap_id, now_open));
+        }
+        let tapped_open = app.narrow && ui.data(|d| d.get_temp::<bool>(tap_id).unwrap_or(false));
         // Stays open across the gap between icon and popup, and while dragging.
         let keep = ui.ctx().pointer_hover_pos().is_some_and(|p| pop.union(vi).expand(4.0).contains(p))
             || ui.input(|i| i.pointer.any_down());
-        let open = mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep);
+        let open = tapped_open || mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep);
         ui.data_mut(|d| d.insert_temp(pop_id, open));
         let a = theme::anim_bool(ui.ctx(), pop_id.with("a"), open, 0.12);
         if a > 0.0 {
@@ -2533,7 +2545,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
         }
     }
-    if mresp.clicked() {
+    // On a touch window the same tap instead opens the slider (above); dragging it
+    // down to 0 is how touch mutes.
+    if mresp.clicked() && !app.narrow {
         super::mini::toggle_mute(app, ui);
     }
     if let Some(g) = time_g.filter(|_| show_time) {
