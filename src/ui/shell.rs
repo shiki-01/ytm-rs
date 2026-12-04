@@ -899,11 +899,6 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let accent = app.accent_color();
     let item_w = ui.available_width() / 4.0;
     let mut go_to: Option<Page> = None;
-    // The player bar right above this is the same fill at the same opacity (both
-    // opaque on a narrow window, for the seam a translucent one would read as) —
-    // without a line between them, the two read as one undifferentiated slab of
-    // chrome with the tab row somewhere inside it, rather than two distinct bars.
-    ui.painter().hline(ui.max_rect().x_range(), ui.max_rect().top(), egui::Stroke::new(1.0, theme::glass(0.1)));
     // The row itself is exactly `NAV_TABS_H`, pinned to the panel's top: the panel is
     // taller than that on a phone with a home indicator (`App::nav_tabs_height` adds its
     // inset), and centering the row across the whole thing would push it down into that
@@ -1840,8 +1835,14 @@ fn narrow_volume_button(app: &mut App, ui: &mut Ui, center: Pos2, tap: f32) {
     let vol = app.audio.volume();
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     let r = Rect::from_center_size(center, Vec2::splat(tap));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-    let vresp = icon_button(&mut child, vglyph, tap - 18.0, crate::tr!("ui-volume"), false);
+    // Not `icon_button`: its own circle only shows on hover (`h > 0`), which never
+    // happens on touch — on a phone that left this with no visible affordance at all,
+    // just a bare glyph the same dim colour as everything else idle on the bar. A
+    // permanent faint circle instead, the same as the top bar's own compact icon
+    // buttons already use for exactly this reason.
+    let vresp = named(ui.interact(r, ui.scope_id().with("narrow-vol"), Sense::click()), crate::tr!("ui-volume")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().circle_filled(r.center(), tap / 2.0, theme::glass(0.08));
+    icon_at(ui, r.center(), vglyph, tap - 16.0, theme::text_dim());
     let pop_id = ui.scope_id().with("narrow-vol-pop");
     let was_open = ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false));
     // A tap anywhere else closes it again, the same as there's no hover-out on touch.
@@ -1873,6 +1874,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // here).
     let bottom_pad = if app.shows_nav_tabs(ui.ctx()) { 0.0 } else { super::safe_area::insets(ui.ctx()).bottom };
     let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - bottom_pad));
+    // A hairline between this bar and the tab bar directly below it: without one,
+    // both being the same opaque black reads as one slab of chrome rather than two
+    // bars. Drawn here, as this panel's own content (this panel is added second, so
+    // its content always paints last) — drawing it as the *tab* bar's content instead
+    // put it a moment before this panel's own opaque fill got painted over the shared
+    // edge, erasing the half of it that fell on this panel's side.
+    if app.shows_nav_tabs(ui.ctx()) {
+        ui.painter().hline(full.x_range(), outer.bottom(), egui::Stroke::new(1.0, theme::glass(0.16)));
+    }
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
     if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {

@@ -43,6 +43,21 @@ jobs:
       - name: Install xcodegen
         run: brew install xcodegen
 
+      # CFBundleVersion was a hardcoded "1" (CFBundleShortVersionString also fixed at
+      # "0.4.0"): every upload landed on App Store Connect as the exact same
+      # (version, build) pair. A duplicate is rejected (ITMS-90189) *after* this job
+      # already shows green — `-exportArchive -destination upload` only waits for the
+      # package hand-off, not for ASC's own processing — so a run finishing
+      # successfully was never actually proof a new build reached a device. The run
+      # number is unique and monotonic across every dispatch of this workflow, so it
+      # doubles as a build number here.
+      - name: Set a unique build number
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          sed -i '' "s/CFBundleVersion: \"1\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+          grep CFBundleVersion project.yml
+
       - name: Generate the Xcode project
         working-directory: ios
         run: xcodegen generate
