@@ -1,4 +1,13 @@
 //! App chrome: background, sidebar, top bar, player bar, queue drawer, toasts.
+//!
+//! Narrow/iOS layout, bottom to top: `bottom_tab_bar` draws the 4-icon row at the
+//! very bottom (Home/Explore/Library/Jam) — the narrow-window replacement for
+//! `sidebar`, mutually exclusive with it. Right above it, `player_bar` branches
+//! early into `narrow_player_row` on a narrow window (title/artist text, prev/
+//! play/next, and `narrow_volume_button` for the volume icon + its popup slider);
+//! its wide-window body (cover thumbnail, scrubber, `compact_vol`'s hover-popup
+//! volume control) never runs there. `top_bar` draws the header row (search field,
+//! `settings_button` in place of the account icon on a narrow window).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 

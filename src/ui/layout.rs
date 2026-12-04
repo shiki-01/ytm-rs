@@ -1,6 +1,17 @@
 //! Now-playing overlay: big art + synced lyrics / up next, over the full-strength
 //! animated background. The lyrics themselves are drawn by `karaoke` (a port of the
 //! better-lyrics renderer); this adds their toolbar and the plain-text fallback.
+//!
+//! Layout map: `overlay` is the whole sliding sheet; `body` lays out everything
+//! inside it — the header (`notch_header`/`header_extras`: close chevron, the
+//! Lyrics/Up Next/Comments chip row, `options_menu`'s "⋯" menu), the cover/art
+//! (`np_content`), the title+artist block (the `at` closure inside `body`, just
+//! after the title-card block), the like/dislike row (`show_like_row` →
+//! `widgets::like_dislike_row`), and the transport row (shuffle/prev/play/next/
+//! repeat: `show_transport_row` → `transport_row`). The side panel (lyrics/up
+//! next/comments, when not shown as a sheet) is `panel_motion` + `lyrics_panel`.
+//! When `now_playing.lyrics_sheet` is on, Lyrics instead opens as a full-screen
+//! sheet over everything via `lyrics_sheet_overlay`, not the side panel.
 
 use std::time::{Duration, Instant};
 
