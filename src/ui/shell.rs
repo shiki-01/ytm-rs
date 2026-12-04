@@ -1823,10 +1823,16 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
 
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let outer = ui.max_rect();
-    // `bar_height` grew by the home indicator's room, blank under the bar: its fill
-    // (painted over `outer`, by `floating_bar` or the panel behind a docked one) still
-    // reaches the window's edge, but the controls below keep out of it.
-    let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - super::safe_area::insets(ui.ctx()).bottom));
+    // `player_bar_height` grew `outer` by the home indicator's room, blank under the bar
+    // (its fill, painted over `outer` by `floating_bar` or the panel behind a docked
+    // one, still reaches the window's edge, but the controls below keep out of it) —
+    // unless the tab bar is up, in which case that's the one with the room added, and
+    // `outer` here is already just the bar's own plain height with nothing to keep clear
+    // of (double-subtracting it squeezed the bar's own controls up into a too-short
+    // area, with blank room left over at the bottom that belonged to the tab bar, not
+    // here).
+    let bottom_pad = if app.shows_nav_tabs(ui.ctx()) { 0.0 } else { super::safe_area::insets(ui.ctx()).bottom };
+    let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - bottom_pad));
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
     if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {
