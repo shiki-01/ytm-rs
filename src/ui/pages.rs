@@ -68,9 +68,13 @@ fn page_body(app: &mut App, ui: &mut Ui, now: f64, t: f32) {
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
+    // The narrow window's own transition is a sideways slide (`page`); this little
+    // extra settle, on top of the wide window's fade-and-rise, would still read as
+    // upward motion underneath it otherwise.
+    let settle = if app.narrow { 0.0 } else { 18.0 * (1.0 - t) };
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
-        ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        ui.add_space(settle + insets[0]);
         match &page {
             Page::Home => home(app, ui, now),
             Page::Explore => explore(app, ui, now),
