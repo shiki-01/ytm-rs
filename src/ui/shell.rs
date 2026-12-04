@@ -899,6 +899,11 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let accent = app.accent_color();
     let item_w = ui.available_width() / 4.0;
     let mut go_to: Option<Page> = None;
+    // The player bar right above this is the same fill at the same opacity (both
+    // opaque on a narrow window, for the seam a translucent one would read as) —
+    // without a line between them, the two read as one undifferentiated slab of
+    // chrome with the tab row somewhere inside it, rather than two distinct bars.
+    ui.painter().hline(ui.max_rect().x_range(), ui.max_rect().top(), egui::Stroke::new(1.0, theme::glass(0.1)));
     // The row itself is exactly `NAV_TABS_H`, pinned to the panel's top: the panel is
     // taller than that on a phone with a home indicator (`App::nav_tabs_height` adds its
     // inset), and centering the row across the whole thing would push it down into that
@@ -1778,19 +1783,23 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 
 /// The player bar's row on a narrow window: the cover, title and artist on the left,
 /// previous/play-pause/next on the right, each a 44×44pt tap target (Apple's HIG
-/// minimum). Everything the wide bar also carries there — shuffle, repeat, dislike, the
-/// speed/volume/output buttons, the time — moves to Now playing: open with a tap
-/// anywhere else on the bar, or a swipe up (already wired above, before this runs).
+/// minimum), and a smaller volume button before them. Everything else the wide bar
+/// also carries there — shuffle, repeat, dislike, the speed/output buttons, the time —
+/// moves to Now playing: open with a tap anywhere else on the bar, or a swipe up
+/// (already wired above, before this runs). Volume stays here too, on top of that: it's
+/// the one control worth a dedicated button over opening Now Playing just to nudge it.
 fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate::model::Track>, playing: bool) {
     let cy = row.center().y;
     // size + 16 (`icon_button`'s own halo) makes the tap target exactly this.
     const TAP: f32 = 44.0;
     const ICON: f32 = TAP - 16.0;
     const GAP: f32 = 2.0;
+    const VOL_TAP: f32 = 36.0;
     let next_cx = row.right() - TAP / 2.0;
     let play_cx = next_cx - TAP - GAP;
     let prev_cx = play_cx - TAP - GAP;
-    let cluster_left = prev_cx - TAP / 2.0;
+    let vol_cx = prev_cx - TAP / 2.0 - GAP - VOL_TAP / 2.0;
+    let cluster_left = vol_cx - VOL_TAP / 2.0;
     let tap = |ui: &mut Ui, cx: f32, glyph: char, name: &str| -> bool {
         let r = Rect::from_center_size(pos2(cx, cy), Vec2::splat(TAP));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
@@ -1806,6 +1815,7 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     if tap(ui, next_cx, icon::SKIP_FORWARD, crate::tr!("ui-next")) {
         app.next();
     }
+    narrow_volume_button(app, ui, pos2(vol_cx, cy), VOL_TAP);
     let Some(t) = track else { return };
     let art_side = row.height().clamp(32.0, 44.0);
     let art = Rect::from_center_size(pos2(row.left() + art_side / 2.0, cy), Vec2::splat(art_side));
@@ -1818,6 +1828,36 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     let resp = ui.interact(song_area, ui.scope_id().with("np-song-narrow"), Sense::click());
     if resp.clicked() {
         app.actions.push(Action::OpenNowPlaying(true));
+    }
+}
+
+/// A touch-sized mute icon, centred at `center`, that opens a small slider popup above
+/// it on tap — the narrow player row's own volume control (`narrow_player_row`), which
+/// previously had none at all: the wide bar's hover-revealed popup (`compact_vol`, in
+/// `player_bar`) is never reached from here, since this function runs *instead of* that
+/// one on a narrow window, not inside it.
+fn narrow_volume_button(app: &mut App, ui: &mut Ui, center: Pos2, tap: f32) {
+    let vol = app.audio.volume();
+    let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
+    let r = Rect::from_center_size(center, Vec2::splat(tap));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+    let vresp = icon_button(&mut child, vglyph, tap - 18.0, crate::tr!("ui-volume"), false);
+    let pop_id = ui.scope_id().with("narrow-vol-pop");
+    let was_open = ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false));
+    // A tap anywhere else closes it again, the same as there's no hover-out on touch.
+    let outside = ui.ctx().input(|i| i.pointer.any_click()) && ui.ctx().input(|i| i.pointer.interact_pos()).is_some_and(|p| !r.expand(60.0).contains(p));
+    let open = if vresp.clicked() { !was_open } else { was_open && !outside };
+    ui.data_mut(|d| d.insert_temp(pop_id, open));
+    let a = theme::anim_bool(ui.ctx(), pop_id.with("a"), open, 0.12);
+    if a > 0.0 {
+        let pop = Rect::from_center_size(pos2(center.x, r.top() - 30.0), vec2(140.0, 40.0));
+        egui::Area::new(pop_id).order(egui::Order::Foreground).fixed_pos(pop.min).interactable(open).show(ui.ctx(), |ui| {
+            ui.set_opacity(a);
+            let (rr, _) = ui.allocate_exact_size(pop.size(), Sense::hover());
+            ui.painter().rect_filled(rr, 20.0, theme::menu_fill_solid());
+            ui.painter().rect_stroke(rr, 20.0, egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
+            volume_slider(app, ui, Rect::from_center_size(rr.center(), vec2(rr.width() - 32.0, 20.0)), "narrow-vol");
+        });
     }
 }
 
@@ -2516,24 +2556,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let mresp = named(ui.interact(vi, ui.scope_id().with("mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
     icon_at(ui, vi.center(), vglyph, 18.0, if mresp.hovered() { theme::text() } else { theme::text_dim() });
     if compact_vol {
+        // This whole function only ever runs on a wide window (`player_bar` returns
+        // early into `narrow_player_row` on a narrow one, which has its own volume
+        // button — `narrow_volume_button` — instead), so this popup only ever needs
+        // the hover it already had: there's no touch case to design for here.
         let pop_id = ui.scope_id().with("vol-pop");
         let pop = Rect::from_center_size(pos2(vi.center().x, full.top() - 30.0), vec2(140.0, 40.0));
-        // A touch window has no hover to reveal this with at all (the mute icon would
-        // otherwise be the only way to reach the volume slider): a tap opens it instead,
-        // closed again by a tap anywhere else, or on the icon a second time.
-        let tap_id = pop_id.with("tap");
-        if app.narrow {
-            let was_open = ui.data(|d| d.get_temp::<bool>(tap_id).unwrap_or(false));
-            let outside = ui.ctx().input(|i| i.pointer.any_click())
-                && ui.ctx().input(|i| i.pointer.interact_pos()).is_some_and(|p| !pop.union(vi).expand(4.0).contains(p));
-            let now_open = if mresp.clicked() { !was_open } else { was_open && !outside };
-            ui.data_mut(|d| d.insert_temp(tap_id, now_open));
-        }
-        let tapped_open = app.narrow && ui.data(|d| d.get_temp::<bool>(tap_id).unwrap_or(false));
         // Stays open across the gap between icon and popup, and while dragging.
         let keep = ui.ctx().pointer_hover_pos().is_some_and(|p| pop.union(vi).expand(4.0).contains(p))
             || ui.input(|i| i.pointer.any_down());
-        let open = tapped_open || mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep);
+        let open = mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep);
         ui.data_mut(|d| d.insert_temp(pop_id, open));
         let a = theme::anim_bool(ui.ctx(), pop_id.with("a"), open, 0.12);
         if a > 0.0 {
