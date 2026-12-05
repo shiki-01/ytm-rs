@@ -1948,7 +1948,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // ウィンドウの queue がその上に float する場所ではない。
     let knob_at = pos2(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }, edge_y + progress_px / 2.0);
     let knob_rect = Rect::from_center_size(knob_at, chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h)));
-    let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
+    // Now Playing を開いている間は、bar はその背面にあるため、前面 layer に描く
+    // knob (常時表示の当たり判定も含む) を出さない。knob だけがドロワー等の上に
+    // 漏れて見えてしまうため。bar 自体の seek 操作は従来どおり。
+    let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.np_open && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
         let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
         ui.ctx().move_to_top(knob.response.layer_id);
@@ -1990,7 +1993,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
     if (h > 0.0 || always) && total > 0.0 {
-        if progress_thumb {
+        // knob は前面 layer (Middle の seek-knob) に描くため、Now Playing を
+        // 開いている間は描かない (上の `always` と同じ理由)。
+        if progress_thumb && !app.np_open {
             // それは bar の上にはみ出し、再生中画面 (bar より高い layer) の上に来るため、
             // 両方より上の layer に、bar の clip の外側に置く。menu の下ではある。
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
