@@ -343,6 +343,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let Some(track) = app.current().cloned() else { return };
     let look = app.look();
     let area = ui.max_rect();
+    // スマートフォン向けレイアウトかどうか。header の構成と chip 列の有無を切り替える。
+    let phone = (super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios")) && area.width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, extras_row, content) = np_rects(ui.ctx(), area, app.fullscreen);
@@ -411,6 +413,11 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
         options_menu(app, ui, &heard, lyrics_menu, false);
+        if phone {
+            // スマートフォンでは1行目は「閉じる｜曲/動画切替｜詳細」のみ。切替は
+            // `song_video_switch` が header の中央に描く。chip 列はここにも出さない。
+            return;
+        }
         if extras_row.is_some() {
             return;
         }
@@ -679,6 +686,94 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
     });
 }
 
+/// スマートフォン向けのドロワー: 下からせり上がり、上から順にミニプレイヤー、タブ列、
+/// 本体 (歌詞 / 次の曲 / コメント) を置く。開閉の状態は従来どおり `app.np_tab` で、
+/// Art 以外のタブが選ばれている間は開いたままになる。
+fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, now: f64) {
+    let open = app.np_tab != NpTab::Art;
+    let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
+    if e <= 0.001 {
+        return;
+    }
+    let track = app.current().cloned();
+    let rect = content.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * content.height()));
+    let bg = app.look().solid();
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lyrics-drawer")));
+    egui::Area::new(egui::Id::unique("lyrics-drawer")).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        ui.set_clip_rect(content);
+        let corners = egui::CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 };
+        ui.painter().rect_filled(rect, corners, bg);
+        // ドラッグハンドル。
+        let handle = Rect::from_center_size(pos2(rect.center().x, rect.top() + 10.0), vec2(36.0, 4.0));
+        ui.painter().rect_filled(handle, 2.0, theme::glass(0.35));
+        // 1段目: ミニプレイヤー。
+        let mini = Rect::from_min_size(pos2(rect.left(), rect.top() + 16.0), vec2(rect.width(), 60.0));
+        if let Some(track) = &track {
+            drawer_mini_player(app, ui, mini, track);
+        }
+        // 2段目: タブ列。
+        let tabs = Rect::from_min_size(pos2(rect.left(), mini.bottom() + 4.0), vec2(rect.width(), 44.0));
+        drawer_tabs(app, ui, tabs);
+        // 3段目: 本体。タブの切り替えはこの frame の本体にも反映する。
+        let body = Rect::from_min_max(pos2(rect.left(), tabs.bottom() + 4.0), rect.max);
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        bui.set_clip_rect(body);
+        match app.np_tab {
+            NpTab::Lyrics => lyrics_panel(app, &mut bui, body, now, true),
+            NpTab::UpNext => super::shell::queue_list(app, &mut bui, "np"),
+            NpTab::Comments => super::comments::panel(app, &mut bui),
+            NpTab::Art => {}
+        }
+    });
+}
+
+/// ドロワー1段目のミニプレイヤー: 閉じる chevron、小さいジャケット、曲名とアーティスト、
+/// 再生/一時停止と次へ。`shell::player_bar` は下部 panel 専用のため、ここでは行だけを描く。
+fn drawer_mini_player(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model::Track) {
+    let cy = rect.center().y;
+    let mut chevron = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.left() + 26.0, cy), vec2(44.0, 44.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    if icon_button(&mut chevron, icon::CHEVRON_DOWN, 18.0, crate::tr!("ui-close"), false).clicked() {
+        app.np_tab = NpTab::Art;
+    }
+    let cover = Rect::from_center_size(pos2(rect.left() + 74.0, cy), vec2(44.0, 44.0));
+    widgets::paint_cover_px(ui, cover, &track.thumbs, 6.0, 1.0, 96);
+    // 右端のボタン: 次へ (セル36)、その左に再生/一時停止 (セル42)。
+    let mut next = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 28.0, cy), vec2(36.0, 36.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    if icon_button(&mut next, icon::SKIP_FORWARD, 20.0, crate::tr!("ui-next"), false).clicked() {
+        app.next();
+    }
+    let mut play = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(rect.right() - 28.0 - 36.0 - 21.0, cy), vec2(42.0, 42.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let playing = app.playing() || app.buffering;
+    if icon_button(&mut play, if playing { icon::PAUSE } else { icon::PLAY }, 26.0, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, false).clicked() {
+        app.actions.push(Action::TogglePlay);
+    }
+    let text_x = rect.left() + 104.0;
+    let text_w = (rect.right() - 28.0 - 36.0 - 42.0 - 8.0 - text_x).max(40.0);
+    widgets::title_at(ui, pos2(text_x, cy - 21.0), &track.title, track.explicit, theme::semibold(15.0), theme::text(), text_w);
+    let line = track.artist_line();
+    text_at(ui, pos2(text_x, cy + 3.0), &line, theme::regular(13.0), theme::text_dim(), text_w);
+}
+
+/// ドロワー2段目のタブ列: Lyrics / Up Next / Comments。選択中のタブのクリックでは閉じない
+/// (閉じるのはミニプレイヤーの chevron)。
+fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect) {
+    if !app.show_comments && app.np_tab == NpTab::Comments {
+        app.np_tab = NpTab::Art;
+    }
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    row.add_space(16.0);
+    row.spacing_mut().item_spacing.x = 8.0;
+    if widgets::chip(&mut row, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics).clicked() {
+        app.np_tab = NpTab::Lyrics;
+    }
+    if widgets::chip(&mut row, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext).clicked() {
+        app.np_tab = NpTab::UpNext;
+    }
+    if app.show_comments && widgets::chip(&mut row, crate::tr!("player-comments"), app.np_tab == NpTab::Comments).clicked() {
+        app.np_tab = NpTab::Comments;
+    }
+}
+
 /// header の下にあるもの: video、または cover とその横の panel。
 #[allow(clippy::too_many_arguments)]
 fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
@@ -712,8 +807,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     // そうしないと `panel_motion` が、この preset では決して表示されない side panel のために
     // cover を縮小 / slide させ続けてしまう。
     let lyrics_sheet = look.now_playing.lyrics_sheet;
-    let effective_tab = if lyrics_sheet && app.np_tab == NpTab::Lyrics { NpTab::Art } else { app.np_tab };
-    if lyrics_sheet {
+    // スマートフォンでは、Lyrics / Up Next / Comments のいずれも下から出るドロワーで表示する。
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let drawer = lyrics_sheet && phone;
+    let effective_tab = if (lyrics_sheet && app.np_tab == NpTab::Lyrics) || (drawer && app.np_tab != NpTab::Art) { NpTab::Art } else { app.np_tab };
+    if drawer {
+        lyrics_drawer(app, ui.ctx(), content, now);
+    } else if lyrics_sheet {
         lyrics_sheet_overlay(app, ui.ctx(), content, now);
     }
     let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now, effective_tab);
@@ -926,20 +1026,14 @@ fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
 
 /// `area` 内の header、任意の狭い extras strip、content rects。`behind_panel`
 /// と `body` で共有する。
-fn np_rects(ctx: &egui::Context, area: Rect, fullscreen: bool) -> (Rect, Option<Rect>, Rect) {
+fn np_rects(_ctx: &egui::Context, area: Rect, fullscreen: bool) -> (Rect, Option<Rect>, Rect) {
     let lift = if fullscreen { 0.0 } else { 20.0 - f32::from(super::titlebar::top_margin(20, 44.0)) };
     let header = Rect::from_min_size(area.min - vec2(0.0, lift), vec2(area.width(), 44.0));
-    let stack_extras = (super::shell::sidebar_narrow(ctx) || cfg!(target_os = "ios"))
-        && area.width() < 560.0
-        && !super::titlebar::notch_shown(ctx);
-    if stack_extras {
-        let extras = Rect::from_min_size(pos2(area.left(), header.bottom() + 4.0), vec2(area.width(), 36.0));
-        let content = Rect::from_min_max(pos2(area.left(), extras.bottom() + 8.0), area.max);
-        (header, Some(extras), content)
-    } else {
-        let content = Rect::from_min_max(pos2(area.left(), header.bottom() + 12.0), area.max);
-        (header, None, content)
-    }
+    // スマートフォン向けレイアウトでは、header の下に Lyrics / Up Next / 全画面の chip 列は置かない。
+    // 歌詞は like の行へ、次の曲は最下部の帯へ移したため、ここでは常に extras_row なしで
+    // content を header の直下から始める。
+    let content = Rect::from_min_max(pos2(area.left(), header.bottom() + 12.0), area.max);
+    (header, None, content)
 }
 
 /// `content` 内で cover が panel の上に stack するかどうか (portrait monitor、または背が高く
@@ -1559,12 +1653,21 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // like/dislike row と shuffle/prev/play/next/repeat row。`cover_controls` の hover の背後
     // (touch screen では決して hover しない) や `⋯` menu の背後ではなく、常に表示する。
     let mut extra_y = title_y + title_px * 1.4 + artist_px * 1.6 + 10.0;
+    // スマートフォン向けレイアウト: 歌詞ボタンは like の行へ、次の曲ボタンは最下部の帯へ置く。
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
     if np.show_like_row {
         let liked = app.heard_liked();
-        let r = Rect::from_min_size(pos2(col.left(), extra_y), vec2(col.width(), 54.0));
-        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
+        // 列の実幅で中央に置く。`top_down(Center)` に横方向の列を入れると列が利用可能幅
+        // いっぱいに確保され、中央寄せが効かず左端から並んでしまうため、幅を確定させて
+        // `col.center().x` と帯の縦中央に合わせた Rect を直接作る。
+        let row_w = if phone { 44.0 * 3.0 + 10.0 * 2.0 } else { 44.0 * 2.0 + 10.0 };
+        let r = Rect::from_center_size(pos2(col.center().x, extra_y + 27.0), vec2(row_w, 44.0));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let asked = app.actions.len();
-        widgets::like_dislike_row(&mut rui, track, liked, &mut app.actions);
+        let lyrics = phone.then_some((app.np_tab == NpTab::Lyrics && !no_lyrics, !no_lyrics));
+        if widgets::like_dislike_row(&mut rui, track, liked, &mut app.actions, lyrics) {
+            app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+        }
         if let Some(index) = app.actions[asked..].iter().position(|a| matches!(a, Action::Like(..)))
             && let Some(rating) = app.heard_like_action(!liked)
         {
@@ -1573,9 +1676,17 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         extra_y += 54.0;
     }
     if np.show_transport_row {
-        let r = Rect::from_min_size(pos2(col.left(), extra_y), vec2(col.width(), 60.0));
-        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
+        // transport 列も同様に、実幅 (icon_button のセルは glyph size + 16、間隔 14) で
+        // 中央に置く: (34 + 38 + 46 + 38 + 34) + 14 * 4 = 246。
+        let r = Rect::from_center_size(pos2(col.center().x, extra_y + 30.0), vec2(246.0, 46.0));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         transport_row(app, &mut rui);
+        extra_y += 60.0;
+    }
+    if phone {
+        // 最下部: 次の曲を開く帯。タップで Up Next の表示を切り替える。
+        let r = Rect::from_min_size(pos2(col.left(), extra_y + 4.0), vec2(col.width(), 44.0));
+        up_next_bar(app, ui, r);
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
         // 短い note。数秒後に fade out する。
@@ -1602,6 +1713,24 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(if wait > 0.0 { wait } else { 0.033 }));
             }
         }
+    }
+}
+
+/// 再生中画面の最下部にある「次の曲」の帯 (スマートフォン向けレイアウト)。
+/// タップで `NpTab::UpNext` を切り替え、本体は既存の panel 機構が表示する。
+fn up_next_bar(app: &mut App, ui: &mut Ui, r: Rect) {
+    let on = app.np_tab == NpTab::UpNext;
+    let resp = named(ui.interact(r, ui.scope_id().with("np-up-next-bar"), Sense::click()), crate::tr!("ui-up-next")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = if on { theme::glass(0.16) } else if resp.hovered() { theme::glass(0.12) } else { theme::glass(0.07) };
+    ui.painter().rect_filled(r, 22.0, fill);
+    let label = crate::tr!("ui-up-next");
+    let g = widgets::galley(ui, label, theme::semibold(14.0), theme::text(), f32::INFINITY);
+    let total = 18.0 + 8.0 + g.size().x;
+    let x = r.center().x - total / 2.0;
+    widgets::icon_at(ui, pos2(x + 9.0, r.center().y), icon::LIST_MUSIC, 18.0, theme::text());
+    ui.painter().galley(pos2(x + 26.0, r.center().y - g.size().y / 2.0), g, theme::text());
+    if resp.clicked() {
+        app.np_tab = if on { NpTab::Art } else { NpTab::UpNext };
     }
 }
 

@@ -1226,8 +1226,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
 
 /// 独立した好き/嫌いの行です (好きを取り消すために長押しします、[`song_action_icons`] のものと同様)。サイズは
 /// メニューの狭いセルではなく、Now Playing の永続的な行に合わせたものです。
-pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
+pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>, lyrics: Option<(bool, bool)>) -> bool {
     let d = 44.0;
+    let mut lyrics_clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let cell = |ui: &mut Ui, label: &str| {
@@ -1260,7 +1261,17 @@ pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Acti
         if resp.clicked() {
             acts.push(Action::Dislike(t.clone()));
         }
+        // スマートフォン向けレイアウトでは、歌詞のトグルもこの行に置く (layout.rs の cover_column を参照)。
+        // `lyrics` は (選択中かどうか, 有効かどうか)。歌詞のない曲では薄く表示し、クリックは無効。
+        if let Some((on, enabled)) = lyrics {
+            let (r, resp, color) = cell(ui, crate::tr!("settings-lyrics"));
+            let color = if on { theme::text() } else { color };
+            let color = if enabled { color } else { theme::with_alpha(color, 0.45) };
+            icon_at(ui, r.center(), icon::MIC_VOCAL, 22.0, color);
+            lyrics_clicked = enabled && resp.clicked();
+        }
     });
+    lyrics_clicked
 }
 
 /// [`song_actions`] の最初の5つをアイコンの行として表し、それぞれホバーで名前が表示されます。短く
