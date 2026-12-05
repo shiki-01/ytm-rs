@@ -912,10 +912,11 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let accent = app.accent_color();
     let item_w = ui.available_width() / 4.0;
     let mut go_to: Option<Page> = None;
-    // 行自体は正確に `NAV_TABS_H` で、与えられた矩形 (panel 内の tab bar 領域:
-    // `NAV_TABS_H` + home indicator 分) の垂直中央に置く。領域の上端に張り付けると、
-    // home indicator 分の帯が丸ごと行の下の空白として残り、アイコンとラベルが
-    // 画面下端に対して浮いて見えるため。
+    // 行自体は正確に `NAV_TABS_H` で、与えられた矩形 (余白全体: `NAV_TABS_H` +
+    // home indicator 分。egui が content_rect から差し引いた分も含み、画面の真の
+    // 下端まで伸びている) の垂直中央に置く。panel 内の領域だけで中央寄せすると、
+    // 差し引かれた分の帯が丸ごと行の下の空白として残り、アイコンとラベルが
+    // 余白全体に対して上に寄って見えるため。
     let full = ui.max_rect();
     let row_h = NAV_TABS_H.min(full.height());
     let row = Rect::from_min_size(pos2(full.left(), full.center().y - row_h / 2.0), vec2(full.width(), row_h));

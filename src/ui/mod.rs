@@ -2229,8 +2229,9 @@ impl eframe::App for App {
                 // safe area の扱い (egui が root Ui を content_rect に内包させる分と、
                 // アプリ側が加える分の二重計算) によって、bar 同士が重なったり、
                 // tab bar の塗りが画面の真の下端まで届かなかったりしたため。
-                // tab bar の行は tab bar 領域 (行の高さ + home indicator 分) の
-                // 垂直中央に置く (`shell::bottom_tab_bar` 側で寄せる)。領域の塗りは
+                // tab bar の行は、余白全体 (行の高さ + home indicator 分。egui が
+                // content_rect から差し引いた分も含む) の垂直中央に置く
+                // (`shell::bottom_tab_bar` 側で寄せる)。領域の塗りは
                 // panel の下端まで。egui が既に差し引いた分は加えない。
                 let egui_bottom = (screen.bottom() - ctx.content_rect().bottom()).max(0.0);
                 let extra = (safe_area::insets(&ctx).bottom - egui_bottom).max(0.0);
@@ -2265,7 +2266,14 @@ impl eframe::App for App {
                             bar.painter().add(frame.paint(player_r));
                             shell::player_bar(self, &mut bar, now);
                         }
-                        let mut tabs = ui.new_child(egui::UiBuilder::new().max_rect(tabs_r));
+                        // tab bar の中身は余白全体の中央に置くため、子 Ui の矩形は
+                        // panel の下端ではなく画面の真の下端まで伸ばす。panel は
+                        // content_rect の内側にしか置けないため、この伸びた分は
+                        // panel の外にはみ出す。clip も同じ矩形に広げ、アイコンと
+                        // ラベルが下端側で切られないようにする (塗りの伸長と同じ扱い)。
+                        let tabs_full = egui::Rect::from_min_max(tabs_r.min, egui::pos2(tabs_r.right(), screen.bottom()));
+                        let mut tabs = ui.new_child(egui::UiBuilder::new().max_rect(tabs_full));
+                        tabs.set_clip_rect(tabs_full);
                         shell::bottom_tab_bar(self, &mut tabs);
                     });
             } else {
