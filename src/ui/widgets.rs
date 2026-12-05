@@ -740,8 +740,15 @@ fn steady_url(ctx: &egui::Context, base: &str, px: u32) -> String {
 /// フェード領域など) の分だけ外側にあり、取得がいつまでも始まらないことがあります。
 /// 判定用の矩形を周囲へ広げ、端に少しでも掛かっている要素と、間もなく見える要素を
 /// 取得対象にします。描画自体は clip されるため、広げた分が画面に漏れることはありません。
+/// それでも、ページ側と棚側の二重の scroll area の中では、clip 矩形は両者の
+/// 交差になり、画面内に見えている端の要素が clip の外と判定されることがあります。
+/// 取得リクエストはこの判定を通過した要素からしか発行されず、描画されない要素は
+/// 再評価の機会もないため、その要素の取得はいつまでも始まりません。そのため、
+/// clip との交差に加えて、画面 (viewport) との交差でも可視と判定します。
+/// 描画は従来どおり painter の clip で切り取られるため、画面への漏れはありません。
 pub fn art_visible(ui: &Ui, rect: Rect) -> bool {
-    ui.is_rect_visible(rect.expand(160.0))
+    let wide = rect.expand(160.0);
+    ui.is_rect_visible(wide) || (ui.is_visible() && wide.intersects(ui.ctx().viewport_rect()))
 }
 
 /// カバー画像 (正方形に切り取り、CDN でリサイズ) を、その下にプレースホルダーを置いて描きます。
