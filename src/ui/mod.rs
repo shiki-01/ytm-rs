@@ -2464,12 +2464,13 @@ impl eframe::App for App {
             theme::set_mode(&ctx, pages);
         }
         // Settings は pages の上。下の player bar は届く範囲に残る。Now playing が
-        // その上に開くとそれを閉じる。
-        if self.np_open {
-            self.settings_open = false;
-        }
+        // その上に開いている間は sheet を描かないが、`settings_open` は落とさない:
+        // 以前はここで閉じてしまっていたため、Now playing を閉じても設定が戻らなかった。
+        // 状態を保持すれば、Now playing を閉じた時点で設定は元の状態のまま戻る。
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height(&ctx) };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        if !self.np_open {
+            pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        }
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             layout::overlay(self, &ctx, now);

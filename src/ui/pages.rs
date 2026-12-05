@@ -2377,7 +2377,10 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::General => {
             settings_language(app, ui);
             settings_song_info(app, ui);
-            settings_window(app, ui);
+            // ウィンドウに関する section はスマートフォン表示では丸ごと出さない。
+            if !super::shell::sidebar_narrow(ui.ctx()) && !cfg!(target_os = "ios") {
+                settings_window(app, ui);
+            }
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
         SettingsTab::Shortcuts => {
@@ -2475,8 +2478,9 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             app.settings_query.clear();
             edit.request_focus();
         }
-    } else if !edit.has_focus() {
+    } else if !edit.has_focus() && !super::shell::sidebar_narrow(ui.ctx()) && !cfg!(target_os = "ios") {
         // `/` は search box へ移動します。web と同様です。
+        // スマートフォン表示では keyboard がないため、この hint は出さない。
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
         ui.painter().rect_stroke(key, 4.0, egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
         ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
@@ -3880,11 +3884,15 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
 /// Settings › Connections です。Discord の section の上です (`presence::settings`)。
 fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut remote_enabled = app.remote_enabled;
+    // Stream Deck (remote control) はスマートフォン表示では出さない。
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
     settings_section(ui, tr!("settings-connections"), None, None, |ui| {
-        setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
-            toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
-        });
-        divider(ui);
+        if !phone {
+            setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
+                toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
+            });
+            divider(ui);
+        }
         let busy = app.lastfm_busy.load(Ordering::Relaxed);
         let desc = match &app.lastfm_user {
             Some(name) => tr!("settings-lastfm-connected", name = name.as_str()),
