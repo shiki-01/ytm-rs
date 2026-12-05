@@ -2481,8 +2481,10 @@ impl eframe::App for App {
         // その上に開いている間は sheet を描かないが、`settings_open` は落とさない:
         // 以前はここで閉じてしまっていたため、Now playing を閉じても設定が戻らなかった。
         // 状態を保持すれば、Now playing を閉じた時点で設定は元の状態のまま戻る。
+        // 閉じるアニメーションの途中 (`np` がまだ残っている間) も描かない:
+        // settings 側の `move_to_top` で Now playing より上に来てしまうため。
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height(&ctx) };
-        if !self.np_open {
+        if !self.np_open && np <= 0.001 {
             pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         }
         if np > 0.001 {

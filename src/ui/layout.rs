@@ -48,6 +48,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         }
         return;
     }
+    // 自分の layer を同じ Order 内の最前面へ持ってくる。settings sheet も
+    // `move_to_top` を使うため、描画順だけでは上下関係が崩れることがある。
+    ctx.move_to_top(layer());
     let screen = ctx.viewport_rect();
     // window と同じ大きさの sheet が1枚、下端から上がってくる。player bar は
     // それより上に残る (自前の layer で、この layer より上) ため、bar の後ろを滑り上がり、
