@@ -808,9 +808,8 @@ pub struct App {
     queue_float: Option<egui::Rect>,
     /// drag 中の曲 row。
     row_drag: Option<row_drag::RowDrag>,
-    /// Settings: 開いているか (page 上の sheet)、表示中の category、その search
-    /// box が探している内容。
-    settings_open: bool,
+    /// Settings: 表示中の category、その search box が探している内容。
+    /// 設定自体は通常の page (`Page::Settings`) として開く。
     settings_tab: pages::SettingsTab,
     settings_query: String,
     /// 狭い window では、list ではなく category を表示する。
@@ -1298,7 +1297,6 @@ impl App {
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
-            settings_open: false,
             settings_tab: Default::default(),
             settings_query: String::new(),
             settings_page: false,
@@ -1470,13 +1468,7 @@ impl App {
             p => p,
         };
         self.np_open = false;
-        // Settings は page の上に開き、page は現在の位置に留まる。
-        if page == Page::Settings {
-            self.settings_open = true;
-            self.settings_query.clear();
-            return;
-        }
-        self.settings_open = false;
+        // Settings も通常の page として遷移する (以前は page の上の sheet だった)。
         if matches!(page, Page::Search(_)) {
             self.search_all = None;
         }
@@ -1509,12 +1501,10 @@ impl App {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
-        } else if self.settings_open && self.settings_page {
-            // まず category の detail から抜ける。その自身の back chevron と同じ: sheet
-            // 自体は2回目の back でのみ閉じる。
+        } else if self.page == Page::Settings && self.settings_page {
+            // まず category の detail から抜ける。その自身の back chevron と同じ:
+            // 設定ページ自体は2回目の back で閉じる (下の back stack の pop)。
             self.settings_page = false;
-        } else if self.settings_open {
-            self.settings_open = false;
         } else if self.search_all_shown().is_some() {
             self.show_search_all(None);
         } else if let Some(p) = self.back.pop() {
@@ -1528,6 +1518,18 @@ impl App {
         if let Some(p) = self.forward.pop() {
             self.back.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
+        }
+    }
+
+    /// 設定ページを閉じ、遷移元へ戻る (header の閉じるボタンと Esc 用)。
+    /// back stack がない場合は何もしない。
+    fn leave_settings(&mut self) {
+        if self.page == Page::Settings
+            && let Some(p) = self.back.pop()
+        {
+            self.forward.push(std::mem::replace(&mut self.page, p));
+            self.page_loaded();
+            self.page_back = true;
         }
     }
 
@@ -2486,16 +2488,9 @@ impl eframe::App for App {
             shell::floating_bar(self, &mut bar, r, now);
             theme::set_mode(&ctx, pages);
         }
-        // Settings は pages の上。下の player bar は届く範囲に残る。Now playing が
-        // その上に開いている間は sheet を描かないが、`settings_open` は落とさない:
-        // 以前はここで閉じてしまっていたため、Now playing を閉じても設定が戻らなかった。
-        // 状態を保持すれば、Now playing を閉じた時点で設定は元の状態のまま戻る。
-        // 閉じるアニメーションの途中 (`np` がまだ残っている間) も描かない:
-        // settings 側の `move_to_top` で Now playing より上に来てしまうため。
-        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height(&ctx) };
-        if !self.np_open && np <= 0.001 {
-            pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
-        }
+        // Settings は通常の page (`Page::Settings`) として pages 側で描かれる。
+        // sheet だった頃の不具合 (player bar のノブより上に来る、Now playing から
+        // 戻ると fade が掛かる) は、page の layer で描くことで構造的になくなる。
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             layout::overlay(self, &ctx, now);
