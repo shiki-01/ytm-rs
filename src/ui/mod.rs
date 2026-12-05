@@ -2202,11 +2202,6 @@ impl eframe::App for App {
             ctx.set_sublayer(layout::layer(), bar);
             bar
         });
-        if self.shows_nav_tabs(&ctx) {
-            egui::Panel::bottom("nav-tabs").resizable(false).exact_size(self.nav_tabs_height(&ctx)).frame(egui::Frame::new().fill(theme::panel(1.0))).show_separator_line(false).show(ui, |ui| {
-                shell::bottom_tab_bar(self, ui);
-            });
-        }
         if !self.fullscreen {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
@@ -2228,31 +2223,73 @@ impl eframe::App for App {
                 }
                 f
             };
-            egui::Panel::bottom("player").resizable(false)
-                .exact_size(self.player_bar_height(&ctx))
-                // now playing の上では、その fill は残りとともに bar 自身の layer 上に置かれる。
-                .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
-                .show_separator_line(false)
-                .show(ui, |ui| {
-                    if bar_light != light {
-                        ui.style_mut().visuals = ctx.global_style().visuals.clone();
-                    }
-                    if floating {
-                        // それが frost するために、page が下がった後にその上に描画される。
-                        floating_slot = Some(ui.max_rect());
-                        return;
-                    }
-                    match over_np {
-                        Some(layer) => {
-                            let r = ui.max_rect();
-                            let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
-                            bar.painter().add(frame.paint(r));
-                            bar_layer_state(&ctx, layer, r);
-                            shell::player_bar(self, &mut bar, now)
+            if self.shows_nav_tabs(&ctx) {
+                // スマートフォン表示では、player bar と tab bar を1つの bottom panel に
+                // まとめ、中で明示的な矩形に上下配置する。2つの Panel を重ねて積むと、
+                // safe area の扱い (egui が root Ui を content_rect に内包させる分と、
+                // アプリ側が加える分の二重計算) によって、bar 同士が重なったり、
+                // tab bar の塗りが画面の真の下端まで届かなかったりしたため。
+                // tab bar の行は panel の上部に置き、その下は home indicator 分の塗りで
+                // panel の下端まで埋める。egui が既に差し引いた分は加えない。
+                let egui_bottom = (screen.bottom() - ctx.content_rect().bottom()).max(0.0);
+                let extra = (safe_area::insets(&ctx).bottom - egui_bottom).max(0.0);
+                let tabs_h = shell::NAV_TABS_H + extra;
+                egui::Panel::bottom("chrome").resizable(false)
+                    .exact_size(self.player_bar_height(&ctx) + tabs_h)
+                    .frame(egui::Frame::new())
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        if bar_light != light {
+                            ui.style_mut().visuals = ctx.global_style().visuals.clone();
                         }
-                        None => shell::player_bar(self, ui, now),
-                    }
-                });
+                        let full_r = ui.max_rect();
+                        let tabs_r = egui::Rect::from_min_max(egui::pos2(full_r.left(), full_r.bottom() - tabs_h), full_r.max);
+                        let player_r = egui::Rect::from_min_max(full_r.min, egui::pos2(full_r.right(), tabs_r.top()));
+                        // tab bar の塗りは panel の下端まで。egui が safe area 分を
+                        // 差し引いている場合は、画面の真の下端まで塗りを伸ばす。
+                        ui.painter().rect_filled(tabs_r, 0.0, theme::panel(1.0));
+                        if egui_bottom > 0.5 {
+                            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("nav-tabs-fill"))).with_clip_rect(egui::Rect::EVERYTHING);
+                            p.rect_filled(egui::Rect::from_min_max(egui::pos2(tabs_r.left(), tabs_r.bottom()), egui::pos2(tabs_r.right(), screen.bottom())), 0.0, theme::panel(1.0));
+                        }
+                        if floating {
+                            // それが frost するために、page が下がった後にその上に描画される。
+                            floating_slot = Some(player_r);
+                        } else {
+                            let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(player_r));
+                            bar.painter().add(frame.paint(player_r));
+                            shell::player_bar(self, &mut bar, now);
+                        }
+                        let mut tabs = ui.new_child(egui::UiBuilder::new().max_rect(tabs_r));
+                        shell::bottom_tab_bar(self, &mut tabs);
+                    });
+            } else {
+                egui::Panel::bottom("player").resizable(false)
+                    .exact_size(self.player_bar_height(&ctx))
+                    // now playing の上では、その fill は残りとともに bar 自身の layer 上に置かれる。
+                    .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        if bar_light != light {
+                            ui.style_mut().visuals = ctx.global_style().visuals.clone();
+                        }
+                        if floating {
+                            // それが frost するために、page が下がった後にその上に描画される。
+                            floating_slot = Some(ui.max_rect());
+                            return;
+                        }
+                        match over_np {
+                            Some(layer) => {
+                                let r = ui.max_rect();
+                                let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                                bar.painter().add(frame.paint(r));
+                                bar_layer_state(&ctx, layer, r);
+                                shell::player_bar(self, &mut bar, now)
+                            }
+                            None => shell::player_bar(self, ui, now),
+                        }
+                    });
+            }
             theme::set_mode(&ctx, pages);
         }
         self.queue_float = None;
