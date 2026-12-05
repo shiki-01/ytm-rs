@@ -362,6 +362,46 @@ pub(super) fn simulate_ios() -> bool {
     dev_var("YTM_SIMULATE_IOS").is_some()
 }
 
+/// Dev フック: `YTM_SIMULATE_IOS` が設定されている間、マウスの一次ボタンを touch としても
+/// egui へ届ける。`bar_swipe` や `edge_swipe` のような `Event::Touch` 専用の入力を、実機なしで
+/// デスクトップから検証できるようにするため。pointer イベント自体は残すため、通常のクリックや
+/// pointer ベースのドラッグは従来どおり動く。実タッチと衝突しないよう、専用の device / touch id を使う。
+pub(super) fn simulate_ios_touch(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    if !simulate_ios() {
+        return;
+    }
+    let id = egui::Id::unique("simulate-ios-touch");
+    // (押下中かどうか, 最後に見た位置)。frame 間で保持する。
+    let (mut down, mut last) = ctx.data(|d| d.get_temp::<(bool, egui::Pos2)>(id)).unwrap_or((false, egui::Pos2::ZERO));
+    let touch = |phase: egui::TouchPhase, pos: egui::Pos2| egui::Event::Touch { device_id: egui::TouchDeviceId(999), id: egui::TouchId(999), phase, pos, force: None };
+    let mut extra = Vec::new();
+    for e in &raw.events {
+        match e {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => {
+                down = true;
+                last = *pos;
+                extra.push(touch(egui::TouchPhase::Start, *pos));
+            }
+            egui::Event::PointerMoved(pos) if down => {
+                last = *pos;
+                extra.push(touch(egui::TouchPhase::Move, *pos));
+            }
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } => {
+                down = false;
+                last = *pos;
+                extra.push(touch(egui::TouchPhase::End, *pos));
+            }
+            egui::Event::PointerGone if down => {
+                down = false;
+                extra.push(touch(egui::TouchPhase::Cancel, last));
+            }
+            _ => {}
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (down, last)));
+    raw.events.extend(extra);
+}
+
 /// Dev フック (debug ビルドのみ): F12 で egui 自体の検査ウィンドウを切り替えます — widget の
 /// 境界、メモリ、スタイルです — 本アプリがブラウザの
 /// 「要素を検証」に最も近いものを持ちます。Web ページではないためです。

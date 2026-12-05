@@ -2474,6 +2474,9 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
+        // YTM_SIMULATE_IOS 時はマウスを touch としても届ける (dev::simulate_ios_touch を参照)。
+        // note_pointer より前に行い、指判定にも touch として伝わるようにする。
+        dev::simulate_ios_touch(ctx, raw);
         row_drag::note_pointer(ctx, &raw.events);
         // Dev hook: YTM_LOG_WHEEL=1 は window が送る wheel events を log する。
         if dev_var("YTM_LOG_WHEEL").is_some() {
