@@ -2332,6 +2332,17 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     });
     // ヘッダーの次 frame 用です: それは棚の前に描かれます。
     let at = target.unwrap_or(out.state.clamped_offset().x);
+    // ドラッグやホイールで末尾まで来た場合も、矢印で末尾のページへ進めた
+    // 場合と同じ「末尾に到達」を返す (呼び出し側の追加読み込みを発動させる)。
+    // 末尾に居続ける間は毎フレーム発火しないよう、末尾へ入った瞬間だけを
+    // 対象にし、末尾から離れたら再び発火できるようにする。
+    let end_id = sid.with("end-hit");
+    let at_end = count > visible && max_scroll > 0.0 && at >= max_scroll - 0.5;
+    let was_at_end = ui.ctx().data(|d| d.get_temp::<bool>(end_id)).unwrap_or(false);
+    if at_end && !was_at_end {
+        reached_end = true;
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(end_id, at_end));
     let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
     // 縁の先に続きがあることのヒントで、タッチに矢印
