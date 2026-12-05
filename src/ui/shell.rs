@@ -907,17 +907,17 @@ pub fn bottom_tab_index(page: &Page) -> Option<u8> {
 /// (`settings_button`)。この bar の 5 分の 1 を設定に費やすのではなく — 実際に
 /// 切り替える遷移先だけを置く。既に開いているものを tap すると
 /// 更新される。sidebar 自身の nav 行と同様である。
-pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
+pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui, painted: Rect) {
     let p = app.page.clone();
     let accent = app.accent_color();
-    let item_w = ui.available_width() / 4.0;
+    let item_w = painted.width() / 4.0;
     let mut go_to: Option<Page> = None;
-    // 行自体は正確に `NAV_TABS_H` で、与えられた矩形 (余白全体: `NAV_TABS_H` +
-    // home indicator 分。egui が content_rect から差し引いた分も含み、画面の真の
-    // 下端まで伸びている) の垂直中央に置く。panel 内の領域だけで中央寄せすると、
-    // 差し引かれた分の帯が丸ごと行の下の空白として残り、アイコンとラベルが
-    // 余白全体に対して上に寄って見えるため。
-    let full = ui.max_rect();
+    // 行自体は正確に `NAV_TABS_H` で、実際に塗られている bar の領域 `painted`
+    // (画面の真の下端まで) の垂直中央に置く。基準をこの塗り領域にすることで、
+    // アイコンとラベルのグループの上余白と下余白が等しくなる。呼び出し側の
+    // panel の矩形や子 Ui の max_rect を基準にすると、panel が content_rect の
+    // 内側にしか置けない制約で基準がずれ、見た目が上に寄っていた。
+    let full = painted;
     let row_h = NAV_TABS_H.min(full.height());
     let row = Rect::from_min_size(pos2(full.left(), full.center().y - row_h / 2.0), vec2(full.width(), row_h));
     let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row));

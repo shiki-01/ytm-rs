@@ -2229,10 +2229,9 @@ impl eframe::App for App {
                 // safe area の扱い (egui が root Ui を content_rect に内包させる分と、
                 // アプリ側が加える分の二重計算) によって、bar 同士が重なったり、
                 // tab bar の塗りが画面の真の下端まで届かなかったりしたため。
-                // tab bar の行は、余白全体 (行の高さ + home indicator 分。egui が
-                // content_rect から差し引いた分も含む) の垂直中央に置く
-                // (`shell::bottom_tab_bar` 側で寄せる)。領域の塗りは
-                // panel の下端まで。egui が既に差し引いた分は加えない。
+                // tab bar の行は、実際に塗られる領域全体 (panel 内の矩形 + 画面の
+                // 真の下端までの伸長分) の垂直中央に置く。配置は panel の子 Ui では
+                // なく、その塗り領域を矩形とする独立した Area で行う (下記)。
                 let egui_bottom = (screen.bottom() - ctx.content_rect().bottom()).max(0.0);
                 let extra = (safe_area::insets(&ctx).bottom - egui_bottom).max(0.0);
                 let tabs_h = shell::NAV_TABS_H + extra;
@@ -2266,15 +2265,17 @@ impl eframe::App for App {
                             bar.painter().add(frame.paint(player_r));
                             shell::player_bar(self, &mut bar, now);
                         }
-                        // tab bar の中身は余白全体の中央に置くため、子 Ui の矩形は
-                        // panel の下端ではなく画面の真の下端まで伸ばす。panel は
-                        // content_rect の内側にしか置けないため、この伸びた分は
-                        // panel の外にはみ出す。clip も同じ矩形に広げ、アイコンと
-                        // ラベルが下端側で切られないようにする (塗りの伸長と同じ扱い)。
-                        let tabs_full = egui::Rect::from_min_max(tabs_r.min, egui::pos2(tabs_r.right(), screen.bottom()));
-                        let mut tabs = ui.new_child(egui::UiBuilder::new().max_rect(tabs_full));
-                        tabs.set_clip_rect(tabs_full);
-                        shell::bottom_tab_bar(self, &mut tabs);
+                        // tab bar の中身は、panel の子 Ui ではなく、実際に塗られて
+                        // いる領域 (panel 内の矩形 + 画面の真の下端までの伸長分) を
+                        // そのまま矩形とする独立した Area で描く。panel の子 Ui は
+                        // panel の矩形の範囲でしか配置できず、画面下端までの余白
+                        // 全体を基準にした中央寄せが効かなかったため。行の位置は
+                        // この塗り領域を基準に決める (`shell::bottom_tab_bar`)。
+                        let painted = egui::Rect::from_min_max(tabs_r.min, egui::pos2(tabs_r.right(), screen.bottom()));
+                        egui::Area::new(egui::Id::unique("nav-tabs")).order(egui::Order::Background).fixed_pos(painted.min).constrain(false).show(&ctx, |ui| {
+                            ui.set_clip_rect(painted);
+                            shell::bottom_tab_bar(self, ui, painted);
+                        });
                     });
             } else {
                 egui::Panel::bottom("player").resizable(false)
