@@ -2012,10 +2012,13 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
 }
 
 /// 横スクロール領域の左右端で、内容自体の alpha を減衰させる (マスク方式)。
-/// 歌詞側の `karaoke::fade_edges` の横方向版で、考え方は同じ: 背景色の
-/// グラデーションを上に塗る方式では、ページ背景がグラデーションやぼかしの
-/// 場合にグレーの帯として見えてしまうため、描画済みの図形の alpha を
-/// 端からの距離に応じて減衰させ、ページ背景がそのまま透けるようにする。
+/// 歌詞側の `karaoke::fade_edges` と同じ考え方: 背景色のグラデーションを
+/// 上に塗る方式では、ページ背景がグラデーションやぼかしの場合にグレーの帯
+/// として見えてしまうため、描画済みの図形の alpha を端からの距離に応じて
+/// 減衰させ、ページ背景がそのまま透けるようにする。減衰は要素単位の
+/// 表示/非表示ではなく位置ごとに連続的に行う: mesh は 2px の帯に切って
+/// 頂点ごとに、角丸矩形や円は輪郭 mesh 化してから同じく帯に切って、
+/// text のように位置ごとの alpha を持てないものは表示区間内の平均で近似する。
 /// `from` は内容を描く直前の図形 index で、それ以降に描かれたものだけが対象。
 /// `left` / `right` は、その側にまだ続きがある場合にのみ true とする
 /// (端までスクロールし切っている側にはフェードを付けない)。
@@ -2050,6 +2053,22 @@ impl HEdgeFade {
         l * r
     }
 
+    /// 区間 [a, b] における k の平均 (8点サンプリング)。text のように位置ごとの
+    /// alpha を持てない図形で、中心が zone に入った途端に全体が一段階暗くなる
+    /// ような消え方を避けるために使う。
+    fn k_avg(&self, a: f32, b: f32) -> f32 {
+        if b - a < 0.01 {
+            return self.k((a + b) / 2.0);
+        }
+        let n = 8;
+        (0..n).map(|i| self.k(a + (b - a) * (i as f32 + 0.5) / n as f32)).sum::<f32>() / n as f32
+    }
+
+    /// x 区間 [l, r] がどちらかの fade zone に触れているか。
+    fn touches_zone(&self, l: f32, r: f32) -> bool {
+        (self.left && l < self.rect.left() + self.zone) || (self.right && r > self.rect.right() - self.zone)
+    }
+
     fn shape(&self, shape: &mut Shape) {
         match shape {
             Shape::Mesh(m) => {
@@ -2060,25 +2079,59 @@ impl HEdgeFade {
                 }
             }
             Shape::Rect(r) => {
-                let f = self.k(r.rect.center().x);
-                r.fill = r.fill.gamma_multiply(f);
-                r.stroke.color = r.stroke.color.gamma_multiply(f);
+                let rr = r.rect;
+                if self.touches_zone(rr.left(), rr.right()) {
+                    // 角丸矩形は輪郭 mesh 化してから帯に切り、位置ごとの alpha に
+                    // する。中心基準で全体を一様に暗くすると、カードの背景が
+                    // 段階的に消えて見えるため。
+                    let fill = Shape::Mesh(Arc::new(self.mesh(&rounded_rect_mesh(rr, r.corner_radius, r.fill))));
+                    if r.stroke.width <= 0.0 || r.stroke.color == Color32::TRANSPARENT {
+                        *shape = fill;
+                    } else {
+                        let mut stroke_only = r.clone();
+                        stroke_only.fill = Color32::TRANSPARENT;
+                        stroke_only.stroke.color = stroke_only.stroke.color.gamma_multiply(self.k_avg(rr.left(), rr.right()));
+                        *shape = Shape::Vec(vec![fill, Shape::Rect(stroke_only)]);
+                    }
+                }
             }
             Shape::Circle(c) => {
-                let f = self.k(c.center.x);
-                c.fill = c.fill.gamma_multiply(f);
-                c.stroke.color = c.stroke.color.gamma_multiply(f);
+                if self.touches_zone(c.center.x - c.radius, c.center.x + c.radius) {
+                    let m = ellipse_mesh(c.center, Vec2::splat(c.radius), c.fill);
+                    let mut out = Shape::Mesh(Arc::new(self.mesh(&m)));
+                    if c.stroke.width > 0.0 && c.stroke.color != Color32::TRANSPARENT {
+                        let mut stroke_only = c.clone();
+                        stroke_only.fill = Color32::TRANSPARENT;
+                        stroke_only.stroke.color = stroke_only.stroke.color.gamma_multiply(self.k_avg(c.center.x - c.radius, c.center.x + c.radius));
+                        out = Shape::Vec(vec![out, Shape::Circle(stroke_only)]);
+                    }
+                    *shape = out;
+                }
             }
             Shape::Ellipse(e) => {
-                let f = self.k(e.center.x);
-                e.fill = e.fill.gamma_multiply(f);
-                e.stroke.color = e.stroke.color.gamma_multiply(f);
+                if self.touches_zone(e.center.x - e.radius.x, e.center.x + e.radius.x) {
+                    let m = ellipse_mesh(e.center, e.radius, e.fill);
+                    let mut out = Shape::Mesh(Arc::new(self.mesh(&m)));
+                    if e.stroke.width > 0.0 && e.stroke.color != Color32::TRANSPARENT {
+                        let mut stroke_only = e.clone();
+                        stroke_only.fill = Color32::TRANSPARENT;
+                        stroke_only.stroke.color = stroke_only.stroke.color.gamma_multiply(self.k_avg(e.center.x - e.radius.x, e.center.x + e.radius.x));
+                        out = Shape::Vec(vec![out, Shape::Ellipse(stroke_only)]);
+                    }
+                    *shape = out;
+                }
             }
             Shape::LineSegment { points, stroke } => {
-                let f = self.k((points[0].x + points[1].x) / 2.0);
-                stroke.color = stroke.color.gamma_multiply(f);
+                let (a, b) = (points[0].x.min(points[1].x), points[0].x.max(points[1].x));
+                stroke.color = stroke.color.gamma_multiply(self.k_avg(a, b));
             }
-            Shape::Text(t) => t.opacity_factor *= self.k(t.pos.x + t.galley.size().x / 2.0),
+            Shape::Text(t) => {
+                // text は位置ごとの alpha を持てないため、表示されている区間内の
+                // 平均で近似する (中心基準より段階感が少ない)。
+                let a = t.pos.x.max(self.rect.left());
+                let b = (t.pos.x + t.galley.size().x).min(self.rect.right());
+                t.opacity_factor *= self.k_avg(a, b);
+            }
             Shape::Vec(v) => v.iter_mut().for_each(|s| self.shape(s)),
             _ => {}
         }
@@ -2145,6 +2198,54 @@ impl HEdgeFade {
         }
         out
     }
+}
+
+/// 角丸矩形の輪郭を中心からの fan で mesh 化したもの (塗りのみ)。
+/// fade zone に触れた矩形を、位置ごとの alpha で切れる形にするため。
+fn rounded_rect_mesh(rect: Rect, radius: egui::CornerRadius, fill: Color32) -> Mesh {
+    let max_r = (rect.width().min(rect.height()) / 2.0).max(0.0);
+    let rad = |v: u8| (v as f32).min(max_r);
+    let corners = [
+        (pos2(rect.right() - rad(radius.ne), rect.top() + rad(radius.ne)), rad(radius.ne), -90.0),
+        (pos2(rect.right() - rad(radius.se), rect.bottom() - rad(radius.se)), rad(radius.se), 0.0),
+        (pos2(rect.left() + rad(radius.sw), rect.bottom() - rad(radius.sw)), rad(radius.sw), 90.0),
+        (pos2(rect.left() + rad(radius.nw), rect.top() + rad(radius.nw)), rad(radius.nw), 180.0),
+    ];
+    let mut outline: Vec<Pos2> = Vec::new();
+    for (center, r, from) in corners {
+        let steps = if r > 0.5 { 6 } else { 1 };
+        for i in 0..=steps {
+            let a = (from + 90.0 * i as f32 / steps as f32).to_radians();
+            let pt = if r > 0.5 { center + r * vec2(a.cos(), a.sin()) } else { center };
+            if outline.last().is_none_or(|p: &Pos2| (*p - pt).length() > 0.01) {
+                outline.push(pt);
+            }
+        }
+    }
+    let mut mesh = Mesh::with_texture(egui::TextureId::default());
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.center(), uv: egui::epaint::WHITE_UV, color: fill });
+    mesh.vertices.extend(outline.iter().map(|pt| egui::epaint::Vertex { pos: *pt, uv: egui::epaint::WHITE_UV, color: fill }));
+    for i in 1..=outline.len() as u32 {
+        let next = if i == outline.len() as u32 { 1 } else { i + 1 };
+        mesh.indices.extend([0, i, next]);
+    }
+    mesh
+}
+
+/// 円・楕円の輪郭を中心からの fan で mesh 化したもの (塗りのみ)。
+fn ellipse_mesh(center: Pos2, radius: Vec2, fill: Color32) -> Mesh {
+    const SEGMENTS: usize = 24;
+    let mut mesh = Mesh::with_texture(egui::TextureId::default());
+    mesh.vertices.push(egui::epaint::Vertex { pos: center, uv: egui::epaint::WHITE_UV, color: fill });
+    for i in 0..SEGMENTS {
+        let a = i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        mesh.vertices.push(egui::epaint::Vertex { pos: center + vec2(radius.x * a.cos(), radius.y * a.sin()), uv: egui::epaint::WHITE_UV, color: fill });
+    }
+    for i in 1..=SEGMENTS as u32 {
+        let next = if i == SEGMENTS as u32 { 1 } else { i + 1 };
+        mesh.indices.extend([0, i, next]);
+    }
+    mesh
 }
 
 /// 可変幅のアイテムの行 (チップなど) 用のプレーンな横スクローラーです — [`h_scroll`] の
