@@ -2229,8 +2229,9 @@ impl eframe::App for App {
                 // safe area の扱い (egui が root Ui を content_rect に内包させる分と、
                 // アプリ側が加える分の二重計算) によって、bar 同士が重なったり、
                 // tab bar の塗りが画面の真の下端まで届かなかったりしたため。
-                // tab bar の行は panel の上部に置き、その下は home indicator 分の塗りで
-                // panel の下端まで埋める。egui が既に差し引いた分は加えない。
+                // tab bar の行は tab bar 領域 (行の高さ + home indicator 分) の
+                // 垂直中央に置く (`shell::bottom_tab_bar` 側で寄せる)。領域の塗りは
+                // panel の下端まで。egui が既に差し引いた分は加えない。
                 let egui_bottom = (screen.bottom() - ctx.content_rect().bottom()).max(0.0);
                 let extra = (safe_area::insets(&ctx).bottom - egui_bottom).max(0.0);
                 let tabs_h = shell::NAV_TABS_H + extra;
@@ -2257,6 +2258,10 @@ impl eframe::App for App {
                             floating_slot = Some(player_r);
                         } else {
                             let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(player_r));
+                            // player bar の背景は不透明に塗る: frame の塗りだけに頼ると、
+                            // 背後の tab bar のアイコン等が透けて見える場合があるため、
+                            // 先に bar 自身の色 (alpha 1.0) で矩形を埋めてから frame を重ねる。
+                            bar.painter().rect_filled(player_r, 0.0, shell::bar_fill(look, 1.0));
                             bar.painter().add(frame.paint(player_r));
                             shell::player_bar(self, &mut bar, now);
                         }
