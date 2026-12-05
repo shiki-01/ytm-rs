@@ -1226,7 +1226,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
 
 /// 独立した好き/嫌いの行です (好きを取り消すために長押しします、[`song_action_icons`] のものと同様)。サイズは
 /// メニューの狭いセルではなく、Now Playing の永続的な行に合わせたものです。
-pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>, lyrics: Option<(bool, bool)>) -> bool {
+pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>, lyrics: Option<(bool, bool)>, add: bool) -> bool {
     let d = 44.0;
     let mut lyrics_clicked = false;
     ui.horizontal(|ui| {
@@ -1269,6 +1269,15 @@ pub fn like_dislike_row(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Acti
             let color = if enabled { color } else { theme::with_alpha(color, 0.45) };
             icon_at(ui, r.center(), icon::MIC_VOCAL, 22.0, color);
             lyrics_clicked = enabled && resp.clicked();
+        }
+        // スマートフォン向けレイアウトでは、プレイリストに追加もこの行に置く。
+        // ピッカーは既存の `Action::AddToPlaylist` が開く。
+        if add {
+            let (r, resp, color) = cell(ui, crate::tr!("ui-add-playlist"));
+            icon_at(ui, r.center(), icon::LIST_PLUS, 24.0, color);
+            if resp.clicked() {
+                acts.push(Action::AddToPlaylist(vec![t.clone()]));
+            }
         }
     });
     lyrics_clicked

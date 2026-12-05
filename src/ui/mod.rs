@@ -2369,7 +2369,7 @@ impl eframe::App for App {
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin {
-                    left: if narrow { 14 } else { 28 },
+                    left: if narrow { 16 } else { 28 },
                     right: 0,
                     top: titlebar::top_margin(14, 42.0).saturating_add(safe_top_i8),
                     bottom: 0,

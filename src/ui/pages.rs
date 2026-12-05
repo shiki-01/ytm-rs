@@ -1266,7 +1266,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let tools_w = super::find::BOX_W + if is_album { 0.0 } else { SORT_W };
         let beside = !stacked && full >= BUTTONS_W + tools_w;
         let draw_buttons = |ui: &mut Ui, selection: &mut Selection, find: &ListFind, acts: &mut Vec<Action>| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+            // スマートフォン向け (幅 560 未満の縦積み) は Figma 指定の間隔 5、それ以外は 10。
+            ui.spacing_mut().item_spacing = if stacked { vec2(5.0, 5.0) } else { vec2(10.0, 10.0) };
             let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
             play_pill(ui, acts, &target, tracks, find, page);
             if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
