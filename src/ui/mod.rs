@@ -2139,7 +2139,16 @@ impl eframe::App for App {
         let app_style = &look.app;
         // now playing が完全に上がると、player
         // bar 以外すべてを隠すため、その下の pages と full-screen background は描画されない。
-        let covered = !self.fullscreen && np >= 1.0;
+        // ただしドラッグでシートが下がっている間は覆われていない: 追従量が
+        // 残っている間は pages と background を通常どおり描き、背面が黒く
+        // 塗られた状態にならないようにする。追従量の計算は overlay 側と同じ。
+        let np_drag_target = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("np-drag-target"))).unwrap_or(0.0);
+        let np_follow = if self.np_open {
+            ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), np_drag_target, if np_drag_target > 0.0 { 0.0 } else { 0.22 })
+        } else {
+            np_drag_target
+        };
+        let covered = !self.fullscreen && np >= 1.0 && np_follow <= 0.5;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         // mini player への切り替え途中、またはそこからの切り替え途中は、frame はそのまま。
@@ -2177,7 +2186,7 @@ impl eframe::App for App {
             return;
         }
         // Now playing が完全に上がると、player bar の下も含め、すべての上に描画される。
-        if np >= 1.0 {
+        if covered {
             // 描画されないが、now playing 自身の backdrop は同じ clock で動作する。
             shell::background_clock(self, now);
         } else {
