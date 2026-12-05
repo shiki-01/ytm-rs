@@ -1,7 +1,10 @@
 //! 再利用可能で、手描きの widget です。カスタム描画されるすべてのものにはアクセシブルな名前が付けられ
 //! (`named`)、スクリーンリーダーと UI Automation がそれを見て呼び出せるようにします。
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use std::sync::Arc;
+
+use egui::layers::ShapeIdx;
+use egui::{Align2, Color32, CornerRadius, Mesh, Pos2, Rect, Response, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::Action;
 use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
@@ -2008,6 +2011,142 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     (left, right || (more && left))
 }
 
+/// 横スクロール領域の左右端で、内容自体の alpha を減衰させる (マスク方式)。
+/// 歌詞側の `karaoke::fade_edges` の横方向版で、考え方は同じ: 背景色の
+/// グラデーションを上に塗る方式では、ページ背景がグラデーションやぼかしの
+/// 場合にグレーの帯として見えてしまうため、描画済みの図形の alpha を
+/// 端からの距離に応じて減衰させ、ページ背景がそのまま透けるようにする。
+/// `from` は内容を描く直前の図形 index で、それ以降に描かれたものだけが対象。
+/// `left` / `right` は、その側にまだ続きがある場合にのみ true とする
+/// (端までスクロールし切っている側にはフェードを付けない)。
+fn fade_h_edges(ctx: &egui::Context, layer: egui::LayerId, from: ShapeIdx, rect: Rect, zone: f32, left: bool, right: bool) {
+    if !left && !right {
+        return;
+    }
+    let edge = HEdgeFade { rect, zone: zone.max(1.0), left, right };
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        for i in from.0..list.next_idx().0 {
+            list.mutate_shape(ShapeIdx(i), |c| edge.shape(&mut c.shape));
+        }
+    });
+}
+
+struct HEdgeFade {
+    rect: Rect,
+    zone: f32,
+    left: bool,
+    right: bool,
+}
+
+impl HEdgeFade {
+    fn k(&self, x: f32) -> f32 {
+        let s = |d: f32| {
+            let t = (d / self.zone).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let l = if self.left { s(x - self.rect.left()) } else { 1.0 };
+        let r = if self.right { s(self.rect.right() - x) } else { 1.0 };
+        l * r
+    }
+
+    fn shape(&self, shape: &mut Shape) {
+        match shape {
+            Shape::Mesh(m) => {
+                let inner_l = self.rect.left() + if self.left { self.zone } else { 0.0 };
+                let inner_r = self.rect.right() - if self.right { self.zone } else { 0.0 };
+                if m.vertices.iter().any(|v| v.pos.x < inner_l || v.pos.x > inner_r) {
+                    *m = Arc::new(self.mesh(m));
+                }
+            }
+            Shape::Rect(r) => {
+                let f = self.k(r.rect.center().x);
+                r.fill = r.fill.gamma_multiply(f);
+                r.stroke.color = r.stroke.color.gamma_multiply(f);
+            }
+            Shape::Circle(c) => {
+                let f = self.k(c.center.x);
+                c.fill = c.fill.gamma_multiply(f);
+                c.stroke.color = c.stroke.color.gamma_multiply(f);
+            }
+            Shape::Ellipse(e) => {
+                let f = self.k(e.center.x);
+                e.fill = e.fill.gamma_multiply(f);
+                e.stroke.color = e.stroke.color.gamma_multiply(f);
+            }
+            Shape::LineSegment { points, stroke } => {
+                let f = self.k((points[0].x + points[1].x) / 2.0);
+                stroke.color = stroke.color.gamma_multiply(f);
+            }
+            Shape::Text(t) => t.opacity_factor *= self.k(t.pos.x + t.galley.size().x / 2.0),
+            Shape::Vec(v) => v.iter_mut().for_each(|s| self.shape(s)),
+            _ => {}
+        }
+    }
+
+    fn mesh(&self, m: &Mesh) -> Mesh {
+        use egui::epaint::Vertex;
+        const BAND: f32 = 2.0;
+        let (r, z) = (self.rect, self.zone);
+        let mut cuts = Vec::new();
+        for (a, b) in [(r.left(), r.left() + z), (r.right() - z, r.right())] {
+            let n = ((b - a) / BAND).ceil().max(1.0) as usize;
+            cuts.extend((0..=n).map(|i| a + (b - a) * i as f32 / n as f32));
+        }
+        let lerp = |a: &Vertex, b: &Vertex, t: f32| Vertex { pos: a.pos + (b.pos - a.pos) * t, uv: a.uv + (b.uv - a.uv) * t, color: a.color.lerp_to_gamma(b.color, t) };
+        // 縦の直線 x の片側にある polygon の部分。
+        let clip = |poly: &[Vertex], x: f32, keep_right: bool, kept: &mut Vec<Vertex>| {
+            let inside = |v: &Vertex| if keep_right { v.pos.x >= x } else { v.pos.x <= x };
+            kept.clear();
+            for i in 0..poly.len() {
+                let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+                if inside(a) {
+                    kept.push(*a);
+                }
+                if inside(a) != inside(b) {
+                    kept.push(lerp(a, b, (x - a.pos.x) / (b.pos.x - a.pos.x)));
+                }
+            }
+        };
+        let mut out = Mesh::with_texture(m.texture_id);
+        let (mut xs, mut right_part, mut piece): (Vec<f32>, Vec<Vertex>, Vec<Vertex>) = (Vec::new(), Vec::new(), Vec::new());
+        for tri in m.indices.as_chunks::<3>().0 {
+            let poly = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
+            let lo = poly.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
+            let hi = poly.iter().map(|v| v.pos.x).fold(f32::NEG_INFINITY, f32::max);
+            if hi <= r.left() || lo >= r.right() {
+                continue;
+            }
+            // 両方の fade zone から clear: cut または dim するものはない。
+            let clear_l = if self.left { r.left() + z } else { r.left() };
+            let clear_r = if self.right { r.right() - z } else { r.right() };
+            if lo >= clear_l && hi <= clear_r {
+                let base = out.vertices.len() as u32;
+                out.vertices.extend_from_slice(&poly);
+                out.indices.extend([base, base + 1, base + 2]);
+                continue;
+            }
+            xs.clear();
+            xs.push(lo.max(r.left()));
+            xs.extend(cuts.iter().copied().filter(|&x| x > lo && x < hi));
+            xs.push(hi.min(r.right()));
+            for w in xs.windows(2) {
+                clip(&poly, w[0], true, &mut right_part);
+                clip(&right_part, w[1], false, &mut piece);
+                if piece.len() < 3 {
+                    continue;
+                }
+                let base = out.vertices.len() as u32;
+                out.vertices.extend(piece.iter().map(|v| Vertex { color: v.color.gamma_multiply(self.k(v.pos.x)), ..*v }));
+                for i in 1..piece.len() as u32 - 1 {
+                    out.indices.extend([base, base + i, base + i + 1]);
+                }
+            }
+        }
+        out
+    }
+}
+
 /// 可変幅のアイテムの行 (チップなど) 用のプレーンな横スクローラーです — [`h_scroll`] の
 /// 棚と同じドラッグと滑走の感触ですが、ページスナップ矢印はありません: それらは固定のアイテム幅でページングしますが、
 /// 異なるサイズのチップの行にはそれがありません。縁の
@@ -2061,6 +2200,10 @@ pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -
             stop_coast(ui.ctx());
         }
     }
+    // 内容を描く直前の図形 index: 端のフェード (マスク方式) の対象を
+    // このスクローラーが描いたものだけに絞るため。
+    let layer = ui.layer_id();
+    let first_shape = ui.ctx().graphics(|g| g.get(layer).map_or(ShapeIdx(0), |l| l.next_idx()));
     let out = area.show(ui, add);
     let max_scroll = (out.content_size.x - out.inner_rect.width()).max(0.0);
     ui.ctx().data_mut(|d| {
@@ -2071,19 +2214,9 @@ pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -
     let x = coast.unwrap_or_else(|| out.state.clamped_offset().x);
     let fade_w = 22.0_f32.min(rect.width() / 4.0);
     if fade_w > 0.0 {
-        // 縁の上にフェードインするページ自体の背景色で、影ではありません: それは
-        // 同じ表面がそこにあるものの上に続いているように読み取られ、ページ
-        // 自体がスクロールしたら少し後にそれを覆う形式です。
-        let solid = crate::preset::active().solid();
-        let painter = ui.painter();
-        if x > 0.5 {
-            let band = Rect::from_min_max(rect.left_top(), pos2(rect.left() + fade_w, rect.bottom()));
-            super::shell::hgradient(painter, band, solid, Color32::TRANSPARENT);
-        }
-        if x < max_scroll - 0.5 {
-            let band = Rect::from_min_max(pos2(rect.right() - fade_w, rect.top()), rect.right_bottom());
-            super::shell::hgradient(painter, band, Color32::TRANSPARENT, solid);
-        }
+        // 縁のフェードはマスク方式: 背景色を上に塗るのではなく、内容自体の
+        // alpha を端で減衰させる。端まで来ている側には付けない。
+        fade_h_edges(ui.ctx(), layer, first_shape, rect, fade_w, x > 0.5, x < max_scroll - 0.5);
     }
     out.inner
 }
@@ -2172,6 +2305,10 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
             stop_glide(ui.ctx());
         }
     }
+    // 内容を描く直前の図形 index: 端のフェード (マスク方式) の対象を
+    // この棚が描いたものだけに絞るため。
+    let layer = ui.layer_id();
+    let first_shape = ui.ctx().graphics(|g| g.get(layer).map_or(ShapeIdx(0), |l| l.next_idx()));
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
         ui.set_min_width(content_width);
         add(ui)
@@ -2186,21 +2323,14 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
     // 縁の先に続きがあることのヒントで、タッチに矢印
-    // ボタンを表示するものがない側用です: その上にフェードインするページ自体の背景色で、
-    // 影ではありません。そのためビネットではなく、同じ表面が続いているように読み取られます。
+    // ボタンを表示するものがない側用です。マスク方式: 背景色を上に塗るのでは
+    // なく、内容自体の alpha を端で減衰させる。判定は矢印の有無ではなく
+    // 実際のスクロール位置で行い、端まで来ている側には付けない。
     let rect = out.inner_rect;
     let fade_w = 22.0_f32.min(rect.width() / 4.0);
     if fade_w > 0.0 {
-        let solid = crate::preset::active().solid();
-        let painter = ui.painter();
-        if arrows.0 {
-            let band = Rect::from_min_max(rect.left_top(), pos2(rect.left() + fade_w, rect.bottom()));
-            super::shell::hgradient(painter, band, solid, Color32::TRANSPARENT);
-        }
-        if arrows.1 {
-            let band = Rect::from_min_max(pos2(rect.right() - fade_w, rect.top()), rect.right_bottom());
-            super::shell::hgradient(painter, band, Color32::TRANSPARENT, solid);
-        }
+        let shown_offset = out.state.clamped_offset().x;
+        fade_h_edges(ui.ctx(), layer, first_shape, rect, fade_w, shown_offset > 0.5, shown_offset < max_scroll - 0.5);
     }
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows || out.inner_rect.width() != viewport {
