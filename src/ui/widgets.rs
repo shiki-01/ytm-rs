@@ -735,6 +735,15 @@ fn steady_url(ctx: &egui::Context, base: &str, px: u32) -> String {
     }
 }
 
+/// 画像取得のための可視判定です。素の `is_rect_visible` は clip 矩形との交差で判定するため、
+/// 画面端では、見えているはずの要素が clip の内側の余白 (scroll area の枠や棚の
+/// フェード領域など) の分だけ外側にあり、取得がいつまでも始まらないことがあります。
+/// 判定用の矩形を周囲へ広げ、端に少しでも掛かっている要素と、間もなく見える要素を
+/// 取得対象にします。描画自体は clip されるため、広げた分が画面に漏れることはありません。
+pub fn art_visible(ui: &Ui, rect: Rect) -> bool {
+    ui.is_rect_visible(rect.expand(160.0))
+}
+
 /// カバー画像 (正方形に切り取り、CDN でリサイズ) を、その下にプレースホルダーを置いて描きます。
 pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
@@ -745,7 +754,7 @@ pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32
 /// アニメーションするカバーは1つの固定サイズを要求しなければなりません: 新しいサイズはすべて新しいダウンロードで、
 /// 到着するまで空白になります。
 pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
-    if !ui.is_rect_visible(rect) {
+    if !art_visible(ui, rect) {
         return;
     }
     let px = fetch_px(px);
@@ -855,7 +864,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
 pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
     let height = width + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    if !ui.is_rect_visible(rect) {
+    if !art_visible(ui, rect) {
         return;
     }
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1629,7 +1638,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         None => &crate::preset::active().app.row_look,
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
-    if !ui.is_rect_visible(rect) {
+    if !art_visible(ui, rect) {
         return base;
     }
     // ドラッグ中は、ドロップ先だけが表示されるべきです。
