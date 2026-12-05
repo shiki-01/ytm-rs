@@ -787,39 +787,59 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
 /// 少し明るく保つ。背面のジャケットやコントローラーは一切透けない。
 /// `centered` は歌詞の配置。ドロワーでは行ごとの配置 (PC の side panel と同じ)
 /// が正であるため、呼び出し側は常に `false` を渡す (中央揃えを強制しない)。
-/// 角丸の切り取り部分 (隅の正方形から四分円を除いた領域) を塗る図形。
-/// `center` は四分円の中心、`from_deg` から `to_deg` は円弧の角度範囲、
-/// `corner` は正方形の角。円弧は16分割で滑らかにする。
-fn corner_cutout(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, corner: egui::Pos2, color: Color32) -> egui::Shape {
-    let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
-    mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv: egui::epaint::WHITE_UV, color });
+/// 上端の2隅だけを丸めた矩形の輪郭で作る扇形メッシュです。中心からの
+/// 三角形分割で角丸の内側だけを塗り、輪郭の外側には何も描かれません。
+/// そのため上端の隅の外側は、背面に描かれたものがそのまま見えます。
+/// `vertex` は各点の (uv, 色) を返します (グラデーション等のオーバーレイも
+/// この輪郭で描きます)。
+fn rounded_top_mesh(rect: Rect, radius: f32, tex: egui::TextureId, vertex: impl Fn(egui::Pos2) -> (egui::Pos2, Color32)) -> egui::Shape {
+    let mut pts: Vec<egui::Pos2> = Vec::new();
+    pts.push(pos2(rect.left(), rect.bottom()));
+    pts.push(pos2(rect.left(), rect.top() + radius));
+    // NW の円弧 (180° → 270°)。始点は直前に push した点と一致する。
+    let nw = pos2(rect.left() + radius, rect.top() + radius);
     let steps = 16usize;
-    for i in 0..=steps {
-        let a = (from_deg + (to_deg - from_deg) * i as f32 / steps as f32).to_radians();
-        mesh.vertices.push(egui::epaint::Vertex { pos: center + radius * vec2(a.cos(), a.sin()), uv: egui::epaint::WHITE_UV, color });
+    for i in 1..=steps {
+        let a = (180.0 + 90.0 * i as f32 / steps as f32).to_radians();
+        pts.push(nw + radius * vec2(a.cos(), a.sin()));
     }
-    for i in 1..=steps as u32 {
-        mesh.indices.extend([0, i, i + 1]);
+    pts.push(pos2(rect.right() - radius, rect.top()));
+    // NE の円弧 (270° → 360°)。始点は直前に push した点と一致する。
+    let ne = pos2(rect.right() - radius, rect.top() + radius);
+    for i in 1..=steps {
+        let a = (270.0 + 90.0 * i as f32 / steps as f32).to_radians();
+        pts.push(ne + radius * vec2(a.cos(), a.sin()));
+    }
+    pts.push(pos2(rect.right(), rect.bottom()));
+    let mut mesh = egui::Mesh::with_texture(tex);
+    let (cuv, ccol) = vertex(rect.center());
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.center(), uv: cuv, color: ccol });
+    for p in &pts {
+        let (uv, col) = vertex(*p);
+        mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv, color: col });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        mesh.indices.extend([0, 1 + i, 1 + j]);
     }
     egui::Shape::Mesh(std::sync::Arc::new(mesh))
 }
 
-/// ドロワー上端の角丸の切り取りに使う、ぼかし済みカバーのテクスチャです。
-/// 隅の背後に見えるべきものは追加暗転を掛けられた再生中画面のぼかし背景
-/// そのものであり、平均色のような単色で塗ると、模様のある背景との色差が
-/// ノッチとして残ります。そのため切り取り形状には単色ではなく、背面の
-/// ぼかし背景の元である `Art::rgba` (64x64、ぼかし済み) をテクスチャとして
-/// 貼り、背面の描画スタック自体を切り取り形状の上で再現します。ハンドルは
-/// ctx の temp data に保持し、track が変わったら作り直します。ぼかし背景
-/// でないテーマやカバーが無い場合は None (呼び出し側で単色に fallback)。
-fn drawer_corner_texture(ctx: &egui::Context, app: &App) -> Option<egui::TextureId> {
+/// ドロワー面の背景に使う、ぼかし済みカバーのテクスチャです。ドロワー背景は
+/// この `Art::rgba` (64x64、ぼかし済み) を角丸矩形の輪郭のメッシュで描く
+/// 構成に統一します (kawarp の paint callback はドロワー背景には使いません)。
+/// ハンドルは ctx の temp data に保持し、track が変わったら作り直します。
+/// ぼかし背景でないテーマやカバーが無い場合は None (呼び出し側は土台の
+/// 単色のみで描きます)。
+fn drawer_bg_texture(ctx: &egui::Context, app: &App) -> Option<egui::TextureId> {
     let b = &app.look().background;
     if app.flat_bg || !matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverStatic) {
         return None;
     }
     let art = app.cover_colours()?;
     let key = app.current().map(|t| t.id.clone())?;
-    let id = egui::Id::unique("lyrics-drawer-corner-tex");
+    let id = egui::Id::unique("lyrics-drawer-bg-tex");
     if let Some((was, handle)) = ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(id)) {
         if was == key {
             return Some(handle.id());
@@ -827,49 +847,10 @@ fn drawer_corner_texture(ctx: &egui::Context, app: &App) -> Option<egui::Texture
     }
     let size = crate::art::SIZE as usize;
     let image = egui::ColorImage::from_rgba_unmultiplied([size, size], &art.rgba);
-    let handle = ctx.load_texture("lyrics-drawer-corner", image, egui::TextureOptions::LINEAR);
+    let handle = ctx.load_texture("lyrics-drawer-bg", image, egui::TextureOptions::LINEAR);
     let tex = handle.id();
     ctx.data_mut(|d| d.insert_temp(id, (key, handle)));
     Some(tex)
-}
-
-/// 角丸の切り取り部分に背面で掛かっている暗転の合成係数です (テクスチャの
-/// 各ピクセルへ乗算する)。ぼかし背景の明るさ (np_dim と背景の明るさ設定)、
-/// scrim のその高さでの分、ベース側の追加暗転 (黒 40%) の合成であり、
-/// 背面スタック (ぼかし背景 + 暗転 + 追加暗転) と同じ計算です。
-fn drawer_corner_tint(app: &App, e: f32, sheet: Rect, top: f32) -> Color32 {
-    let b = &app.look().background;
-    // scrim はシート全体への縦グラデーションのため、隅の高さでの値を取る。
-    let yf = ((top + 12.0 - sheet.top()) / sheet.height()).clamp(0.0, 1.0);
-    let scrim_a = match b.scrim_gradient {
-        Some([from, to]) => egui::lerp(from..=to, yf),
-        None => {
-            let k = b.scrim / 0.3;
-            if k > 0.0 { ((0.18 + 0.24 * yf) * k).min(0.95) } else { 0.0 }
-        }
-    };
-    let level = ((b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * (1.0 - scrim_a) * (1.0 - 0.40 * e)).clamp(0.0, 1.0);
-    Color32::from_gray((level * 255.0) as u8)
-}
-
-/// 角丸の切り取り部分 (隅の正方形から四分円を除いた領域) を、背面のぼかし
-/// 背景テクスチャで塗る図形です。UV はシート全体に対する位置から決めるため、
-/// 切り取りの中の模様は背面のぼかし背景の続きとしてつながります。`tint` は
-/// 背面で掛かっている暗転の合成係数です。
-fn corner_cutout_textured(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, corner: egui::Pos2, sheet: Rect, tex: egui::TextureId, tint: Color32) -> egui::Shape {
-    let uv_at = |p: egui::Pos2| pos2(((p.x - sheet.left()) / sheet.width()).clamp(0.0, 1.0), ((p.y - sheet.top()) / sheet.height()).clamp(0.0, 1.0));
-    let mut mesh = egui::Mesh::with_texture(tex);
-    mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv: uv_at(corner), color: tint });
-    let steps = 16usize;
-    for i in 0..=steps {
-        let a = (from_deg + (to_deg - from_deg) * i as f32 / steps as f32).to_radians();
-        let p = center + radius * vec2(a.cos(), a.sin());
-        mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv_at(p), color: tint });
-    }
-    for i in 1..=steps as u32 {
-        mesh.indices.extend([0, i, i + 1]);
-    }
-    egui::Shape::Mesh(std::sync::Arc::new(mesh))
 }
 
 fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
@@ -935,69 +916,34 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         let corners = egui::CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 };
         // 不透明な土台 (角丸の形状はここで決まる)。
         ui.painter().rect_filled(drawer, corners, bg);
-        // 土台の上に、再生中画面と同じぼかしカバーを不透明に描く (`backdrop` の art 経路と
-        // 同じ Params)。その上に薄い暗転を重ね、追加暗転を掛けたベース側より少し明るくする。
+        // ドロワー面の背景は、ぼかし済みカバー (`Art::rgba`) のメッシュを
+        // 角丸矩形の輪郭で描く構成に統一する。その上に薄い暗転を重ね、追加
+        // 暗転を掛けたベース側より少し明るく保つ。kawarp の paint callback
+        // は clip を尊重せず隅へはみ出すため、ドロワー背景には使わない。
+        // 背面との境界は上端の隅のみで、隅の外側には何も描かれないため、
+        // 背面 (追加暗転を掛けた再生中画面) がそのまま見える。隅を単色や
+        // テクスチャで塗り直す方式は、背面との色差がノッチとして残ったため
+        // 廃止した。
         let look = app.look();
         let b = &look.background;
-        if !app.flat_bg
-            && matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverStatic)
-            && let Some(art_bg) = app.bg.as_ref()
-        {
-            let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
-            let dim = ((b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * e).min(1.0);
-            // ぼかし背景と scrim は角丸の内側だけに描く。上端の隅 (24×24) を除いた
-            // 2つの矩形で clip して描くことで、隅には土台だけが残る (以前は矩形
-            // 全体に描いてから隅を多角形で塗り直していたため、角が粗く見えていた)。
-            // 描画先の矩形自体は `drawer` のままで、clip だけを分けるため、
-            // ぼかしの模様が継ぎ目でずれることはない。
-            let top_mid = Rect::from_min_max(pos2(drawer.left() + 24.0, drawer.top()), pos2(drawer.right() - 24.0, drawer.top() + 24.0));
-            let lower = Rect::from_min_max(pos2(drawer.left(), drawer.top() + 24.0), drawer.max);
-            for clip in [top_mid, lower] {
-                art_bg.paint(
-                    &ui.painter().with_clip_rect(clip),
-                    drawer,
-                    Params {
-                        time: app.bg_time as f32,
-                        blend,
-                        intensity: if b.mode == crate::preset::BgMode::CoverStatic { 0.0 } else { b.intensity },
-                        saturation: b.saturation,
-                        dim,
-                        scale: b.scale,
-                        contrast: b.np_contrast,
-                        dither: b.dither,
-                        rotate: 0.0,
-                        alpha: 1.0,
-                    },
-                );
-            }
-            // 追加の暗転も角丸の形状に合わせる (以前は矩形で描いており、隅にも
-            // 塗られていた)。
+        if let Some(tex) = drawer_bg_texture(ctx, app) {
+            // UV はシート全体に対する位置から決め、模様が背面のぼかし背景の
+            // 元画像の続きとしてつながるようにする。明るさは背面側の dim と
+            // 同じ係数を頂点色で乗算する。
+            let level = ((b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * e).min(1.0);
+            let tint = Color32::from_gray((level * 255.0) as u8);
+            let uv_at = |p: egui::Pos2| pos2(((p.x - sheet.left()) / sheet.width()).clamp(0.0, 1.0), ((p.y - sheet.top()) / sheet.height()).clamp(0.0, 1.0));
+            ui.painter().add(rounded_top_mesh(drawer, 24.0, tex, |p| (uv_at(p), tint)));
+            // 暗転は角丸矩形で描く。
             ui.painter().rect_filled(drawer, corners, theme::with_alpha(Color32::BLACK, 0.22 * e));
+            // scrim のグラデーションも同じ角丸の輪郭で描く。
             let k = b.scrim / 0.3;
             if k > 0.0 {
-                for clip in [top_mid, lower] {
-                    super::shell::vgradient(&ui.painter().with_clip_rect(clip), drawer, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
-                }
-            }
-        }
-        // 上端の角丸の切り取りを、背景スタックの上から最後に塗る。ぼかし背景は
-        // paint callback で描かれ、painter の clip を尊重しないため、clip で
-        // 隅を除く方式では角丸が効かないことがある。切り取り部分 (正方形から
-        // 四分円を除いた形) には、背面のぼかし背景そのものをテクスチャとして
-        // 貼り、背面で掛かっている暗転 (np_dim、scrim、追加暗転 40%) を乗算
-        // して再現する。単色の平均で塗っていた方式では模様のある背景との
-        // 色差が残っていたため、背面と描画方法自体を一致させる形に変えた。
-        // ぼかし背景でないテーマやカバーが無い場合は、従来どおり単色で塗る。
-        match drawer_corner_texture(ctx, app) {
-            Some(tex) => {
-                let tint = drawer_corner_tint(app, e, sheet, drawer.top());
-                ui.painter().add(corner_cutout_textured(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), sheet, tex, tint));
-                ui.painter().add(corner_cutout_textured(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), sheet, tex, tint));
-            }
-            None => {
-                let cut = super::shell::base_color(app);
-                ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut));
-                ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut));
+                let (top_c, bot_c) = (theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
+                ui.painter().add(rounded_top_mesh(drawer, 24.0, egui::TextureId::default(), |p| {
+                    let yf = ((p.y - drawer.top()) / drawer.height()).clamp(0.0, 1.0);
+                    (egui::epaint::WHITE_UV, theme::lerp_color(top_c, bot_c, yf))
+                }));
             }
         }
         // ドラッグハンドル (ドロワー上端 +16)。
