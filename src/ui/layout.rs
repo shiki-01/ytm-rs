@@ -338,12 +338,15 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let bars = app.audio.status.spectrum();
     // スマートフォン向けレイアウトでは下端に固定し、下端が最下部の「次の曲」
     // バーの上端から 16 上に来るようにする。バーはコンテンツ領域の下端から
-    // 16 の位置に高さ 44 で置かれるため、その上端は下端 -60 で、下端の基準は
-    // -76 になる (バーの上下左右の余白 16 と揃う)。
-    let phone_np = (super::shell::sidebar_narrow(painter.ctx()) || cfg!(target_os = "ios")) && rect.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
+    // 16 の位置に高さ 44 で置かれる (`cover_column` の配置) ため、その上端は
+    // 下端 -60 で、ビジュアライザーの下端はそこからさらに 16 上の -76 になる
+    // (バーの下・左・右の余白 16 と揃う)。幅の判定は `cover_column` 側と
+    // 同じくコンテンツ幅で行う: シート全体の幅で判定すると、幅 560 前後で
+    // バーだけ固定配置・ビジュアライザーだけ通常配置になり、間隔がずれる。
+    let phone_np = (super::shell::sidebar_narrow(painter.ctx()) || cfg!(target_os = "ios")) && content.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
     // content の下端上: player bar がその下の backdrop を覆う。
     let bottom = if phone_np {
-        content.bottom() - 76.0
+        content.bottom() - 60.0 - 16.0
     } else if app.fullscreen {
         rect.bottom()
     } else {
@@ -352,9 +355,8 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let n = bars.len().max(1) as f32;
     // 本数を増やしても棒と隙間の比は保つ: 隙間は棒1本分の幅の 2 割まで、最大 4 px。
     let gap = (rect.width() / n * 0.2).min(4.0);
-    // 棒の最大高さ。下端は固定のため、ここを抑えることがそのまま上側の
-    // 余白 (上の要素との間隔) を広げる調整になる。
-    let max_h = rect.height() * 0.17;
+    // 棒の最大高さ。
+    let max_h = rect.height() * 0.22;
     let w = (rect.width() - gap * (n + 1.0)) / n;
     let color = theme::with_alpha(app.accent_color(), 0.35);
     for (i, v) in bars.iter().enumerate() {
