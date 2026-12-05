@@ -912,38 +912,54 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui, painted: Rect) {
     let accent = app.accent_color();
     let item_w = painted.width() / 4.0;
     let mut go_to: Option<Page> = None;
-    // 行自体は正確に `NAV_TABS_H` で、実際に塗られている bar の領域 `painted`
-    // (画面の真の下端まで) の垂直中央に置く。基準をこの塗り領域にすることで、
-    // アイコンとラベルのグループの上余白と下余白が等しくなる。呼び出し側の
-    // panel の矩形や子 Ui の max_rect を基準にすると、panel が content_rect の
-    // 内側にしか置けない制約で基準がずれ、見た目が上に寄っていた。
-    let full = painted;
-    let row_h = NAV_TABS_H.min(full.height());
-    let row = Rect::from_min_size(pos2(full.left(), full.center().y - row_h / 2.0), vec2(full.width(), row_h));
-    let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row));
-    row_ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let tab = |ui: &mut Ui, glyph: char, label: &str, selected: bool| -> bool {
-            let (rect, resp) = ui.allocate_exact_size(vec2(item_w, ui.available_height()), Sense::click());
-            let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let color = if selected { accent } else { theme::text_dim() };
-            icon_at(ui, pos2(rect.center().x, rect.center().y - 9.0), glyph, 21.0, color);
-            ui.painter().text(pos2(rect.center().x, rect.center().y + 15.0), Align2::CENTER_CENTER, label, theme::regular(10.0), color);
-            resp.clicked()
-        };
-        if tab(ui, icon::HOUSE, crate::tr!("settings-home"), p == Page::Home) {
-            go_to = Some(Page::Home);
-        }
-        if tab(ui, icon::COMPASS, crate::tr!("nav-explore"), matches!(p, Page::Explore | Page::Mood(_))) {
-            go_to = Some(Page::Explore);
-        }
-        if tab(ui, icon::LIBRARY, crate::tr!("nav-library"), matches!(p, Page::Library(_))) {
-            go_to = Some(Page::Library(LibTab::Playlists));
-        }
-        if tab(ui, icon::USERS, crate::tr!("nav-listen-together"), p == Page::Jam) {
-            go_to = Some(Page::Jam);
-        }
-    });
+    // アイコンとラベルはレイアウトに任せず、`painted` (実際に塗られている領域) を
+    // 基準に絶対配置する。従来は 54 固定の行をレイアウトで中央に置き、アイコンを
+    // 行中心 -9、ラベルを +15 という固定オフセットで描いていた。ラベルは line box
+    // (leading 込み) の中心基準、アイコンは公称サイズ基準で、どちらの ink (実際に
+    // 描かれる字形) の中心も行中心と一致せず、グループ全体が上に寄って見えた。
+    // ここでは ink の実寸を測り、グループの ink の上下余白が `painted` の中で
+    // 実値で等しくなる位置を直接計算して描く。
+    let icon_size = 21.0;
+    let label_font = theme::regular(10.0);
+    let labels = [crate::tr!("settings-home"), crate::tr!("nav-explore"), crate::tr!("nav-library"), crate::tr!("nav-listen-together")];
+    // ink の実寸: グリフの mesh_bounds で測り、4つのタブの最大に揃える
+    // (タブ間でアイコンとラベルの位置が揃うように)。
+    let ink_h = |ui: &Ui, text: &str, font: egui::FontId| -> f32 {
+        let g = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+        if g.mesh_bounds.is_positive() { g.mesh_bounds.height() } else { g.size().y }
+    };
+    let icon_ink_h = [icon::HOUSE, icon::COMPASS, icon::LIBRARY, icon::USERS].iter().map(|c| ink_h(ui, &c.to_string(), theme::icon_font(icon_size))).fold(0.0f32, f32::max);
+    let label_ink_h = labels.iter().map(|l| ink_h(ui, l, label_font.clone())).fold(0.0f32, f32::max);
+    let gap = 3.0;
+    let group_h = icon_ink_h + gap + label_ink_h;
+    let group_top = painted.top() + (painted.height() - group_h) / 2.0;
+    let icon_cy = group_top + icon_ink_h / 2.0;
+    let label_cy = group_top + icon_ink_h + gap + label_ink_h / 2.0;
+    let mut tab = |ui: &mut Ui, i: usize, glyph: char, label: &str, selected: bool| -> bool {
+        let cell = Rect::from_min_size(pos2(painted.left() + item_w * i as f32, painted.top()), vec2(item_w, painted.height()));
+        let resp = named(ui.interact(cell, egui::Id::unique(("nav-tab", i)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let color = if selected { accent } else { theme::text_dim() };
+        icon_at(ui, pos2(cell.center().x, icon_cy), glyph, icon_size, color);
+        // ラベルは ink の中心が label_cy に来るよう、galley の置き位置を ink の
+        // 中心から逆算する (line box の中心基準では ink とずれるため)。
+        let g = ui.painter().layout_no_wrap(label.to_owned(), label_font.clone(), color);
+        let ink = g.mesh_bounds;
+        let pos = if ink.is_positive() { pos2(cell.center().x, label_cy) - ink.center().to_vec2() } else { pos2(cell.center().x, label_cy) - g.size() / 2.0 };
+        ui.painter().galley(pos, g, color);
+        resp.clicked()
+    };
+    if tab(ui, 0, icon::HOUSE, &labels[0], p == Page::Home) {
+        go_to = Some(Page::Home);
+    }
+    if tab(ui, 1, icon::COMPASS, &labels[1], matches!(p, Page::Explore | Page::Mood(_))) {
+        go_to = Some(Page::Explore);
+    }
+    if tab(ui, 2, icon::LIBRARY, &labels[2], matches!(p, Page::Library(_))) {
+        go_to = Some(Page::Library(LibTab::Playlists));
+    }
+    if tab(ui, 3, icon::USERS, &labels[3], p == Page::Jam) {
+        go_to = Some(Page::Jam);
+    }
     if let Some(page) = go_to {
         app.actions.push(Action::Go(page));
     }
