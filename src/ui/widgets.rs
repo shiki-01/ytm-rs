@@ -2222,7 +2222,10 @@ pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -
 }
 
 /// カードまたは曲の列の揃ったページ間をアニメーションする横スクローラーです。
-pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+/// `by_item` の棚 (曲の列グリッド) は、ページ単位ではなく列単位でページング
+/// します: 1回の操作で次の列の左端が領域の左端に揃い、はじきの滑走も
+/// 最も近い列境界に着地します。カードの棚は表示分ずつ進むページ単位のままです。
+pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, by_item: bool, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
     let anim_id = sid.with("anim");
     // ScrollArea はその id_salt をもう一度ハッシュします。同じ ID を読みます。そうしないと左クリックは
@@ -2240,7 +2243,10 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let viewport = ui.ctx().data(|d| d.get_temp::<f32>(viewport_id)).unwrap_or_else(|| ui.available_width());
     let step = item_width + gap;
     let visible = ((viewport + gap) / step).floor().max(1.0) as usize;
-    let starts = shelf_page_starts(count, visible);
+    // ページングの開始位置。`by_item` では全列が開始位置になる (1列ずつ進む)。
+    // ページ単位だと、開始位置が表示列数に依存して列の途中には止まれず、
+    // 1回の操作で複数列を飛ばしてしまうため。
+    let starts = shelf_page_starts(count, if by_item { 1 } else { visible });
     let last_start = *starts.last().unwrap();
     // 最後のページに、その最初のアイテムに正確に着地するのに十分な末尾の余地を与えます。
     let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
@@ -2288,7 +2294,13 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
                 held = Some((current - dx).clamp(0.0, max_scroll));
             }
             ShelfDrag::Coast(dx) => {
-                let c = (current - dx).clamp(0.0, max_scroll);
+                let mut c = (current - dx).clamp(0.0, max_scroll);
+                if by_item {
+                    // 列単位の棚は、滑走の着地も最も近い列境界に揃える。
+                    // 勢いのまま任意の位置に止まると、列の左端が領域の左端から
+                    // ずれた中途半端な位置で止まってしまうため。
+                    c = ((c / step).round() * step).clamp(0.0, max_scroll);
+                }
                 ui.ctx().animate_value_with_time(anim_id, current, 0.0);
                 coast = Some(c);
                 ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
@@ -2630,7 +2642,7 @@ mod shelf_touch_tests {
                         if s == 0 {
                             arrows = super::shelf_arrows(ui, id, more);
                         }
-                        super::h_scroll(ui, id, nudge, count, width, 10.0, |ui| {
+                        super::h_scroll(ui, id, nudge, count, width, 10.0, false, |ui| {
                             for i in 0..count {
                                 let (r, resp) = ui.allocate_exact_size(vec2(width, 150.0), egui::Sense::click());
                                 if i == 0 {
