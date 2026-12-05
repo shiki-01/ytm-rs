@@ -523,6 +523,30 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
     resp
 }
 
+/// `icon_button` を、呼び出し側が決めた `rect` の中心に描く版。flow レイアウトに
+/// 頼らず、グリフ (実寸の ink で中央合わせされる) をセル中心へ確実に置きたい列
+/// (transport 列など) で使う。見た目と hover / press の振る舞いは `icon_button` と同じ。
+pub fn icon_button_in(ui: &mut Ui, rect: Rect, glyph: char, size: f32, name: &str, active: bool) -> Response {
+    let resp = named(ui.interact(rect, ui.scope_id().with(("icon-button-in", name)), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let c = &crate::preset::active().app.controls;
+    let d = size + 16.0;
+    if h > 0.0 {
+        ui.painter().circle_filled(rect.center(), d / 2.0, theme::glass(0.10 * h));
+        if c.ghost_outline.max(c.hover_border) > 0.0 {
+            ui.painter().circle_stroke(rect.center(), d / 2.0, egui::Stroke::new(1.0, theme::glass(c.ghost_outline.max(c.hover_border) * h)));
+        }
+    }
+    if c.press_fill > 0.0 && resp.is_pointer_button_down_on() {
+        ui.painter().circle_filled(rect.center(), d / 2.0, theme::glass(c.press_fill));
+    }
+    focus_ring(ui, &resp, rect, d / 2.0);
+    let color = if active { theme::text() } else { theme::lerp_color(theme::with_alpha(theme::text_dim(), c.idle_alpha.clamp(0.5, 1.0)), theme::text(), h) };
+    let press = if resp.is_pointer_button_down_on() { c.press_scale } else { 1.0 + (c.hover_scale - 1.0) * h };
+    icon_at(ui, rect.center(), glyph, size * press, color);
+    resp
+}
+
 /// その中央を中心に回されたフォントアイコンです。
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);

@@ -4,7 +4,7 @@
 //! (Home/Explore/Library/Jam) — 狭いウィンドウにおける `sidebar` の代替で、
 //! それとは排他的である。そのすぐ上では、`player_bar` が狭いウィンドウで早い段階で
 //! `narrow_player_row` へ分岐する (タイトル / アーティストのテキスト、前へ /
-//! 再生 / 次へ、および音量アイコンとその popup slider 用の `narrow_volume_button`)。
+//! 再生 / 次へ。音量コントロールはスマートフォン表示には置かない)。
 //! その広いウィンドウ向けの本体 (カバーのサムネイル、scrubber、`compact_vol` の hover popup
 //! 音量コントロール) はそこでは決して実行されない。`top_bar` は header 行 (検索フィールド、
 //! 狭いウィンドウではアカウントアイコンの代わりの `settings_button`) を描く。
@@ -1791,23 +1791,21 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 
 /// 狭いウィンドウにおける player bar の行: 左にカバー、タイトル、アーティスト、
 /// 右に前へ / 再生・一時停止 / 次へ。それぞれ 44×44pt の tap target (Apple の HIG
-/// の最小値) で、その前に小さな音量ボタン。その他、広い bar がそこにも持つもの — shuffle、
+/// の最小値)。その他、広い bar がそこにも持つもの — shuffle、
 /// repeat、dislike、速度 / 出力ボタン、時刻 — はすべて再生中画面へ移動する: bar の他の場所を tap するか、上へ
-/// swipe して開く (これは実行される前に、上で既に接続されている)。音量もここに残る。
-/// それに加えて、それは
-/// 音量を少し調整するためだけに再生中画面を開く価値がある唯一のコントロールである。
+/// swipe して開く (これは実行される前に、上で既に接続されている)。
+/// 音量コントロールはスマートフォン表示では置かない (アプリ内音量の値と設定画面側の
+/// 音量 / ブースト設定はそのまま残る)。
 fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate::model::Track>, playing: bool) {
     let cy = row.center().y;
     // size + 16 (`icon_button` 自身の halo) で tap target が正確にこれになる。
     const TAP: f32 = 44.0;
     const ICON: f32 = TAP - 16.0;
     const GAP: f32 = 2.0;
-    const VOL_TAP: f32 = 36.0;
     let next_cx = row.right() - TAP / 2.0;
     let play_cx = next_cx - TAP - GAP;
     let prev_cx = play_cx - TAP - GAP;
-    let vol_cx = prev_cx - TAP / 2.0 - GAP - VOL_TAP / 2.0;
-    let cluster_left = vol_cx - VOL_TAP / 2.0;
+    let cluster_left = prev_cx - TAP / 2.0;
     let tap = |ui: &mut Ui, cx: f32, glyph: char, name: &str| -> bool {
         let r = Rect::from_center_size(pos2(cx, cy), Vec2::splat(TAP));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
@@ -1823,7 +1821,6 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     if tap(ui, next_cx, icon::SKIP_FORWARD, crate::tr!("ui-next")) {
         app.next();
     }
-    narrow_volume_button(app, ui, pos2(vol_cx, cy), VOL_TAP);
     let Some(t) = track else { return };
     let art_side = row.height().clamp(32.0, 44.0);
     let art = Rect::from_center_size(pos2(row.left() + art_side / 2.0, cy), Vec2::splat(art_side));
@@ -1836,42 +1833,6 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     let resp = ui.interact(song_area, ui.scope_id().with("np-song-narrow"), Sense::click());
     if resp.clicked() {
         app.actions.push(Action::OpenNowPlaying(true));
-    }
-}
-
-/// tap でその上に小さな slider popup を開く、touch サイズの mute アイコン。`center` を中心とする — 狭い player 行自身の
-/// 狭い player 行自身の音量コントロール (`narrow_player_row`)。以前は全くなかった: 広い bar の
-/// hover で現れる popup (`compact_vol`、`player_bar` 内) はここからは決して到達しない。この関数は
-/// 狭いウィンドウではその関数の代わりに実行され、
-/// 代わりに実行され、その中ではないためである。
-fn narrow_volume_button(app: &mut App, ui: &mut Ui, center: Pos2, tap: f32) {
-    let vol = app.audio.volume();
-    let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
-    let r = Rect::from_center_size(center, Vec2::splat(tap));
-    // `icon_button` ではない: その円は hover の場合にのみ表示される (`h > 0`) が、touch では決して
-    // 起こらない — スマートフォンでは visible な affordance が全くなく、
-    // bar 上で idle な他のものと同じ淡い色の裸の glyph だけが残った。代わりに
-    // 常時表示の淡い円を使う。top bar 自身の compact なアイコンボタンが
-    // 全く同じ理由で既に使っているものと同じである。
-    let vresp = named(ui.interact(r, ui.scope_id().with("narrow-vol"), Sense::click()), crate::tr!("ui-volume")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    ui.painter().circle_filled(r.center(), tap / 2.0, theme::glass(0.08));
-    icon_at(ui, r.center(), vglyph, tap - 16.0, theme::text_dim());
-    let pop_id = ui.scope_id().with("narrow-vol-pop");
-    let was_open = ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false));
-    // 他の場所を tap すると再び閉じる。touch では hover-out がないのと同様である。
-    let outside = ui.ctx().input(|i| i.pointer.any_click()) && ui.ctx().input(|i| i.pointer.interact_pos()).is_some_and(|p| !r.expand(60.0).contains(p));
-    let open = if vresp.clicked() { !was_open } else { was_open && !outside };
-    ui.data_mut(|d| d.insert_temp(pop_id, open));
-    let a = theme::anim_bool(ui.ctx(), pop_id.with("a"), open, 0.12);
-    if a > 0.0 {
-        let pop = Rect::from_center_size(pos2(center.x, r.top() - 30.0), vec2(140.0, 40.0));
-        egui::Area::new(pop_id).order(egui::Order::Foreground).fixed_pos(pop.min).interactable(open).show(ui.ctx(), |ui| {
-            ui.set_opacity(a);
-            let (rr, _) = ui.allocate_exact_size(pop.size(), Sense::hover());
-            ui.painter().rect_filled(rr, 20.0, theme::menu_fill_solid());
-            ui.painter().rect_stroke(rr, 20.0, egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
-            volume_slider(app, ui, Rect::from_center_size(rr.center(), vec2(rr.width() - 32.0, 20.0)), "narrow-vol");
-        });
     }
 }
 
@@ -2580,8 +2541,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     icon_at(ui, vi.center(), vglyph, 18.0, if mresp.hovered() { theme::text() } else { theme::text_dim() });
     if compact_vol {
         // この関数全体は広いウィンドウでのみ実行される (`player_bar` は狭いウィンドウでは
-        // 早い段階で `narrow_player_row` へ入り、それには独自の音量
-        // ボタン — `narrow_volume_button` — が代わりにある) ため、この popup は
+        // 早い段階で `narrow_player_row` へ入り、そちらには音量ボタン自体を置かない)
+        // ため、この popup は
         // 既に持っていた hover だけを必要とする: ここで設計すべき touch のケースはない。
         let pop_id = ui.scope_id().with("vol-pop");
         let pop = Rect::from_center_size(pos2(vi.center().x, full.top() - 30.0), vec2(140.0, 40.0));

@@ -1456,7 +1456,16 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 
     // volume: pointer の下で内側へ広がる細い bar。外側の端は
-    // 固定され、下から満たされる。
+    // 固定され、下から満たされる。スマートフォン表示では音量コントロールを置かない。
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    if !phone {
+        cover_volume(app, ui, &ctx, bar, vol_id, vol_x, mute_at, s);
+    }
+}
+
+/// `cover_player` の音量 bar とその下の mute (デスクトップ表示のみ)。
+#[allow(clippy::too_many_arguments)]
+fn cover_volume(app: &mut App, ui: &mut Ui, ctx: &egui::Context, bar: Rect, vol_id: egui::Id, vol_x: f32, mute_at: egui::Pos2, s: f32) {
     let vol = app.audio.volume();
     let vresp = ui.interact(bar, vol_id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     vresp.widget_info(|| egui::WidgetInfo::slider(true, vol as f64, crate::tr!("ui-volume")));
@@ -1895,41 +1904,64 @@ fn up_next_bar(app: &mut App, ui: &mut Ui, r: Rect) {
 /// Shuffle、previous、play/pause、next、repeat: [`cover_player`] の row とは異なり常に描画する
 /// (そちらは hover-only で、touch screen では決して hover しない)。
 fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 14.0;
-        if widgets::icon_button(ui, icon::SHUFFLE, 18.0, crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
-            app.toggle_shuffle();
-        }
-        if widgets::icon_button(ui, icon::SKIP_BACK, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-previous"), false).clicked() {
-            app.prev();
-        }
-        let playing = app.playing() || app.buffering;
-        let play = if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
-        let play_glyph = if playing { icon::PAUSE } else { icon::PLAY };
-        if phone {
-            // スマートフォン向け (Figma 指定): 白固定の円 (直径 46) に濃色のグリフ。
-            let (rect, resp) = ui.allocate_exact_size(vec2(60.0, 46.0), Sense::click());
-            let resp = named(resp, play).on_hover_text(play).on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.painter().circle_filled(rect.center(), 23.0, Color32::WHITE);
-            widgets::icon_at(ui, rect.center(), play_glyph, 30.0, Color32::from_gray(12));
-            if resp.clicked() {
-                app.actions.push(Action::TogglePlay);
+    // flow レイアウトには頼らない: 帯の矩形内に各セルを実幅で並べ、グリフをセル中心に
+    // 置く。`ui.horizontal` 任せだと小さいセルが帯の中で上下にずれ、グリフが揃わないため。
+    // セル幅は icon_button のセル (グリフ + 16) と再生セルの幅で、間隔は 14。
+    let band = ui.max_rect();
+    let gap = 14.0;
+    let side = if phone { 35.0 } else { 38.0 };
+    let play_w = if phone { 60.0 } else { 46.0 };
+    let widths = [34.0, side, play_w, side, 34.0];
+    let total: f32 = widths.iter().sum::<f32>() + gap * 4.0;
+    let mut x = band.center().x - total / 2.0;
+    let mut cell = |w: f32| {
+        let r = Rect::from_min_max(pos2(x, band.top()), pos2(x + w, band.bottom()));
+        x += w + gap;
+        r
+    };
+    if widgets::icon_button_in(ui, cell(widths[0]), icon::SHUFFLE, 18.0, crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
+        app.toggle_shuffle();
+    }
+    if widgets::icon_button_in(ui, cell(widths[1]), icon::SKIP_BACK, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-previous"), false).clicked() {
+        app.prev();
+    }
+    let playing = app.playing() || app.buffering;
+    let play = if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
+    let play_rect = cell(widths[2]);
+    if phone {
+        // スマートフォン向け (Figma 指定): 白固定の円 (直径 46) を塗り、グリフは
+        // フォントではなく図形で濃色に描く (円をくり抜いた見た目にする)。
+        let resp = named(ui.interact(play_rect, ui.scope_id().with("np-play-phone"), Sense::click()), play).on_hover_text(play).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let center = play_rect.center();
+        ui.painter().circle_filled(center, 23.0, Color32::WHITE);
+        let ink = Color32::from_gray(12);
+        if playing {
+            // 一時停止: 塗りの2本バー。
+            for dx in [-5.5, 5.5] {
+                ui.painter().rect_filled(Rect::from_center_size(center + vec2(dx, 0.0), vec2(7.0, 20.0)), 2.0, ink);
             }
-        } else if widgets::icon_button(ui, play_glyph, 30.0, play, true).clicked() {
+        } else {
+            // 再生: 塗りの三角。重心が円の中心に来るよう頂点を置く。
+            let tri = vec![center + vec2(-6.0, -10.0), center + vec2(-6.0, 10.0), center + vec2(11.0, 0.0)];
+            ui.painter().add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
+        }
+        if resp.clicked() {
             app.actions.push(Action::TogglePlay);
         }
-        if widgets::icon_button(ui, icon::SKIP_FORWARD, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-next"), false).clicked() {
-            app.next();
-        }
-        let (rep_glyph, rep_on) = match app.queue.repeat {
-            super::Repeat::Off => (icon::REPEAT, false),
-            super::Repeat::All => (icon::REPEAT, true),
-            super::Repeat::One => (icon::REPEAT_1, true),
-        };
-        if widgets::icon_button(ui, rep_glyph, 18.0, crate::tr!("ui-repeat"), rep_on).clicked() {
-            app.queue.repeat = app.queue.repeat.next();
-        }
-    });
+    } else if widgets::icon_button_in(ui, play_rect, if playing { icon::PAUSE } else { icon::PLAY }, 30.0, play, true).clicked() {
+        app.actions.push(Action::TogglePlay);
+    }
+    if widgets::icon_button_in(ui, cell(widths[3]), icon::SKIP_FORWARD, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-next"), false).clicked() {
+        app.next();
+    }
+    let (rep_glyph, rep_on) = match app.queue.repeat {
+        super::Repeat::Off => (icon::REPEAT, false),
+        super::Repeat::All => (icon::REPEAT, true),
+        super::Repeat::One => (icon::REPEAT_1, true),
+    };
+    if widgets::icon_button_in(ui, cell(widths[4]), rep_glyph, 18.0, crate::tr!("ui-repeat"), rep_on).clicked() {
+        app.queue.repeat = app.queue.repeat.next();
+    }
 }
 
 /// header の中央にある Song / Video の切り替え。YouTube Music 自体の apps と同様。
@@ -2266,14 +2298,18 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     if icon_button(&mut left, icon::SKIP_FORWARD, 20.0, crate::tr!("ui-next"), false).clicked() {
         app.next();
     }
-    let vol = app.audio.volume();
-    let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
-    if icon_button(&mut left, vglyph, 19.0, if vol > 0.0 { crate::tr!("ui-mute") } else { crate::tr!("ui-unmute") }, false).clicked() {
-        super::mini::toggle_mute(app, &left);
+    // 音量ボタンと slider はデスクトップ表示のみ (スマートフォン表示では置かない)。
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    if !phone {
+        let vol = app.audio.volume();
+        let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
+        if icon_button(&mut left, vglyph, 19.0, if vol > 0.0 { crate::tr!("ui-mute") } else { crate::tr!("ui-unmute") }, false).clicked() {
+            super::mini::toggle_mute(app, &left);
+        }
+        let (slider, _) = left.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
+        super::shell::volume_slider(app, &mut left, slider, "video-full-vol");
+        left.add_space(14.0);
     }
-    let (slider, _) = left.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
-    super::shell::volume_slider(app, &mut left, slider, "video-full-vol");
-    left.add_space(14.0);
     if total > 0.0 {
         let g = widgets::time_galley(&left, &super::fmt_running(pos, total, app.time_left), theme::regular(13.5), Color32::WHITE);
         // 最も広くなる場合 (残り時間すべて) の余地を確保し、2回目の click が
