@@ -38,7 +38,12 @@ pub fn layer() -> egui::LayerId {
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // spring の overshoot はここには向かない。行き過ぎると下部に隙間が残る。
     let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
+    // シートの下ドラッグへの追従目標。ドラッグ処理 (Area 内、body の後) が data に
+    // 残し、ここで読み取ってシート位置へ足す。
+    let drag_target_id = egui::Id::unique("np-drag-target");
     if t <= 0.001 {
+        // 閉じ切ったらドラッグ追従の状態を初期化する。
+        ctx.data_mut(|d| d.insert_temp(drag_target_id, 0.0));
         // 閉じている場合: decode するものはない。開いたときに音楽の位置から再開する。
         app.drop_cover_clip(now);
         if app.video.take().is_some() {
@@ -51,11 +56,20 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // 自分の layer を同じ Order 内の最前面へ持ってくる。settings sheet も
     // `move_to_top` を使うため、描画順だけでは上下関係が崩れることがある。
     ctx.move_to_top(layer());
+    // 追従量そのもの: ドラッグ中は目標へ即座に追いつき、閾値未満で離した場合は
+    // 0 へ滑らかに戻る。ドラッグで閉じる場合は解放位置を保持したまま開閉
+    // アニメーション (t) 側へ引き継ぎ、シートが跳ね上がらないようにする。
+    let drag_target = ctx.data(|d| d.get_temp::<f32>(drag_target_id)).unwrap_or(0.0);
+    let follow = if app.np_open {
+        ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), drag_target, if drag_target > 0.0 { 0.0 } else { 0.22 })
+    } else {
+        drag_target
+    };
     let screen = ctx.viewport_rect();
     // window と同じ大きさの sheet が1枚、下端から上がってくる。player bar は
     // それより上に残る (自前の layer で、この layer より上) ため、bar の後ろを滑り上がり、
     // floating bar の周囲では全体が見える。
-    let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
+    let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t) + follow));
     // sheet が上がり切った後の content の位置: bar より上で、sheet とともに
     // 移動する — ただし狭い window では例外で、その上には何も覗かない (bar 自体の
     // layer の仕掛けは広い window 専用で、`App::shows_nav_tabs` の狭い window 向け
@@ -84,7 +98,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 super::shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen), band, Color32::TRANSPARENT, theme::shade(0.3));
             }
             // input を飲み込み、下の page が反応しないようにする。
-            let sheet_id = ui.allocate_rect(shown, Sense::click_and_drag()).id;
+            let sheet_resp = ui.allocate_rect(shown, Sense::click_and_drag());
+            let sheet_id = sheet_resp.id;
             if let Some(video) = &video_only {
                 video_fullscreen(app, ui, rect, video, now);
                 return;
@@ -122,8 +137,48 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // スマートフォンのドロワー (歌詞 / 次の曲 / コメント) が開いている間は除く:
             // ドロワー上での下 swipe はドロワー側の操作であり、プレイヤー自体は閉じない。
             let phone_drawer_open = look.now_playing.lyrics_sheet && app.np_tab != NpTab::Art && (super::shell::sidebar_narrow(ctx) || cfg!(target_os = "ios"));
+            // シート自体の下ドラッグへの追従: 背景の受け皿がドラッグを取った場合
+            // だけを対象とするため、seek line や lyrics 等が取ったドラッグには
+            // 反応しない。原点と追従目標は data に保持し、シート位置への反映は
+            // 次 frame の `overlay` 冒頭で行う。解放時の判定が終わるまで原点を
+            // 残し、その間は bar_swipe のスワイプ判定を止める (速いドラッグが
+            // 閾値未満でも swipe 側の緩い条件で閉じてしまわないように)。
+            let drag_origin_id = egui::Id::unique("np-drag-origin");
             if t >= 1.0 && !phone_drawer_open {
+                if sheet_resp.drag_started() {
+                    if let Some(p) = sheet_resp.interact_pointer_pos() {
+                        ctx.data_mut(|d| d.insert_temp(drag_origin_id, p.y));
+                    }
+                }
+                if sheet_resp.dragged() {
+                    if let (Some(y0), Some(p)) = (ctx.data(|d| d.get_temp::<f32>(drag_origin_id)), sheet_resp.interact_pointer_pos()) {
+                        let target = (p.y - y0).max(0.0);
+                        ctx.data_mut(|d| d.insert_temp(drag_target_id, target));
+                    }
+                }
+            }
+            let drag_session = ctx.data(|d| d.get_temp::<f32>(drag_origin_id)).is_some();
+            if t >= 1.0 && !phone_drawer_open && !drag_session {
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
+            }
+            if sheet_resp.drag_stopped() {
+                // 解放時の判定: 一定量を超えているか、下方向のフリックなら閉じる。
+                // それ以外は追従目標を 0 に戻し、シートは元の位置へ戻る。
+                let dy = ctx.data(|d| d.get_temp::<f32>(drag_target_id)).unwrap_or(0.0);
+                let vy = ctx.input(|i| i.pointer.velocity().y);
+                let close = dy > 120.0 || (vy >= 700.0 && dy >= 24.0);
+                if close {
+                    app.actions.push(Action::OpenNowPlaying(false));
+                }
+                ctx.data_mut(|d| {
+                    d.remove::<f32>(drag_origin_id);
+                    // 閉じる場合は目標を解放位置のまま残す: 追従量は開閉
+                    // アニメーションへ引き継がれ、閉じ切った時点で初期化される。
+                    // 戻る場合は 0 にし、シートは元の位置へ滑らかに戻る。
+                    if !close {
+                        d.insert_temp(drag_target_id, 0.0);
+                    }
+                });
             }
         });
 }
@@ -733,12 +788,26 @@ fn corner_cutout(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, co
 fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
     let open = app.np_tab != NpTab::Art;
     let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
+    // 下ドラッグへの追従目標。ドラッグ処理 (Area 内) が data に残し、ここで
+    // 読み取って slide へ足す。
+    let drag_target_id = egui::Id::unique("lyrics-drawer-drag-target");
     if e <= 0.001 {
+        // 閉じ切ったらドラッグ追従の状態を初期化する。
+        ctx.data_mut(|d| d.insert_temp(drag_target_id, 0.0));
         return;
     }
     let _ = content;
     let track = app.current().cloned();
-    let slide = (1.0 - theme::ease_out(e)) * sheet.height();
+    // ドラッグ中は目標へ即座に追いつき、閾値未満で離した場合は 0 へ滑らかに
+    // 戻る。ドラッグで閉じる場合は解放位置を保持したまま開閉アニメーション
+    // (e) 側へ引き継ぐ。
+    let drag_target = ctx.data(|d| d.get_temp::<f32>(drag_target_id)).unwrap_or(0.0);
+    let follow = if open {
+        ctx.animate_value_with_time(egui::Id::unique("lyrics-drawer-drag-follow"), drag_target, if drag_target > 0.0 { 0.0 } else { 0.22 })
+    } else {
+        drag_target
+    };
+    let slide = (1.0 - theme::ease_out(e)) * sheet.height() + follow;
     let top = sheet.top() + slide;
     let bg = app.look().solid();
     ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lyrics-drawer")));
@@ -822,51 +891,61 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         // ドラッグハンドル (ドロワー上端 +16)。
         let handle = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 18.0), vec2(36.0, 4.0));
         ui.painter().rect_filled(handle, 2.0, theme::glass(0.35));
-        // ハンドルの帯 (ドロワー上端から 44px、全幅) のクリック、または下方向の
-        // ドラッグでドロワーだけを閉じる (プレイヤー自体は閉じない)。帯はタブ列
-        // (上端 +55) と重ならず、歌詞本文のスクロールとも競合しない。
-        // ドラッグ量は、解放フレームでは得られないことがある pointer の
-        // press_origin に頼らず、開始時の y を自前で保持して測る。閾値を超えた
-        // 時点で即座に閉じる (解放を待たない)。
+        // ハンドルの帯 (ドロワー上端から 44px、全幅) と、ヘッダー周辺など個別の
+        // widget がない場所 (受け皿が拾うドラッグ) は、下方向のドラッグで
+        // ドロワー自体が指に追従する。帯はタブ列 (上端 +55) と重ならず、歌詞
+        // 本文のスクロールとも競合しない (本文のドラッグは karaoke 側の
+        // interact が優先され、受け皿には来ない)。原点と追従目標は両者で共有し、
+        // data に保持する。反映は次 frame の `lyrics_drawer` 冒頭で行う。
+        // 解放時の判定: 一定量を超えているか、下方向のフリックならドロワー
+        // だけを閉じる (プレイヤー自体は閉じない)。それ以外は追従目標を 0 に
+        // 戻し、ドロワーは元の位置へ滑らかに戻る。帯のクリック (タップ) での
+        // 閉じる動作は従来どおり。
+        let drag_origin_id = egui::Id::unique("lyrics-drawer-drag-origin");
+        let drag_target_id = egui::Id::unique("lyrics-drawer-drag-target");
+        let follow_drag = |ui: &Ui, resp: &egui::Response| {
+            if e < 0.999 {
+                return;
+            }
+            if resp.drag_started() {
+                if let Some(p) = resp.interact_pointer_pos() {
+                    ui.ctx().data_mut(|d| d.insert_temp(drag_origin_id, p.y));
+                }
+            }
+            if resp.dragged() {
+                if let (Some(y0), Some(p)) = (ui.ctx().data(|d| d.get_temp::<f32>(drag_origin_id)), resp.interact_pointer_pos()) {
+                    ui.ctx().data_mut(|d| d.insert_temp(drag_target_id, (p.y - y0).max(0.0)));
+                }
+            }
+        };
+        let settle_drag = |app: &mut App, ui: &Ui| {
+            let dy = ui.ctx().data(|d| d.get_temp::<f32>(drag_target_id)).unwrap_or(0.0);
+            let vy = ui.ctx().input(|i| i.pointer.velocity().y);
+            let close = dy > 96.0 || (vy >= 700.0 && dy >= 20.0);
+            if close {
+                app.np_tab = NpTab::Art;
+            }
+            ui.ctx().data_mut(|d| {
+                d.remove::<f32>(drag_origin_id);
+                // 閉じる場合は目標を解放位置のまま残し、追従量を開閉
+                // アニメーションへ引き継ぐ。戻る場合は 0 にする。
+                if !close {
+                    d.insert_temp(drag_target_id, 0.0);
+                }
+            });
+        };
         let band = Rect::from_min_max(pos2(drawer.left(), drawer.top()), pos2(drawer.right(), drawer.top() + 44.0));
         let band_resp = ui.interact(band, ui.scope_id().with("drawer-band"), Sense::click_and_drag());
-        let band_origin = ui.scope_id().with("drawer-band-origin");
-        if band_resp.drag_started() {
-            if let Some(p) = band_resp.interact_pointer_pos() {
-                ui.ctx().data_mut(|d| d.insert_temp(band_origin, p.y));
-            }
-        }
-        let band_dy = match (ui.ctx().data(|d| d.get_temp::<f32>(band_origin)), band_resp.interact_pointer_pos()) {
-            (Some(y0), Some(p)) => p.y - y0,
-            _ => 0.0,
-        };
-        if band_resp.clicked() || (band_resp.dragged() && band_dy > 28.0) {
+        follow_drag(ui, &band_resp);
+        if band_resp.clicked() {
             app.np_tab = NpTab::Art;
-            ui.ctx().data_mut(|d| d.remove::<f32>(band_origin));
         }
         if band_resp.drag_stopped() {
-            ui.ctx().data_mut(|d| d.remove::<f32>(band_origin));
+            settle_drag(app, ui);
         }
-        // ドロワーのヘッダー周辺など、個別の widget がない場所での下方向ドラッグでも
-        // ドロワーだけを閉じる (受け皿が拾うドラッグ)。こちらも原点は自前で
-        // 保持する。歌詞本体のドラッグは karaoke 側の interact が優先されるため、
-        // ここには来ない。
-        let sink_origin = ui.scope_id().with("drawer-sink-origin");
-        if sink.drag_started() {
-            if let Some(p) = sink.interact_pointer_pos() {
-                ui.ctx().data_mut(|d| d.insert_temp(sink_origin, p.y));
-            }
-        }
-        let sink_dy = match (ui.ctx().data(|d| d.get_temp::<f32>(sink_origin)), sink.interact_pointer_pos()) {
-            (Some(y0), Some(p)) => p.y - y0,
-            _ => 0.0,
-        };
-        if sink.dragged() && sink_dy > 40.0 {
-            app.np_tab = NpTab::Art;
-            ui.ctx().data_mut(|d| d.remove::<f32>(sink_origin));
-        }
+        follow_drag(ui, &sink);
         if sink.drag_stopped() {
-            ui.ctx().data_mut(|d| d.remove::<f32>(sink_origin));
+            settle_drag(app, ui);
         }
         // タブ列 (閉じるボタン付き)。
         let tabs = Rect::from_min_size(pos2(drawer.left(), drawer.top() + 55.0), vec2(drawer.width(), 38.0));
