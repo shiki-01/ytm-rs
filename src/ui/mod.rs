@@ -2490,13 +2490,22 @@ impl eframe::App for App {
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             layout::overlay(self, &ctx, now);
-        } else if self.cover_clip.is_some() || self.video.is_some() {
-            // Now playing は閉じられ、その自身の cleanup は描画されている間のみ動作する。
-            self.drop_cover_clip(now);
-            self.video = None;
-            self.video_frame = None;
-            self.glow = None;
-            self.restore_art();
+        } else {
+            // 閉じ切った状態では overlay は呼ばれないため、ドラッグ追従の残留
+            // 状態はここで初期化する。overlay 内の初期化 (t <= 0.001) は、
+            // overlay が np > 0.001 の間しか呼ばれないため到達しなかった。
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique("np-drag-target"), 0.0);
+                d.remove::<f32>(egui::Id::unique("np-drag-origin"));
+            });
+            if self.cover_clip.is_some() || self.video.is_some() {
+                // Now playing は閉じられ、その自身の cleanup は描画されている間のみ動作する。
+                self.drop_cover_clip(now);
+                self.video = None;
+                self.video_frame = None;
+                self.glow = None;
+                self.restore_art();
+            }
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
