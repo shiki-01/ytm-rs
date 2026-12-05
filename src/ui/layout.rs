@@ -713,7 +713,7 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
 /// 角丸の切り取り部分 (隅の正方形から四分円を除いた領域) を塗る図形。
 /// `center` は四分円の中心、`from_deg` から `to_deg` は円弧の角度範囲、
 /// `corner` は正方形の角。円弧は16分割で滑らかにする。
-fn corner_cutout(center: Pos2, radius: f32, from_deg: f32, to_deg: f32, corner: Pos2, color: Color32) -> egui::Shape {
+fn corner_cutout(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, corner: egui::Pos2, color: Color32) -> egui::Shape {
     let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
     mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv: egui::epaint::WHITE_UV, color });
     let steps = 16usize;
