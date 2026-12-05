@@ -1,13 +1,13 @@
-//! App chrome: background, sidebar, top bar, player bar, queue drawer, toasts.
+//! アプリの chrome: 背景、sidebar、top bar、player bar、queue drawer、toast。
 //!
-//! Narrow/iOS layout, bottom to top: `bottom_tab_bar` draws the 4-icon row at the
-//! very bottom (Home/Explore/Library/Jam) — the narrow-window replacement for
-//! `sidebar`, mutually exclusive with it. Right above it, `player_bar` branches
-//! early into `narrow_player_row` on a narrow window (title/artist text, prev/
-//! play/next, and `narrow_volume_button` for the volume icon + its popup slider);
-//! its wide-window body (cover thumbnail, scrubber, `compact_vol`'s hover-popup
-//! volume control) never runs there. `top_bar` draws the header row (search field,
-//! `settings_button` in place of the account icon on a narrow window).
+//! 狭い画面 / iOS のレイアウトを下から上へ: `bottom_tab_bar` は最下部に 4 アイコンの行を描く
+//! (Home/Explore/Library/Jam) — 狭いウィンドウにおける `sidebar` の代替で、
+//! それとは排他的である。そのすぐ上では、`player_bar` が狭いウィンドウで早い段階で
+//! `narrow_player_row` へ分岐する (タイトル / アーティストのテキスト、前へ /
+//! 再生 / 次へ、および音量アイコンとその popup slider 用の `narrow_volume_button`)。
+//! その広いウィンドウ向けの本体 (カバーのサムネイル、scrubber、`compact_vol` の hover popup
+//! 音量コントロール) はそこでは決して実行されない。`top_bar` は header 行 (検索フィールド、
+//! 狭いウィンドウではアカウントアイコンの代わりの `settings_button`) を描く。
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -20,34 +20,34 @@ use crate::model::{Card, Target};
 use crate::shader::Params;
 use crate::theme::{self, icon};
 
-// ------------------------------------------------------------------ background
+// ------------------------------------------------------------------ 背景
 
-/// Vertical gradient (top colour → bottom colour) over `rect`.
+/// `rect` 上の縦方向 gradient (上の色 → 下の色)。
 use egui::lerp;
 
 pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
     gradient(painter, rect, [top, top, bottom, bottom]);
 }
 
-/// A darkening over a picture drawn by `widgets::paint_remote`: black at alpha `top` down to
-/// where `ys` starts, fading to `bottom` where it ends, and `bottom` on down. It's drawn in
-/// one piece the way the picture was (corners rounded by `cr`, or a squircle of `radius`), so
-/// it covers it edge to edge and can't begin or end partway down in a line.
+/// `widgets::paint_remote` で描かれた画像の上に重ねる暗転: alpha `top` の黒から
+/// `ys` が始まる位置まで、終わる位置で `bottom` へ fade し、それより下は `bottom`。画像が描かれたのと
+/// 同じ形で一体として描かれる (`cr` で角を丸めるか、`radius` の squircle) ため、
+/// 端から端まで覆い、行の途中で始まったり終わったりすることはない。
 pub fn picture_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, ys: egui::Rangef, top: f32, bottom: f32) {
     let (low, high) = (top.min(bottom).clamp(0.0, 1.0), top.max(bottom).clamp(0.0, 1.0));
     if high <= 0.0 {
         return;
     }
     let squircle = crate::preset::active().app.squircle && radius >= 6.0 && cr == egui::CornerRadius::same(cr.nw);
-    // Where the picture really is: a filled rect goes on whole pixels.
+    // 画像が実際に存在する場所: 塗りつぶした rect はピクセル単位に収まる。
     let shape = if squircle { rect } else { egui::emath::GuiRounding::round_to_pixels(rect, painter.ctx().pixels_per_point()) };
     let v = |y: f32| {
         let s = (y - ys.min) / ys.span().max(1.0);
         0.25 + 0.5 * if top > bottom { s } else { 1.0 - s }
     };
-    // `high` times a ramp the GPU stretches over `ys` and holds past its ends, so it's exact
-    // on any mesh: down the ramp's right column it goes from white to clear, down its left it
-    // stays white, and across it the fade's low end comes out at `low / high`.
+    // GPU が `ys` 全体に引き伸ばし、その端より先でも保持する ramp の `high` 倍。したがってどの
+    // mesh でも正確である: ramp の右列に沿って白から透明へ進み、左列に沿っては
+    // 白のままで、その横方向では fade の下端が `low / high` になる。
     let u = 0.75 - 0.5 * low / high;
     let ramp = ramp_texture(painter.ctx());
     let uv = Rect::from_x_y_ranges(u..=u, v(shape.top())..=v(shape.bottom()));
@@ -58,7 +58,7 @@ pub fn picture_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius,
     }
 }
 
-/// White, except its bottom right texel clear, for `picture_wash`.
+/// `picture_wash` 用に、白。ただし右下の texel は透明。
 fn ramp_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::unique("picture-wash-ramp");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
@@ -69,12 +69,12 @@ fn ramp_texture(ctx: &egui::Context) -> egui::TextureHandle {
     t
 }
 
-/// Horizontal gradient (left colour → right colour) over `rect`.
+/// `rect` 上の横方向 gradient (左の色 → 右の色)。
 pub fn hgradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
     gradient(painter, rect, [left, right, left, right]);
 }
 
-/// Corner colours: left top, right top, left bottom, right bottom.
+/// 角の色: 左上、右上、左下、右下。
 fn gradient(painter: &egui::Painter, rect: Rect, c: [Color32; 4]) {
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.left_top(), c[0]);
@@ -86,11 +86,11 @@ fn gradient(painter: &egui::Painter, rect: Rect, c: [Color32; 4]) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// The background mode browse pages use: the theme's own choice, else whatever now
-/// playing uses.
+/// browse ページが使う背景モード: theme 自身の選択、なければ現在
+/// 再生中のものが使うもの。
 fn page_mode(look: &crate::preset::Preset) -> crate::preset::BgMode {
     use crate::preset::{BgMode, PageBg};
-    // A theme file's background is the page. A flat colour returns before this.
+    // theme ファイルの背景がページである。単色はこれより前に返る。
     if theme::file_background().is_some() {
         return BgMode::Solid;
     }
@@ -102,27 +102,27 @@ fn page_mode(look: &crate::preset::Preset) -> crate::preset::BgMode {
     }
 }
 
-/// Whether the pages' background moves while music plays (static themes need no frames).
+/// 音楽の再生中にページの背景が動くかどうか (静的な theme は frame を必要としない)。
 pub fn pages_bg_moves(look: &crate::preset::Preset) -> bool {
     use crate::preset::BgMode;
     let b = &look.background;
     matches!(page_mode(look), BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0 && b.intensity > 0.0
 }
 
-/// Range and step of Settings › Appearance › Background speed and brightness, as
-/// multiples of the theme's own (1: the theme's).
+/// 設定 › 外観 › 背景の速度と明るさの範囲と step。theme 自身に対する倍率として
+/// 表す (1: theme のもの)。
 pub const BG_SPEED: (f32, f32, f32) = (0.25, 3.0, 0.25);
 pub const BG_BRIGHTNESS: (f32, f32, f32) = (0.5, 2.0, 0.1);
 
-/// A saved factor: the theme's own (1) unless one in range was saved, on its steps so
-/// stepping can come back to exactly 100%.
+/// 保存された係数: 範囲内の値が保存されていなければ theme 自身のもの (1)。その step 上にあるため
+/// step 移動で正確に 100% に戻れる。
 pub fn load_factor(saved: Option<String>, (min, max, step): (f32, f32, f32)) -> f32 {
     let v = saved.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0);
     (((v / step).round() * step * 100.0).round() / 100.0).clamp(min, max)
 }
 
-/// Settings › Appearance › Animation speed as saved: a factor in its range, or "off" for
-/// [`crate::theme::ANIM_OFF`].
+/// 設定 › 外観 › アニメーション速度の保存値: その範囲内の係数、または "off"
+/// ([`crate::theme::ANIM_OFF`] 用)。
 pub fn load_anim_speed(saved: Option<String>) -> f32 {
     match saved.as_deref() {
         Some("off") => crate::theme::ANIM_OFF,
@@ -130,32 +130,32 @@ pub fn load_anim_speed(saved: Option<String>) -> f32 {
     }
 }
 
-/// The animation speed as it's saved ([`load_anim_speed`] reads it back).
+/// アニメーション速度の保存形式 ([`load_anim_speed`] が読み戻す)。
 pub fn save_anim_speed(v: f32) -> String {
     if v >= crate::theme::ANIM_OFF { "off".to_owned() } else { format!("{v:.2}") }
 }
 
-/// Moves the animated background's clock on by a frame. Now playing's backdrop runs on
-/// it too, also where the pages' background isn't drawn (full screen).
+/// アニメーション背景の時計を 1 frame 進める。再生中画面の backdrop もこれで動き、
+/// ページの背景が描かれない場所 (全画面) でも同様である。
 pub fn background_clock(app: &mut App, now: f64) {
     use crate::preset::BgMode;
     let elapsed = (now - app.last_frame).max(0.0);
     let dt = elapsed.min(0.1);
     app.last_frame = now;
-    // A theme's turning or pulsing cover keeps the wall clock's pace (paused too), times Background speed.
+    // theme の回転または脈動するカバーは wall clock のペースを保ち (一時停止中も)、背景の速度を掛ける。
     app.layer_time += elapsed * app.bg_speed as f64;
     let b = &app.look().background;
     let animated = matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0;
     if app.anim_bg && animated && app.playing() {
-        // `audioSpeedMultiplier`: louder music moves it faster.
+        // `audioSpeedMultiplier`: 音楽が大きいほど速く動く。
         let boost = if app.reactive_bg { 1.0 + app.audio.status.level().min(1.0) * b.audio_speed } else { 1.0 };
         app.bg_time += dt * (b.speed * app.bg_speed) as f64 * boost as f64;
     }
 }
 
-/// The background's flat colour, under its art and gradients.
+/// 背景の単色。その art や gradient の下にある。
 pub fn base_color(app: &App) -> Color32 {
-    // The listener's colour, else a theme file's background, else the theme's own.
+    // リスナーの色、なければ theme ファイルの背景、なければ theme 自身のもの。
     if app.flat_bg {
         app.flat_color.unwrap_or_else(|| app.look().solid())
     } else if theme::file_background().is_some() {
@@ -165,7 +165,7 @@ pub fn base_color(app: &App) -> Color32 {
     }
 }
 
-/// The docked or floating player bar's fill at `alpha`.
+/// `alpha` における、docked または floating の player bar の塗り。
 pub fn bar_fill(look: &crate::preset::Preset, alpha: f32) -> Color32 {
     match crate::preset::hex(&look.chrome.bar_color).filter(|_| !theme::light()) {
         Some(c) => theme::with_alpha(c, alpha),
@@ -179,19 +179,19 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     let look = app.look();
     let b = &look.background;
     let painter = ui.painter().clone();
-    // One colour, even where Windows' material would otherwise show through.
+    // Windows の material が本来透けて見える場所でも、1 色にする。
     if app.flat_bg {
         painter.rect_filled(screen, 0.0, base_color(app));
         return;
     }
     let mode = page_mode(look);
-    // Light pages are the art at full strength under a white wash, a pale tint of the cover.
+    // 明るいページは、白い wash の下で最大強度の art であり、カバーの淡い色合いである。
     let light = theme::light();
     let dim = if light { 1.0 } else { (look.app.page_dim.unwrap_or(b.page_dim) * app.bg_brightness).clamp(0.02, 1.0) };
-    // Darker still where bright art would show through too bright for white text (the
-    // shade drawn over it below takes about a third off).
+    // 白いテキストに対して明るい art が明るく透けすぎる場所では、さらに暗くする (下に描く
+    // shade で約 3 分の 1 減る)。
     let dim = if light || !app.dim_bright { dim } else { dim * crate::art::readable_dim(app.art_brightness * dim * (1.0 - 0.335)) };
-    // Windows' material shows through instead of the theme's colour, lightly tinted.
+    // Windows の material が theme の色の代わりに透けて見え、軽く色付けされる。
     if crate::backdrop::shows() {
         painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
         return;
@@ -201,7 +201,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     if let Some(bg) = app.bg.as_ref().filter(|_| art) {
         let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
         if blend < 1.0 {
-            // The crossfade to new art finishes even while paused.
+            // 新しい art への crossfade は、一時停止中でも完了する。
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         let level = if app.reactive_bg && app.playing() { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
@@ -223,31 +223,31 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
             },
         );
     } else if mode == BgMode::Solid {
-        // Plain colour: nothing over it.
+        // 単色: その上に何も置かない。
     } else {
         vgradient(&painter, screen, theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid());
     }
     if light {
-        // A solid theme's light colour needs no wash.
+        // solid な theme の明るい色は wash を必要としない。
         if mode != BgMode::Solid {
-            // Background brightness thins or thickens it (212 at 100%).
+            // 背景の明るさでそれを薄くしたり濃くしたりする (100% で 212)。
             let wash = 1.0 - (1.0 - 212.0 / 255.0) / app.bg_brightness;
             painter.rect_filled(screen, 0.0, Color32::from_white_alpha((wash * 255.0).round() as u8));
         }
     } else if mode != BgMode::Solid {
-        // Keep text readable: darken toward the bottom and under the sidebar.
+        // テキストを読みやすく保つ: 下方向と sidebar の下を暗くする。
         vgradient(&painter, screen, theme::shade(0.12), theme::shade(0.55));
     }
-    // A theme's own gradients over the pages.
-    // A wash meant for dark pages would only dirty light ones.
+    // ページの上に重ねる theme 自身の gradient。
+    // 暗いページ向けの wash は、明るいページを汚すだけである。
     if let Some([a, px]) = look.app.page_wash.filter(|_| !light) {
         let c = crate::preset::paint(&look.app.page_wash_color, app.accent_color());
         vgradient(&painter, Rect::from_min_size(screen.min, vec2(screen.width(), px)), theme::with_alpha(c, a), Color32::TRANSPARENT);
     }
 }
 
-/// A theme's soft light: an ellipse of colour fading out. Six triangles' worth of rings,
-/// so it costs next to nothing to draw.
+/// theme の柔らかい光: 色の ellipse が fade out する。ring 6 三角形分であり、
+/// 描画コストはほとんどかからない。
 pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, accent: Color32) {
     const STEPS: usize = 40;
     const RINGS: [(f32, f32); 4] = [(0.0, 1.0), (0.4, 0.55), (0.72, 0.18), (1.0, 0.0)];
@@ -271,30 +271,30 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
     painter.add(m);
 }
 
-// ------------------------------------------------------------------ sidebar
+// ------------------------------------------------------------------ サイドバー
 
-/// Apple's smallest touch target. The ☰ is drawn smaller than this (40x32, the size the
-/// hover halo fits in), so a finger gets this much of it to aim at.
+/// Apple の最小の touch target。☰ はこれより小さく描かれる (40x32、hover の halo が
+/// 収まるサイズ) ため、指はこれだけの範囲で狙える。
 const FINGER: f32 = 44.0;
 
-/// `rect` grown to at least [`FINGER`] either way, about its middle.
+/// 少なくとも [`FINGER`] まで両方向に拡大した `rect`。その中心を基準とする。
 fn finger_rect(rect: Rect) -> Rect {
     Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(FINGER)))
 }
 
-/// A finger that went down and came up inside `rect`, however far it rolled in between.
+/// 指が `rect` の内側で押され、その内側で離れたこと。その間にどれだけ転がってもよい。
 ///
-/// `egui` only counts a press and a release as a click while the pointer stays within
-/// `InputOptions::max_click_dist` of where it went down: six points, about two
-/// millimetres. A thumb reaching the top of a phone rolls a good deal further than that
-/// as it lifts, and the click is dropped on the floor — the button looks dead, which is
-/// what the ☰ does on an iPhone. For a button a finger has to be able to hit, the
-/// button's own rect is the slop, as UIKit has it: a touch that lands on it and leaves
-/// from it is a tap.
+/// `egui` は、pointer が押された場所から `InputOptions::max_click_dist` 以内に留まる場合にのみ
+/// press と release を click として数える: 6 ポイント、約 2
+/// ミリメートル。スマートフォンの上部に届く親指は、離す際にそれよりかなり大きく転がり、
+/// click は取りこぼされる — ボタンが反応しないように見える。これは iPhone 上の
+/// ☰ の挙動である。指で押せなければならないボタンについては、UIKit と同様に
+/// ボタン自身の rect が許容範囲であり、それに触れてそこから離れる touch は
+/// tap である。
 ///
-/// A mouse never sends touches, so this says nothing about one; and a clean tap, which
-/// `egui` calls a click too, lands in the same frame as this, so the two together still
-/// only count once.
+/// マウスは決して touch を送らないため、これはマウスについては何も言わない。また、きれいな tap は
+/// `egui` も click と呼び、これと同じ frame に収まるため、両方合わせても
+/// 1 回だけ数えられる。
 fn tapped(ui: &Ui, id: egui::Id, rect: Rect) -> bool {
     let key = id.with("finger-down");
     let mut down: bool = ui.ctx().data(|d| d.get_temp(key).unwrap_or(false));
@@ -317,7 +317,7 @@ fn tapped(ui: &Ui, id: egui::Id, rect: Rect) -> bool {
     tapped
 }
 
-/// ☰, three horizontal lines centred on `center`.
+/// ☰。`center` を中心とした 3 本の横線。
 fn hamburger_glyph(ui: &Ui, center: Pos2, color: Color32) {
     for dy in [-5.5, 0.0, 5.5] {
         let y = center.y + dy;
@@ -325,9 +325,9 @@ fn hamburger_glyph(ui: &Ui, center: Pos2, color: Color32) {
     }
 }
 
-/// The ☰ button at the top of the sidebar: collapses it to an icon rail and back. Only
-/// drawn on a wide window now (`sidebar()`'s only caller there) — a narrow one's
-/// navigation is the bottom tab bar (`bottom_tab_bar`), not this sidebar at all.
+/// sidebar 上部の ☰ ボタン: アイコンの rail へ折りたたみ、元に戻す。現在は
+/// 広いウィンドウでのみ描かれる (そこでの `sidebar()` の唯一の呼び出し元) — 狭いウィンドウの
+/// navigation は下部の tab bar (`bottom_tab_bar`) であり、この sidebar ではない。
 fn menu_button(app: &mut App, ui: &mut Ui) {
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
     let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
@@ -342,7 +342,7 @@ fn menu_button(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// How the theme draws nav items.
+/// theme が nav item を描く方法。
 #[derive(Clone, Copy)]
 struct NavLook {
     style: crate::preset::NavStyle,
@@ -362,8 +362,8 @@ impl NavLook {
     }
 }
 
-/// A nav item's background in the theme's nav style; returns its icon colour.
-/// `h` and `s` are the hover and selected animations (0..1).
+/// theme の nav style における nav item の背景。icon の色を返す。
+/// `h` と `s` は hover と選択のアニメーション (0..1)。
 fn nav_bg(ui: &Ui, look: NavLook, rect: Rect, h: f32, s: f32) -> Color32 {
     use crate::preset::NavStyle;
     let (nav_r, accent) = (look.radius, look.accent);
@@ -410,37 +410,37 @@ fn nav_bg(ui: &Ui, look: NavLook, rect: Rect, h: f32, s: f32) -> Color32 {
     }
 }
 
-/// A pinned playlist's pin leans over, like one stuck in a board.
+/// ピン留めされた playlist の pin は、ボードに刺さったもののように傾く。
 const PIN_TILT: f32 = 45.0;
 
-/// The expanded sidebar's width where the theme sets none and it was never dragged (points).
+/// theme が幅を設定せず、一度もドラッグされていない場合の、展開した sidebar の幅 (ポイント)。
 pub const SIDEBAR_W: f32 = 236.0;
 
-/// The least the player bar's title gets before the thumbs-down makes way for it.
+/// thumbs-down がそのために場所を譲る前に、player bar のタイトルが確保する最小幅。
 const MIN_TITLE_W: f32 = 80.0;
-/// The least of an album name the player bar's byline shows after the artists.
+/// アーティストの後に player bar の byline が表示するアルバム名の最小幅。
 const ALBUM_MIN_W: f32 = 48.0;
 
-/// The least and most the sidebar widens to, the same bounds a theme's own width keeps.
+/// sidebar が広がる最小値と最大値。theme 自身の幅も保つ同じ範囲。
 const SIDEBAR_RANGE: (f32, f32) = (200.0, 300.0);
 
-/// Where the width dragged to waits for the next launch: one line in the data folder, as
-/// `backdrop` and `renderer` keep theirs, because a theme's width only says where it starts.
+/// ドラッグした幅が次回起動まで待機する場所: data フォルダー内の 1 行。`backdrop` や
+/// `renderer` が自身のものを保持するのと同様である。theme の幅は開始位置を示すだけだからである。
 const SIDEBAR_W_FILE: &str = "sidebar_width";
 
-/// The width the edge was dragged to, in bits (`0`: never), so the panel and everything
-/// drawn from its width see the drag in the same frame.
+/// 端をドラッグした幅。ビット単位 (`0`: 一度もない)。panel と、その幅から描かれるすべてのものが
+/// 同じ frame でドラッグを確認できるようにする。
 static DRAGGED_W: AtomicU32 = AtomicU32::new(0);
 
-/// Whether the saved width was looked for yet: the file is read once, not every frame.
+/// 保存された幅を既に探したかどうか: ファイルは毎 frame ではなく 1 回だけ読む。
 static WIDTH_READ: AtomicBool = AtomicBool::new(false);
 
-/// A saved width, within [`SIDEBAR_RANGE`]; a missing or unreadable file leaves the theme's.
+/// [`SIDEBAR_RANGE`] 内の保存された幅。ファイルがないか読めない場合は theme のものが残る。
 fn parse_sidebar_w(saved: &str) -> Option<f32> {
     saved.trim().parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1))
 }
 
-/// The width last dragged to, if ever; read from the data folder on the first frame.
+/// 最後にドラッグした幅 (あれば)。最初の frame で data フォルダーから読む。
 fn dragged_w(app: &App) -> Option<f32> {
     if !WIDTH_READ.swap(true, Ordering::Relaxed) {
         let saved = std::fs::read_to_string(app.backend.data_dir().join(SIDEBAR_W_FILE)).ok();
@@ -454,31 +454,31 @@ fn dragged_w(app: &App) -> Option<f32> {
     }
 }
 
-/// The expanded sidebar's width: as dragged, else the theme's, always in range.
+/// 展開した sidebar の幅: ドラッグされたもの、なければ theme のもの。常に範囲内。
 pub fn sidebar_w(app: &App, ctx: &egui::Context) -> f32 {
-    // A dragged width leaves the page its room in this window, beside Up next's least
-    // width while that's docked (the same room a dragged Up next leaves it).
+    // ドラッグした幅は、このウィンドウでページに場所を残す。docked されている間は Up next の最小
+    // 幅の隣に置く (ドラッグした Up next がページに残すのと同じ場所)。
     let window = ctx.viewport_rect().width();
-    // As far as it's slid out, so the sidebar gives back its room as Up next goes.
+    // スライドして出た分だけ。Up next が引っ込むにつれて sidebar が場所を返すようにする。
     let q = theme::anim_bool(ctx, "queue-drawer", app.queue_open && !app.np_open, 0.25).min(1.0);
     let queue = if window >= 1000.0 { QUEUE_W.0 * q } else { 0.0 };
     let theme = app.look().app.nav_item.width.unwrap_or(SIDEBAR_W);
     fitted_sidebar_w(dragged_w(app), theme, window - QUEUE_PAGE_MIN - queue)
 }
 
-/// The width `dragged` to, no wider than `max`, though never narrower for it than the
-/// theme's; else the `theme`'s.
+/// `dragged` した幅。`max` より広くはならないが、そのために theme のものより狭くはならない。
+/// なければ `theme` のもの。
 fn fitted_sidebar_w(dragged: Option<f32>, theme: f32, max: f32) -> f32 {
     dragged.map_or(theme, |w| w.min(max).max(w.min(theme))).clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1)
 }
 
-/// The width while the edge is held; the panel reads it in the frame it's drawn.
+/// 端を持っている間の幅。panel は描かれる frame でこれを読む。
 fn set_sidebar_w(w: f32) {
     DRAGGED_W.store(w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1).to_bits(), Ordering::Relaxed);
     WIDTH_READ.store(true, Ordering::Relaxed);
 }
 
-/// Keeps the width for the next launch: once the edge is let go, not every frame of a drag.
+/// 次回起動のために幅を保持する: 端を離した時点で、ドラッグの毎 frame ではない。
 fn save_sidebar_w(app: &App) {
     let bits = DRAGGED_W.load(Ordering::Relaxed);
     if bits == 0 {
@@ -490,61 +490,61 @@ fn save_sidebar_w(app: &App) {
     }
 }
 
-/// Back to the theme's width, now and next launch.
+/// 現在も次回起動時も、theme の幅に戻す。
 fn forget_sidebar_w(app: &App) {
     DRAGGED_W.store(0, Ordering::Relaxed);
     WIDTH_READ.store(true, Ordering::Relaxed);
     let _ = std::fs::remove_file(app.backend.data_dir().join(SIDEBAR_W_FILE));
 }
 
-/// The rail's width in this theme.
+/// この theme における rail の幅。
 pub fn rail_w(app: &App) -> f32 {
     app.look().app.nav_item.rail_px.max(60.0).max(super::titlebar::rail_min())
 }
 
-/// Below this window width, the sidebar is a swipe-in overlay rather than a fixed
-/// column: a phone's screen, or a desktop window narrowed a lot.
+/// このウィンドウ幅より下では、sidebar は固定された列ではなく、スワイプで入る overlay になる:
+/// スマートフォンの画面、またはかなり狭くなったデスクトップウィンドウ。
 pub const NARROW_W: f32 = 600.0;
 
-/// Whether the window is narrow enough for navigation to be the bottom tab bar
-/// (`bottom_tab_bar`, `App::shows_nav_tabs`) instead of the wide window's fixed,
-/// rail-collapsible sidebar column.
+/// ウィンドウが十分に狭く、navigation が下部の tab bar になるかどうか
+/// (`bottom_tab_bar`、`App::shows_nav_tabs`)。広いウィンドウの固定された、
+/// rail へ折りたたみ可能な sidebar 列の代わりである。
 pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
-    // `YTM_SIMULATE_IOS=1` (see `dev::simulate_ios`) forces this on regardless of the
-    // actual window width, so every narrow/iOS-gated code path — not just the ones that
-    // also check `cfg!(target_os = "ios")` directly — behaves like a phone from launch,
-    // without having to drag the window narrow by hand first.
+    // `YTM_SIMULATE_IOS=1` (`dev::simulate_ios` を参照) は、実際の
+    // ウィンドウ幅に関係なくこれを強制的に有効にする。したがって、狭い画面 / iOS で gate されるすべての code path が —
+    // `cfg!(target_os = "ios")` を直接確認するものだけでなく — 起動時からスマートフォンのように振る舞う。
+    // 最初に手作業でウィンドウを狭くする必要はない。
     ctx.viewport_rect().width() < NARROW_W || super::dev::simulate_ios()
 }
 
-/// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
-/// that starts as one, so the same button opens and closes it either way.
+/// sidebar が rail として表示されるかどうか: リスナーの選択。rail として始まる theme では
+/// 反転するため、同じボタンでどちらの場合も開閉できる。
 pub fn is_rail(app: &App) -> bool {
     app.sidebar_collapsed != app.look().app.nav_item.rail
 }
 
-/// How collapsed the sidebar is, 0 (full) to 1 (icon rail), eased over the toggle.
+/// sidebar がどれだけ折りたたまれているか。0 (完全) から 1 (アイコンの rail)。toggle に合わせて ease する。
 pub fn sidebar_collapse(app: &App, ctx: &egui::Context) -> f32 {
     let t = ctx.animate_bool_with_time(egui::Id::unique("sidebar-collapse"), is_rail(app), 0.28 * theme::speed());
-    // Ease in-out: starts and lands gently in both directions.
+    // Ease in-out: どちらの方向も、開始と終了が滑らかである。
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Whether the top bar starts with the theme's name for the app. Only beside the rail: the
-/// open sidebar has the name at its top already, right next to it (#414). And not in a
-/// narrow row, which needs the room for the search box and the account button.
+/// top bar が theme のアプリ名で始まるかどうか。rail の隣でのみ: 展開した
+/// sidebar は既にその上部、すぐ隣に名前を持っている (#414)。また、狭い
+/// 行では、検索ボックスとアカウントボタンの場所が必要である。
 fn logo_in_bar(tb: &crate::preset::TopBarLook, rail: bool, row_w: f32) -> bool {
     tb.logo_in_bar && !tb.logo_text.is_empty() && rail && row_w >= 620.0
 }
 
-/// The theme's name for the app, its last word perhaps in a second colour.
+/// theme のアプリ名。最後の単語は別の色になる場合がある。
 fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> Rect {
     let c = if logo.logo_color.is_empty() { theme::text() } else { crate::preset::paint(&logo.logo_color, accent) };
     ui.spacing_mut().item_spacing.x = 0.0;
     match logo.logo_text.rsplit_once(' ').filter(|_| !logo.logo_color2.is_empty()) {
         Some((first, last)) => {
             let r1 = ui.label(egui::RichText::new(format!("{first} ")).font(theme::bold(17.0)).color(c)).rect;
-            // The second colour is for dark pages.
+            // 2 番目の色は暗いページ用である。
             let last_color = if theme::light() { theme::text() } else { crate::preset::paint(&logo.logo_color2, accent) };
             let r2 = ui.label(egui::RichText::new(last).font(theme::bold(17.0)).color(last_color)).rect;
             r1.union(r2)
@@ -553,10 +553,10 @@ fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> 
     }
 }
 
-/// One layout for both states, so collapsing animates: the panel narrows while icons
-/// and covers keep their column (24 pt from the left) and the labels fade and clip.
-/// Only drawn on a wide window now — a narrow one's navigation is the bottom tab bar
-/// (`bottom_tab_bar`), not this sidebar at all.
+/// 両方の状態で 1 つのレイアウトにするため、折りたたみがアニメーションする: panel が狭くなり、アイコンと
+/// カバーはその列を保ち (左から 24 pt)、ラベルは fade して clip される。
+/// 現在は広いウィンドウでのみ描かれる — 狭いウィンドウの navigation は下部の tab bar
+/// (`bottom_tab_bar`) であり、この sidebar ではない。
 pub fn sidebar(app: &mut App, ui: &mut Ui) {
     const ICON_X: f32 = 24.0;
     let t = sidebar_collapse(app, ui.ctx());
@@ -565,19 +565,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let item = app.look().app.nav_item.clone();
     let idle = app.look().app.controls.idle_alpha.clamp(0.5, 1.0);
     let accent = app.accent_color();
-    // Labels fade out over the first two thirds of collapsing (and back in late).
+    // ラベルは折りたたみの最初の 3 分の 2 で fade out する (戻る際は遅れて fade in する)。
     let a = ((1.0 - t) * 1.5 - 0.5).clamp(0.0, 1.0);
-    // Content width when expanded: text keeps its truncation while the panel narrows.
+    // 展開時のコンテンツ幅: panel が狭くなっても、テキストはその truncation を保つ。
     let full_w = ui.available_width() + (sidebar_w(app, ui.ctx()) - rail_w) * t;
-    // The icons sit `ICON_X` in, which centres them on the theme's rail; a rail made wider
-    // (to clear macOS's window buttons) moves them over by half what it added, as it
-    // collapses. Only that: elsewhere, and in a theme's own wide rail, they stay put.
+    // アイコンは `ICON_X` の位置にあり、theme の rail の中央に来る。広くした rail は
+    // (macOS のウィンドウボタンを避けるため) 折りたたむにつれて、追加分の半分だけアイコンを移動させる。
+    // それだけである: 他の場所や、theme 自身の広い rail では、そのままの位置に留まる。
     let shift = (rail_w - item.rail_px.max(60.0)).max(0.0) / 2.0 * t;
     let icon_x = ICON_X + shift;
 
-    // Menu button, logo. Laid out on its own, with only its height taken here: on the rail
-    // it's wider than the rail, and would widen every row under it past what's seen, their
-    // highlights cut off at the rail's edge.
+    // Menu ボタン、ロゴ。独自にレイアウトし、ここではその高さだけを使う: rail 上では
+    // rail より広く、その下のすべての行を見える範囲を超えて広げてしまい、その
+    // highlight が rail の端で切れてしまう。
     let row_w = ui.available_width();
     let head_rect = Rect::from_min_size(ui.cursor().min, vec2(row_w, ui.spacing().interact_size.y));
     let mut head = ui.new_child(egui::UiBuilder::new().max_rect(head_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -617,15 +617,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let nav = |ui: &mut Ui, glyph: char, label: &str, page: Page, selected: bool, go_to: &mut Option<Page>| {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::click());
         let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-        // A label too long for a narrowed sidebar ends in "…", in full on hover while it's
-        // open all the way.
+        // 狭くなった sidebar に対して長すぎるラベルは "…" で終わる。hover では全文を表示するが、それは
+        // 完全に開いている間だけである。
         let x0 = rect.left();
         let room = rect.right() - item.side_margin - 8.0 - (x0 + 48.0 + item.slide);
         let font = if selected { theme::semibold(15.0) } else { theme::regular(15.0) };
-        // Cut at its logical end in a right-to-left language too.
+        // 右から左へ読む言語でも、その論理的な末尾で切る。
         let text = widgets::galley_based(ui, label, font, Color32::PLACEHOLDER, room, widgets::ui_base());
         let full = ((collapsed && !item.rail_labels) || (t < 0.01 && widgets::is_elided(&text, label))).then_some(label);
-        // Clicking the page you're on reloads it; say so where that loads anything.
+        // 現在いるページをクリックすると再読み込みされる。何かを読み込む場所ではその旨を表示する。
         let refresh = (page == p && (matches!(page, Page::Home | Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| crate::tr!("nav-refresh-shortcut"));
         match (full, refresh) {
             (Some(l), Some(r)) => resp = resp.on_hover_text(format!("{l}\n{r}")),
@@ -634,9 +634,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         }
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
-        // The icon and label go by the row, not by its highlight, which a theme's
-        // `side_margin` insets: so the icons line up with the menu button and the covers
-        // (on the rail too, centred in their highlight there) (#440).
+        // アイコンとラベルは行に基づき、その highlight には基づかない。theme の
+        // `side_margin` が highlight を inset する: したがってアイコンは menu ボタンやカバーと揃う
+        // (rail 上でも、そこの highlight の中央に来る) (#440)。
         let rect = rect.shrink2(vec2(item.side_margin, 0.0));
         let fill_rect = if item.hover_zoom != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (item.hover_zoom - 1.0) * h)) } else { rect };
         let icon_fg = nav_bg(ui, look, fill_rect, h, s);
@@ -646,7 +646,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         widgets::focus_ring(ui, &resp, rect, look.radius);
         let icon_fg = theme::with_alpha(icon_fg, lerp(idle..=1.0, (h + s).min(1.0)));
         let slid = item.slide * h;
-        // On the rail with labels: the icon over a small one-line label.
+        // ラベル付きの rail 上では: アイコンの下に小さな 1 行のラベル。
         let under = item.rail_labels && t > 0.5;
         let icon_y = if under { rect.center().y - 9.0 } else { rect.center().y };
         icon_at(ui, pos2(if under { rect.center().x } else { x0 + icon_x + slid }, icon_y), glyph, 19.0, icon_fg);
@@ -685,27 +685,27 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     ui.add_space(14.0 - 4.0 * t);
 
     let transferring = super::transfer::sidebar_visible(app, ui.input(|i| i.time));
-    // A downloaded update (Restart), or for a packaged copy a new one that's out (its notes).
+    // ダウンロードした更新 (再起動)、またはパッケージ版では公開された新しいもの (そのノート)。
     let (ready, available) = match app.updater.as_ref().map(|u| u.state()) {
         Some(crate::update::State::Ready { version, .. }) => (Some(version), false),
         Some(crate::update::State::Available { version, .. }) => (Some(version), true),
         _ => (None, false),
     };
-    // Settings' row, however tall the theme makes it, the transfer card and the update's:
-    // the list ends above them rather than run under them.
-    // Each card is 6 pt and the gap egui leaves below its row, then the card: the transfer's
-    // 58 pt, the update's 52.
+    // 設定の行 (theme が決める高さ)、transfer card と更新の card:
+    // リストはその下に潜らず、それらの上で終わる。
+    // 各 card は 6 pt と、その行の下に egui が残す gap、そして card 本体: transfer のものは
+    // 58 pt、更新のものは 52。
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
     let bottom_h = nav_h + 8.0 + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
     let list_h = (ui.available_height() - bottom_h).max(0.0);
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
         if !app.logged_in {
-            // In a low window it scrolls, as the playlists do, rather than run under Settings: no
-            // taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
-            // The note and the rail's icon scroll apart: the note's offset would clip the icon.
+            // 低いウィンドウでは、playlist と同様にスクロールし、設定の下に潜らない: 残りの
+            // 場所より高くならない (scroll area は、特に指定がなければ少なくとも 64 pt)。
+            // ノートと rail のアイコンは別々にスクロールする: ノートの offset でアイコンが clip される。
             egui::ScrollArea::vertical().id_salt(("sidebar-sign-in", t < 0.5)).auto_shrink(false).min_scrolled_height(0.0).scroll_bar_visibility(bars).show(ui, |ui| {
-                // Too wide to squeeze: cross-fade the message and the rail's icon.
+                // 圧縮するには広すぎる: メッセージと rail のアイコンを cross-fade する。
                 if t < 0.5 {
                     ui.multiply_opacity(1.0 - 2.0 * t);
                     widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
@@ -724,11 +724,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             });
             return;
         }
-        // No room for the heading either: nothing, rather than a heading under Settings.
+        // 見出しを置く場所もない: 設定の下に置く見出しではなく、何も置かない。
         if list_h < 20.0 * (1.0 - t) + ui.spacing().item_spacing.y {
             return;
         }
-        // The heading folds away with the labels.
+        // 見出しはラベルと一緒に折りたたまれる。
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0 * (1.0 - t)), Sense::hover());
         if a > 0.0 {
             let label = match item.playlists_label.as_str() {
@@ -749,11 +749,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
             }
         }
-        // No taller than the room left, however low the window.
+        // ウィンドウがどれだけ低くても、残りの場所より高くならない。
         egui::ScrollArea::vertical().id_salt("sidebar-pl").auto_shrink(false).min_scrolled_height(0.0).scroll_bar_visibility(bars).show(ui, |ui| {
-            // Last launch's list until the library arrives.
+            // ライブラリが届くまでは、前回起動時のリスト。
             let Some(playlists) = app.library.as_ref().map(|l| &l.playlists).or(app.sidebar_cache.as_ref()) else {
-                // The spinner animates every frame: give up on a request that never answered.
+                // spinner は毎 frame アニメーションする: 決して応答しなかったリクエストは諦める。
                 if app.library_requested.elapsed() < std::time::Duration::from_secs(20) {
                     ui.horizontal(|ui| {
                         ui.add_space(icon_x - 8.0);
@@ -769,8 +769,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 return;
             };
-            // A song dragged out of a list goes into the playlist it's let go on: your own
-            // playlists (the ones "Add to playlist" offers) and Liked Music.
+            // リストからドラッグアウトした曲は、離した playlist に入る: 自身の
+            // playlist ("Add to playlist" が提示するもの) と Liked Music。
             row_drag::scroll_targets(ui, &app.row_drag);
             let mut dropped = None;
             for i in super::collections::pinned_first(&app.pinned, playlists, 0..playlists.len()) {
@@ -796,16 +796,16 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().rect_filled(rect, 8.0, theme::with_alpha(accent, 0.18));
                     ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
                 }
-                // Right-click: the menu a playlist's card has.
+                // 右クリック: playlist の card が持つ menu。
                 resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(pinned), &mut app.actions));
-                // Under the nav's icons, which centre on their row on a labelled rail.
+                // nav のアイコンの下。ラベル付き rail 上ではその行の中央に来る。
                 let img_x = if item.rail_labels && t > 0.5 { rect.shrink2(vec2(item.side_margin, 0.0)).center().x } else { rect.left() + icon_x };
                 let img = Rect::from_center_size(pos2(img_x, rect.center().y), Vec2::splat(36.0));
                 paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
                 if let Target::Album(id) | Target::Playlist(id) = &c.target {
                     widgets::download_veil(ui, img, theme::thumb_radius(), id);
                 }
-                // Pinned: a badge on the cover's corner, on the rail too.
+                // ピン留め: カバーの角にある badge。rail 上でも同様。
                 if pinned {
                     let at = img.right_bottom() - vec2(1.0, 1.0);
                     ui.painter().circle_filled(at, 8.0, theme::shade(0.8));
@@ -813,20 +813,20 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 if a > 0.0 {
                     let w = full_w - 58.0;
-                    // The one the queue was started from, while it plays from it: in the accent,
-                    // as the playing song's row is (#486).
+                    // queue が開始された元のもので、そこから再生している間: accent 色にする。
+                    // 再生中の曲の行と同様である (#486)。
                     let title_col = if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() };
                     text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
-                    // A playlist kept downloaded: marked at the start of its subtitle.
+                    // ダウンロードを保持した playlist: その subtitle の先頭に印を付ける。
                     let mark_w = if widgets::kept_downloaded(ui, &c.target) { widgets::DOWNLOAD_MARK_W } else { 0.0 };
                     if mark_w > 0.0 {
                         widgets::download_mark(ui, img.right() + 10.0, rect.top() + 33.0, a);
                     }
                     text_at(ui, pos2(img.right() + 10.0 + mark_w, rect.top() + 26.0), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w - mark_w);
                 }
-                // The first click opens it; a double click plays it too, as its menu's Play does.
-                // Only if the first click was on it: the list can change between the two. The
-                // one playing goes on (or out of pause), rather than starting over.
+                // 最初のクリックで開き、ダブルクリックで再生もする。その menu の Play と同様である。
+                // 最初のクリックがその上であった場合のみ: 2 回の間にリストが変わる可能性がある。再生中の
+                // ものは最初からではなく、継続する (または一時停止から出る)。
                 let first = egui::Id::unique("sidebar-first-click");
                 if resp.double_clicked() && ui.data(|d| d.get_temp::<Target>(first)).as_ref() == Some(&c.target) {
                     match widgets::active_state(ui, &c.target) {
@@ -885,13 +885,13 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// The narrow-window bottom tab bar's height, home indicator excluded (`App::bar_height`
-/// adds that separately, since the tab bar is the one owning it there, not the player bar).
+/// 狭いウィンドウの下部 tab bar の高さ。home indicator は除く (`App::bar_height` が
+/// それを別に加える。そこでは tab bar がそれを所有し、player bar ではないため)。
 pub const NAV_TABS_H: f32 = 54.0;
 
-/// Which of the bottom tab bar's own destinations `page` is, left to right, for `App::go`'s
-/// own page-transition direction: between two of these it follows the tabs' left-right
-/// order instead of defaulting to "forward" the way a drill-down into a playlist does.
+/// 下部 tab bar 自身の遷移先のうち `page` がどれか。左から右へ。`App::go` 自身の
+/// ページ遷移方向のため: これら 2 つの間では、playlist への drill-down のように "forward" を既定とするのではなく、
+/// tab の左右の順序に従う。
 pub fn bottom_tab_index(page: &Page) -> Option<u8> {
     match page {
         Page::Home => Some(0),
@@ -902,20 +902,20 @@ pub fn bottom_tab_index(page: &Page) -> Option<u8> {
     }
 }
 
-/// The narrow-window bottom tab bar, replacing the sidebar there (`App::shows_nav_tabs`):
-/// no room for its playlists, and Settings is reached from the header instead
-/// (`settings_button`) rather than spending a fifth of this bar on it — just the
-/// destinations someone actually switches between. A tap on the one already open
-/// refreshes it, as the sidebar's own nav rows do.
+/// 狭いウィンドウの下部 tab bar。そこでは sidebar を置き換える (`App::shows_nav_tabs`):
+/// その playlist を置く場所はなく、設定は header から到達する
+/// (`settings_button`)。この bar の 5 分の 1 を設定に費やすのではなく — 実際に
+/// 切り替える遷移先だけを置く。既に開いているものを tap すると
+/// 更新される。sidebar 自身の nav 行と同様である。
 pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     let p = app.page.clone();
     let accent = app.accent_color();
     let item_w = ui.available_width() / 4.0;
     let mut go_to: Option<Page> = None;
-    // The row itself is exactly `NAV_TABS_H`, pinned to the panel's top: the panel is
-    // taller than that on a phone with a home indicator (`App::nav_tabs_height` adds its
-    // inset), and centering the row across the whole thing would push it down into that
-    // reserved strip instead of leaving it as plain padding below the row.
+    // 行自体は正確に `NAV_TABS_H` で、panel の上部に固定される: panel は
+    // home indicator を持つスマートフォンではそれより高い (`App::nav_tabs_height` がその
+    // inset を加える) ため、全体の中央に行を置くと、行の下の単なる padding として残すのではなく、
+    // その予約された帯の中へ行を押し下げてしまう。
     let row = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), NAV_TABS_H));
     let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row));
     row_ui.horizontal(|ui| {
@@ -946,9 +946,9 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings' way in on a narrow window, in the header where the account button used to
-/// be (that led here anyway) — not a fifth tab in `bottom_tab_bar`, which has no room to
-/// spare for a destination this infrequent.
+/// 狭いウィンドウにおける設定への入り口。アカウントボタンがあった header 内に置く
+/// (結局そこへつながっていた) — `bottom_tab_bar` の 5 番目の tab ではない。それには
+/// この頻度の低い遷移先に割く場所がない。
 pub fn settings_button(app: &mut App, ui: &mut Ui) {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
     let resp = named(resp, crate::tr!("settings-title")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -960,19 +960,19 @@ pub fn settings_button(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// The sidebar's edge, held.
+/// sidebar の端。保持されている。
 #[derive(Clone, Copy, Default)]
 struct Grab {
-    /// How far right of the edge it was grabbed.
+    /// 端からどれだけ右でつかんだか。
     off: f32,
-    /// Where it was pressed.
+    /// 押された場所。
     from: f32,
-    /// The pointer's moved since: only then does the width follow it.
+    /// それ以降 pointer が動いたこと: その場合にのみ幅がそれに従う。
     moved: bool,
-    /// Where the width last followed it: a pointer held still doesn't widen it into room
-    /// that opens meanwhile (Up next going).
+    /// 幅が最後にそれに従った場所: 静止した pointer は、その間に開いた場所へ幅を広げない
+    /// (Up next が引っ込む場合)。
     last: f32,
-    /// The width changed for it, so it's kept once let go.
+    /// そのために幅が変わったため、離した時点で保持される。
     changed: bool,
 }
 
@@ -980,13 +980,13 @@ fn sidebar_grab_id() -> egui::Id {
     egui::Id::unique("sidebar-resize-grab")
 }
 
-/// Its edge is held, so it stays draggable till let go, under Now Playing too.
+/// その端は保持されているため、離すまでドラッグ可能なままである。再生中画面の下でも同様。
 pub fn sidebar_resizing(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Grab>(sidebar_grab_id()).is_some())
 }
 
-/// Let go of a drag while the edge isn't drawn (Now Playing over it, full screen): the
-/// width it had is kept.
+/// 端が描かれていない間にドラッグを離す (再生中画面がその上にあり、全画面): 持っていた
+/// 幅が保持される。
 pub fn sidebar_resize_settle(app: &App, ctx: &egui::Context) {
     if !ctx.input(|i| i.pointer.any_down()) && ctx.data_mut(|d| d.remove_temp::<Grab>(sidebar_grab_id())).is_some_and(|g| g.changed) {
         set_sidebar_w(sidebar_w(app, ctx));
@@ -994,28 +994,28 @@ pub fn sidebar_resize_settle(app: &App, ctx: &egui::Context) {
     }
 }
 
-/// The open sidebar's right edge drags to any width in [`SIDEBAR_RANGE`]; a double click
-/// puts back the theme's. `drawn` is the sidebar as painted, inside the panel's outer
-/// margin (a floating sidebar's gap), and the sidebar is on the left in every language.
+/// 開いた sidebar の右端は [`SIDEBAR_RANGE`] 内の任意の幅へドラッグできる。ダブルクリックで
+/// theme のものに戻す。`drawn` は描画された sidebar で、panel の外側
+/// margin の内側 (floating sidebar の gap) にあり、sidebar はすべての言語で左側にある。
 pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
     let x = drawn.right();
-    // Inside the sidebar, so it takes nothing from the page, and clear of the title bar's
-    // row, which moves the window.
+    // sidebar の内側にあるため、ページから何も奪わず、title bar の
+    // 行 (ウィンドウを移動する) を避ける。
     let edge = Rect::from_min_max(pos2(x - 6.0, drawn.top() + super::titlebar::HEIGHT), pos2(x, drawn.bottom()));
     egui::Area::new(egui::Id::unique("sidebar-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let resp = named(resp, crate::tr!("nav-resize-sidebar"));
-        // How far right of the edge it was grabbed (within the strip, should the window have
-        // changed since), so the edge stays under the pointer, past either end and back too;
-        // and whether it's moved. From the press: what it moved before it counted as a drag
-        // counts too.
+        // 端からどれだけ右でつかんだか (その帯の内側で、ウィンドウがそれ以降
+        // 変わった場合も)、端が pointer の下に留まるようにする。どちらの端を超えて戻る場合も同様。
+        // また、動いたかどうか。押した時点から: ドラッグとして数えられる前に動いた分も
+        // 数える。
         let grab = sidebar_grab_id();
         if resp.drag_started()
             && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
             ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, last: p.x, ..Grab::default() }));
         }
-        // The release frame's move counts too, up to where it was let go.
+        // 離した frame の動きも、離した場所まで数える。
         let released = resp.drag_stopped().then(|| ctx.input(|i| i.events.iter().rev().find_map(|e| match e {
             egui::Event::PointerButton { pos, pressed: false, .. } => Some(*pos),
             _ => None,
@@ -1023,19 +1023,19 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         if (resp.dragged() || resp.drag_stopped())
             && let (Some(p), Some(mut g)) = (released.flatten().or(resp.interact_pointer_pos()), ctx.data(|d| d.get_temp::<Grab>(grab)))
         {
-            // Only once the pointer moves: an edge held still, while the window or Up next
-            // changes the room, doesn't pin the width it has then.
+            // pointer が動いた後にのみ: ウィンドウや Up next で場所が変わる間、端が静止していると、
+            // その時点の幅に固定しない。
             g.moved |= (p.x - g.from).abs() > 0.5;
             let step = g.moved && p.x != g.last;
             g.last = p.x;
             let now = sidebar_w(app, ctx);
             let w = now + (p.x - g.off - x);
             if step && g.changed {
-                // Its width now, capped or not: where the pointer is once the room opens.
+                // 現在の幅。上限の有無にかかわらず: 場所が開いた時点での pointer の場所。
                 set_sidebar_w(w);
             } else if step && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
-                // Pulled past what the window has room for, it stays as wide as it was
-                // dragged before (a width kept for when Up next closes).
+                // ウィンドウに場所がある範囲を超えて引っ張ると、以前ドラッグした
+                // 幅のままになる (Up next が閉じた時のために保持した幅)。
                 let was = DRAGGED_W.load(Ordering::Relaxed);
                 set_sidebar_w(w);
                 if (sidebar_w(app, ctx) - now).abs() > 0.1 {
@@ -1047,14 +1047,14 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
             ctx.data_mut(|d| d.insert_temp(grab, g));
         }
         if !resp.dragged() && ctx.data_mut(|d| d.remove_temp::<Grab>(grab)).is_some_and(|g| g.changed) {
-            // As wide as it ended up, not as far as the pointer went past the window's room.
+            // 最終的に到達した幅であり、pointer がウィンドウの場所を超えて進んだ距離ではない。
             set_sidebar_w(sidebar_w(app, ctx));
             save_sidebar_w(app);
         }
         if resp.double_clicked() {
             forget_sidebar_w(app);
         }
-        // A line where the edge will go, under the pointer, as Up next's edge shows.
+        // 端が進む場所を示す線。pointer の下にあり、Up next の端が示すのと同様である。
         let shown = theme::anim_bool(ctx, "sidebar-resize-hover", resp.hovered() || resp.dragged(), 0.12);
         if shown > 0.0 {
             ui.painter().line_segment([pos2(x, edge.top()), pos2(x, edge.bottom())], egui::Stroke::new(2.0, theme::with_alpha(theme::text(), 0.3 * shown)));
@@ -1062,10 +1062,10 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
     });
 }
 
-// ------------------------------------------------------------------ top bar
+// ------------------------------------------------------------------ トップバー
 
-/// Round button with a clockwise arrow, drawn like the icon font's (Lucide's rotate-cw),
-/// which the bundled subset doesn't have.
+/// 時計回りの矢印を持つ丸いボタン。icon font (Lucide の rotate-cw) のように描くが、
+/// 同梱の subset にはそれがない。
 fn refresh_button(ui: &mut Ui) -> egui::Response {
     const SIZE: f32 = 18.0;
     let d = SIZE + 18.0;
@@ -1077,11 +1077,11 @@ fn refresh_button(ui: &mut Ui) -> egui::Response {
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
     let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 };
-    // On Lucide's 24-unit grid, centred on (12, 12).
+    // Lucide の 24 単位の grid 上。(12, 12) を中心とする。
     let unit = SIZE * press / 24.0;
     let at = |x: f32, y: f32| rect.center() + vec2(x - 12.0, y - 12.0) * unit;
     let stroke = egui::Stroke::new(2.0 * unit, color);
-    // A circle of radius 9 from three o'clock round to the top right, then on to the arrow.
+    // 半径 9 の円を 3 時の方向から右上まで進み、矢印へ続く。
     let mut arc: Vec<Pos2> = (0..=40)
         .map(|i| {
             let a = (i as f32 / 40.0) * 315.0_f32.to_radians();
@@ -1096,9 +1096,9 @@ fn refresh_button(ui: &mut Ui) -> egui::Response {
 }
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) {
-    // With the app's own title bar the account button sits in the window buttons' notch,
-    // before the row works out its room. While now playing is up, or on its way, the notch
-    // is now playing's: the button doesn't come back to the row meanwhile.
+    // アプリ自身の title bar がある場合、アカウントボタンはウィンドウボタンの notch に置かれる。
+    // 行がその場所を算出する前である。再生中画面が表示されている間、またはその途中の間、notch は
+    // 再生中画面のものである: その間ボタンは行に戻らない。
     let in_notch = super::titlebar::notch_shown(ui.ctx());
     if in_notch
         && !app.np_open
@@ -1111,7 +1111,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     }
     let tb = &app.look().app.top_bar;
     let search_h = app.look().app.search_look.height;
-    // What the theme puts behind the row, under its widgets.
+    // theme が行の背後に置くもの。その widget の下にある。
     let glass = app.look().app.glass.top_bar.filter(|_| !theme::light());
     if tb.capsule_px.is_none() && (tb.band.is_some() || glass.is_some()) && !theme::light() {
         let r = ui.max_rect();
@@ -1119,13 +1119,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
         let band = Rect::from_min_max(pos2(r.left() - 28.0, screen.top()), pos2(r.right(), r.top() + px));
         let on = if tb.band_on_scroll { (app.page_scrolled / 40.0).clamp(0.0, 1.0) } else { 1.0 };
-        // The band takes the pointer from what's scrolled under it.
+        // band は、その下にスクロールされたものから pointer を奪う。
         if let Some(g) = glass {
             let back = Rect::from_min_size(band.min, vec2(band.width(), r.top() + search_h + 6.0 - screen.top()));
             ui.interact(back, ui.scope_id().with("band-back"), Sense::click());
-            // It runs up over the window's top, so it moves the window as the title bar would.
+            // ウィンドウの上部まで覆うため、title bar と同様にウィンドウを移動する。
             super::titlebar::drag_area(ui, back, "band-back");
-            // Down to where the page starts, so nothing at rest sits in the blur.
+            // ページが始まる場所まで下げるため、静止したものが blur の中に置かれない。
             let frosted = band.with_max_y(r.top() + search_h.max(42.0) + 6.0);
             crate::shader::frost(ui.painter(), frosted, crate::shader::Frost { look: g, radius: 0.0, opacity: on, fade: 12.0 });
         }
@@ -1136,11 +1136,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     }
     if let Some(max) = tb.capsule_px {
         let r = ui.max_rect();
-        // Ends just past the search box (where it was last frame), not across the empty row.
+        // 検索ボックスの直後で終わる (前 frame であった場所)。空の行全体には広がらない。
         let box_right = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("search-box-right")));
         let w = box_right.map_or(r.width().min(max), |x| (x + 16.0 - r.left()).min(r.width()).min(max));
         let pill = Rect::from_min_size(r.min - vec2(10.0, 6.0), vec2(w + 4.0, search_h + 12.0));
-        // Dark glass on dark pages, light on light ones, so the box in it stays readable.
+        // 暗い glass は暗いページに、明るい glass は明るいページに。その中のボックスが読みやすいようにする。
         let fill = if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click());
@@ -1152,13 +1152,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        // Clear of macOS's traffic lights, should the row start under them.
+        // macOS の traffic light を避ける。行がその下から始まる場合に備える。
         let gap = super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0);
         if gap > 0.0 {
             ui.add_space(gap);
         }
-        // A narrow window's navigation is the bottom tab bar (`bottom_tab_bar`), not a
-        // drawer opened from here.
+        // 狭いウィンドウの navigation は下部の tab bar (`bottom_tab_bar`) であり、
+        // ここから開く drawer ではない。
         let narrow = sidebar_narrow(ui.ctx());
         if !narrow && logo_in_bar(tb, is_rail(app), ui.available_width()) {
             ui.add_space(6.0);
@@ -1170,9 +1170,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             }
             ui.add_space(10.0);
         } else {
-            // The logo's `allocate_ui_with_layout`; the name inside it has its own count,
-            // and `ui.interact` takes an id of its own. The sidebar's ☰ collapses it to a
-            // rail, which is what turns the logo in this row on and off.
+            // ロゴの `allocate_ui_with_layout`。その中の名前は独自の count を持ち、
+            // `ui.interact` は独自の id を取る。sidebar の ☰ はそれを rail へ折りたたみ、
+            // それがこの行のロゴの有効 / 無効を切り替える。
             ui.skip_ahead_auto_ids(1);
         }
         if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
@@ -1187,24 +1187,24 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             }
             ui.add_space(12.0);
         } else {
-            // `CHEVRON_RIGHT`'s `icon_button` and `refresh_button`: one `allocate_exact_size` each.
+            // `CHEVRON_RIGHT` の `icon_button` と `refresh_button`: それぞれ 1 つの `allocate_exact_size`。
             ui.skip_ahead_auto_ids(2);
             ui.add_space(4.0);
         }
 
-        // Room for the account button, and the window buttons when they're over this row;
-        // in a narrow window the box gives way rather than run under them.
+        // アカウントボタンのための場所、およびこの行の上にウィンドウボタンがある場合はその場所。
+        // 狭いウィンドウでは、ボックスはその下に潜るのではなく場所を譲る。
         let right_pad = if narrow { 14.0 } else { 20.0 };
         let reserve = if in_notch { 0.0 } else if narrow { 44.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad);
         let narrowest = if narrow { 80.0 } else if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
         let avail_w = (ui.available_width() - reserve).max(80.0);
         let width = avail_w.clamp(narrowest, sl.max_px.max(narrowest)).min(avail_w);
-        // Anywhere on the pill focuses the box, not just on the text area inside it.
+        // pill のどこをクリックしてもボックスに focus する。中のテキスト領域だけではない。
         let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
         let box_look = &app.look().app;
-        // At most a pill, whatever the box's height.
+        // ボックスの高さに関係なく、最大でも pill である。
         let box_r = box_look.search_radius.min(rect.height() / 2.0);
         if let Some(g) = box_look.glass.search.filter(|_| !theme::light()) {
             crate::shader::frost(ui.painter(), rect, crate::shader::Frost { look: g, radius: box_r, opacity: 1.0, fade: 0.0 });
@@ -1216,7 +1216,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let open = theme::anim_bool(ui.ctx(), "search-open", suggesting, 0.15);
         let fill = match crate::preset::hex(&sl.color).filter(|_| !theme::light()) {
             Some(c) => theme::with_alpha(c, box_look.search_alpha * rest + 0.05 * focus),
-            // A theme's own box colour is for dark pages: on light ones, the usual faint fill.
+            // theme 自身のボックスの色は暗いページ用である: 明るいページでは、通常の淡い塗りを使う。
             None if !sl.color.is_empty() => theme::glass(0.09 * rest + 0.05 * focus),
             None => theme::glass(box_look.search_alpha * rest + 0.05 * focus),
         };
@@ -1224,7 +1224,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             Some(c) => theme::lerp_color(fill, c, open),
             None => fill,
         };
-        // Attached to its open list: square at the bottom.
+        // 開いたリストに付着する: 下部は角を直角にする。
         let corners = if sl.attached && suggesting { egui::CornerRadius { nw: box_r as u8, ne: box_r as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(box_r as u8) };
         if sl.attached && suggesting {
             ui.painter().rect_filled(rect, corners, fill);
@@ -1250,9 +1250,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, search_icon);
         let clearable = !app.search_text.is_empty();
         let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else { 46.0 }, rect.bottom() - 4.0));
-        // Up and Down walk the suggestions (past either end back to what was typed). Taken
-        // before the box sees them, where they'd move the caret. Only bare arrows (Shift
-        // selects text), and only suggestions for what's typed now, not ones still being replaced.
+        // 上下キーで候補を移動する (どちらの端を超えると入力した内容に戻る)。ボックスがそれらを受け取る前に取る。
+        // そこでは caret が移動してしまう。修飾キーなしの矢印のみ (Shift はテキストを選択する)。また、現在入力されている内容への候補のみで、
+        // まだ置き換え中のものではない。
         let fresh = app.suggestions.0 == app.search_text.trim();
         let n = if fresh { app.suggestions.1.len() + app.suggestions.2.len() } else { 0 };
         if app.search_focused && n > 0 && ui.input(|i| i.modifiers.is_none()) {
@@ -1273,7 +1273,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 }
             });
         }
-        // A link pasted in takes the box, rather than join what's in it.
+        // 貼り付けたリンクはボックスを占有し、中にあるものに加わらない。
         if app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
             app.search_text.clear();
         }
@@ -1294,7 +1294,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
-        // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
+        // 曲の認識。ボックスの末尾にある: 聞き取り中は accent 色になり、クリックで停止する。
         let busy = app.recognize.busy();
         let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
         let name = if busy { crate::tr!("recognize-cancel") } else { crate::tr!("recognize-overline") };
@@ -1344,7 +1344,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 app.suggestions = Default::default();
                 app.actions.push(Action::Open(target));
             } else if let Some(link) = link::parse(&q) {
-                // As it was with Enter, not since.
+                // Enter した時点のもの。その後ではない。
                 let shift = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
                 app.actions.push(Action::OpenLink(link, shift));
             } else if !q.is_empty() {
@@ -1357,9 +1357,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad));
             if !in_notch {
                 if narrow {
-                    // Settings, not the account button: `bottom_tab_bar` has no room
-                    // for a fifth tab, so this is Settings' way in there instead (the
-                    // account button only led to Settings anyway).
+                    // 設定であり、アカウントボタンではない: `bottom_tab_bar` には 5 番目の tab の
+                    // 場所がないため、代わりにここが設定への入り口になる (
+                    // (アカウントボタンも結局設定へつながっていた)。
                     settings_button(app, ui);
                 } else {
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
@@ -1374,8 +1374,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// The account button: the picture, or the name's first letter, or a person when signed
-/// out, `radius` round in `r`; to the account's settings when clicked.
+/// アカウントボタン: 画像、または名前の最初の文字、またはサインアウト時は人物。`r` 内で `radius` の丸みを持ち、
+/// クリックするとアカウントの設定へ進む。
 fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, radius: f32) {
     let resp = named(resp, crate::tr!("settings-account")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?');
@@ -1398,32 +1398,32 @@ fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, rad
     }
 }
 
-/// Search suggestions dropdown under the search box.
+/// 検索ボックスの下にある検索候補の dropdown。
 pub fn suggestions(app: &mut App, ctx: &egui::Context) {
     let Some(rect) = app.search_rect else { return };
-    // Through a press on a remove button too: its release briefly takes the box's focus.
+    // 削除ボタンの press を通しても: その release で一時的にボックスの focus が奪われる。
     let show = (app.search_focused || app.forget_held) && suggesting_any(app) && !app.np_open;
     let t = theme::anim_bool(ctx, "suggest-open", show, 0.15);
     if t <= 0.0 {
         return;
     }
     let sl = &app.look().app.search_look;
-    // Attached, or sliding in from a little above.
+    // 付着しているか、少し上から slide in するか。
     let gap = if sl.attached { 0.0 } else { 6.0 - 6.0 * (1.0 - t) };
     if sl.drop_grow && t < 1.0 {
-        // Grows down from the box, about its top edge.
+        // ボックスから下方向へ成長する。その上端を基準とする。
         let top = rect.left_bottom().to_vec2() + vec2(0.0, gap);
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("suggestions")), egui::emath::TSTransform::from_translation(top) * egui::emath::TSTransform::from_scaling(0.85 + 0.15 * t) * egui::emath::TSTransform::from_translation(-top));
     }
     egui::Area::new(egui::Id::unique("suggestions"))
         .order(egui::Order::Foreground)
         .fixed_pos(rect.left_bottom() + vec2(0.0, gap))
-        // Never pushed up over the box to stay in the window: its height is capped below.
+        // ウィンドウ内に留まるためにボックスの上へ押し上げられることは決してない: その高さは下で上限が設定される。
         .constrain(false)
         .show(ctx, |ui| {
-            // See the drawer's own comment on this: `.constrain(false)` doesn't stop
-            // `Area::begin` from clipping to `content_rect` (the safe-area-inset
-            // window), which would cut this off early if it ever reaches that band.
+            // drawer 自身のこの件に関するコメントを参照: `.constrain(false)` は
+            // `Area::begin` が `content_rect` (safe-area-inset された
+            // ウィンドウ) で clip するのを止めない。その帯に到達すると早めに切れてしまう。
             ui.set_clip_rect(ctx.viewport_rect());
             ui.set_opacity(t);
             let drop_r = app.look().app.search_look.drop_radius.unwrap_or(14.0).clamp(0.0, 40.0);
@@ -1443,18 +1443,18 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                     if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
                         app.forget_held = false;
                     }
-                    // Releasing that press is a click outside the box, which takes its focus
-                    // (and this list) away: give it back until the press is over.
+                    // その press を離すことはボックス外のクリックであり、その focus を奪う
+                    // (そしてこのリストも): press が終わるまで focus を返す。
                     if app.forget_held {
                         app.search_refocus = true;
                     }
-                    // No taller than the room under the box: kept inside the window, a taller
-                    // list would be pushed up over the box, hiding what's typed. The rest scrolls.
+                    // ボックスの下の場所より高くならない: ウィンドウ内に保持されるため、それより高い
+                    // リストはボックスの上へ押し上げられ、入力内容を隠す。残りはスクロールする。
                     let room = (ctx.viewport_rect().bottom() - rect.bottom() - gap - 20.0).max(80.0);
-                    // The area is only as tall as last frame (at first egui's default 400): let it grow.
+                    // area の高さは前 frame と同じだけである (最初は egui の既定値 400): 成長させる。
                     ui.set_max_height(room);
-                    // The row picked with the arrow keys scrolls into view, once each time it
-                    // moves or the room for the list changes.
+                    // 矢印キーで選んだ行は、それが動くたび、またはリストの場所が変わるたびに、1 回ずつ表示範囲へスクロールする。
+                    // 移動するか、リストの場所が変わるたびに、表示範囲へスクロールする。
                     let shown = egui::Id::unique("suggest-sel-shown");
                     let sel = app.suggest_sel.map(|s| (s, room.round() as i32));
                     let follow = sel.filter(|&s| ctx.data(|d| d.get_temp::<(usize, i32)>(shown)) != Some(s)).map(|(s, _)| s);
@@ -1462,7 +1462,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         Some(s) => _ = d.insert_temp(shown, s),
                         None => _ = d.remove_temp::<(usize, i32)>(shown),
                     });
-                    // Each query's list starts at its top.
+                    // 各 query のリストはその先頭から始まる。
                     egui::ScrollArea::vertical().id_salt(("suggestions", app.search_text.trim())).max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                         if let Some(link) = link::parse(&app.search_text) {
                             link_row(ui, app, link);
@@ -1472,12 +1472,12 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         let mut picked = false;
                         for (i, s) in app.suggestions.1.clone().into_iter().enumerate() {
                             let term = s.text;
-                            // The removed one folds away, and the rows below slide up into its place.
+                            // 削除されたものは折りたたまれ、下の行がその場所へ slide up する。
                             if let Some((_, at)) = app.forgetting.as_ref().filter(|(t, _)| s.forget.as_deref() == Some(t.as_str())) {
                                 let p = ((now - at) / theme::secs(0.18)).clamp(0.0, 1.0) as f32;
                                 let e = 1.0 - (1.0 - p).powi(3);
                                 let gap = ui.spacing().item_spacing.y;
-                                // Its spacing folds away with it, so nothing jumps at the end.
+                                // その spacing も一緒に折りたたまれるため、最後に何も跳ねない。
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (40.0 + gap) * (1.0 - e)), Sense::hover());
                                 ui.spacing_mut().item_spacing.y = gap;
@@ -1502,7 +1502,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                             icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
                             let room = if s.forget.is_some() { 88.0 } else { 52.0 };
                             suggestion_text(ui, pos2(r.left() + 42.0, r.center().y - 9.0), &term, &app.suggestions.0, r.width() - room);
-                            // A past search can be removed from the account's history.
+                            // 過去の検索はアカウントの履歴から削除できる。
                             if let Some(token) = s.forget {
                                 let x = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(30.0));
                                 let xr = named(ui.interact(x, resp.id.with("forget"), Sense::click()), crate::tr!("nav-remove-recent-search"))
@@ -1513,11 +1513,11 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     ui.painter().circle_filled(x.center(), 15.0, theme::glass(0.12 * xh));
                                 }
                                 icon_at(ui, x.center(), icon::TRASH_2, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), xh));
-                                // On the press, and one per press: the next row's button slides
-                                // under the held pointer.
+                                // press の時点で、press ごとに 1 回: 次の行のボタンが保持された pointer の下へ slide する。
+                                // 保持された pointer の下へ slide する。
                                 if (xr.is_pointer_button_down_on() || xr.clicked()) && !app.forget_held {
                                     app.forget_held = true;
-                                    // One still folding away is done.
+                                    // まだ折りたたまれているものは完了する。
                                     if let Some((t, _)) = app.forgetting.take() {
                                         app.suggestions.1.retain(|s| s.forget.as_deref() != Some(t.as_str()));
                                     }
@@ -1529,7 +1529,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     app.backend.request(crate::backend::Req::ForgetSearch(token));
                                 }
                             }
-                            // Pointer-down, not click: the text box loses focus (hiding this) first.
+                            // click ではなく pointer-down: テキストボックスが focus を失う (これを隠す) のが先である。
                             if resp.is_pointer_button_down_on() || resp.clicked() {
                                 app.suggestions = Default::default();
                                 app.search_focused = false;
@@ -1543,13 +1543,13 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         }
                         if let Some((t, _)) = app.forgetting.take_if(|(_, at)| now - *at >= theme::secs(0.18)) {
                             app.suggestions.1.retain(|s| s.forget.as_deref() != Some(t.as_str()));
-                            // The rows below moved up: a pick made while it folded away would
-                            // now be another one, maybe a song where it was a search.
+                            // 下の行が上に移動した: それが折りたたまれている間に選ぶと、
+                            // 現在は別のものになっている可能性がある。検索であった場所が曲になっている場合など。
                             app.suggest_sel = None;
                         }
                     });
-                    // A press on the list that picked nothing (its scroll bar, say) isn't one
-                    // outside the box either.
+                    // リストへの press で何も選ばなかった場合 (その scroll bar など) も、ボックスの
+                    // 外への press ではない。
                     let last = ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions")));
                     if app.search_focused && ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().zip(last).is_some_and(|(p, r)| r.contains(p))) {
                         app.forget_held = true;
@@ -1559,12 +1559,12 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         });
 }
 
-/// Whether the dropdown has anything to show.
+/// dropdown に表示するものがあるかどうか。
 fn suggesting_any(app: &App) -> bool {
     !app.suggestions.1.is_empty() || !app.suggestions.2.is_empty() || link::parse(&app.search_text).is_some()
 }
 
-/// In place of suggestions, what Enter does with a link in the search box.
+/// 候補の代わりに、検索ボックス内のリンクに対して Enter が行うこと。
 fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
     let hint = crate::tr!("link-queue-hint");
     let item_radius = app.look().app.search_look.item_radius;
@@ -1573,7 +1573,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
             let c = Card { title: t.title.clone(), subtitle: String::new(), thumbs: t.thumbs.clone(), target: Target::Song(t.clone()), round: false, links: Vec::new() };
             hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true)
         }
-        // Not looked up yet, or nothing to show for it.
+        // まだ検索されていないか、表示するものがない。
         preview => {
             let (glyph, label) = match &link {
                 Link::Song { .. } | Link::Page(Target::Song(_)) => (icon::MUSIC, crate::tr!("link-play-song")),
@@ -1584,7 +1584,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
                 Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
             };
             let line = matches!(link, Link::Song { .. }).then(|| preview.and_then(Result::err).map_or(hint, String::as_str));
-            // With a line under it, as tall as with its song.
+            // その下に行がある場合、曲がある場合と同じ高さ。
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if line.is_some() { 56.0 } else { 40.0 }), Sense::click());
             ui.painter().rect_filled(r, item_radius, theme::glass(0.08));
             icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
@@ -1596,14 +1596,14 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
             named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand)
         }
     };
-    // Pointer-down, as for the terms: the text box loses focus (hiding this) first.
+    // 用語と同様に pointer-down: テキストボックスが focus を失う (これを隠す) のが先である。
     if resp.is_pointer_button_down_on() || resp.clicked() {
         app.search_focused = false;
         app.actions.push(Action::OpenLink(link, ui.input(|i| i.modifiers.shift)));
     }
 }
 
-/// A row of the dropdown: a card's art and title, with `line` under it.
+/// dropdown の行: card の art とタイトル、その下に `line`。
 fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1620,8 +1620,8 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     resp
 }
 
-/// Under the search terms, the songs, videos, artists and albums the typed words most
-/// likely mean, with their art: a song or video plays, an artist or album opens.
+/// 検索語の下に、入力した単語が最も意味する可能性が高い曲、動画、アーティスト、アルバムを、その art とともに表示する:
+/// 曲や動画は再生され、アーティストやアルバムは開く。
 fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     let hits = app.suggestions.2.clone();
     if hits.is_empty() {
@@ -1639,7 +1639,7 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
-        // Pointer-down, as for the terms: the text box loses focus (hiding this) first.
+        // 用語と同様に pointer-down: テキストボックスが focus を失う (これを隠す) のが先である。
         if resp.is_pointer_button_down_on() || resp.clicked() {
             app.suggestions = Default::default();
             app.search_focused = false;
@@ -1649,8 +1649,8 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     }
 }
 
-/// The line under a suggested row's title. Songs, videos and albums come with theirs
-/// ("Song • Daft Punk • 401M plays"); an artist's gives only its audience.
+/// 候補行のタイトルの下の行。曲、動画、アルバムには自身のものが付く
+/// ("Song • Daft Punk • 401M plays")。アーティストのものはその audience のみを示す。
 fn hit_line(c: &crate::model::Card) -> String {
     match &c.target {
         Target::Artist(_) if c.subtitle.is_empty() || c.subtitle == "Artist" => crate::tr!("ui-artist").to_string(),
@@ -1659,7 +1659,7 @@ fn hit_line(c: &crate::model::Card) -> String {
     }
 }
 
-/// A suggestion with what's typed in bold and the rest dimmed, as on music.youtube.com.
+/// 入力した部分を太字にし、残りを淡くした候補。music.youtube.com と同様である。
 fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
     let n = text.chars().zip(typed.chars()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).count();
     let split = if n == typed.chars().count() { text.char_indices().nth(n).map_or(text.len(), |(i, _)| i) } else { 0 };
@@ -1672,9 +1672,9 @@ fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
     widgets::galley_tipped(ui, pos, g, theme::text(), text);
 }
 
-// ------------------------------------------------------------------ player bar
+// ------------------------------------------------------------------ プレイヤーバー
 
-/// Where the floating bar is in its panel, `slot`: narrower than it in some themes.
+/// floating bar がその panel 内にある場所。`slot`: 一部の theme ではそれより狭い。
 pub fn floating_rect(look: &crate::preset::Preset, slot: Rect) -> Rect {
     match look.chrome.bar_max_px {
         Some(w) if slot.width() > w => Rect::from_center_size(slot.center(), vec2(w, slot.height())),
@@ -1682,12 +1682,12 @@ pub fn floating_rect(look: &crate::preset::Preset, slot: Rect) -> Rect {
     }
 }
 
-/// The floating bar, over the page. `slot`: its panel.
+/// ページの上に重なる floating bar。`slot`: その panel。
 pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let look = app.look();
     let r = floating_rect(look, slot);
     let radius = look.chrome.bar_radius.min(r.height() / 2.0);
-    // Takes the pointer from the page under it, also between the buttons.
+    // その下のページから pointer を奪う。ボタンの間でも同様。
     ui.interact(r, ui.scope_id().with("bar-back"), Sense::click());
     let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
     widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
@@ -1696,7 +1696,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
     }
-    // With no real blur: the art's colour through it, what a blur of the page would show.
+    // 本物の blur がない場合: その art の色が透ける。ページの blur が表示するもの。
     let fill = if glass.is_some() { bar_fill(look, bar_alpha) } else { bar_fill(look, (bar_alpha + 0.07).min(1.0)) };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
         Some(a) => theme::shade(a),
@@ -1713,8 +1713,8 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     player_bar(app, &mut bar, now);
 }
 
-/// The player bar's speed button: the speed it's at, lit (with the dot under it) when
-/// it isn't 1× (or it's transposed). Opens sliders for the speed and the transpose.
+/// player bar の速度ボタン: 現在の速度。1× でない場合 (または移調されている場合) に点灯する (その下の点も)。
+/// 速度と移調の slider を開く。
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
@@ -1728,14 +1728,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
     widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
     let color = theme::with_alpha(if changed { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
     let speed = if jam { 1.0 } else { app.speed };
-    // The speed when it's off 1×; else the transpose when there is one.
+    // 1× から外れている場合の速度。なければ、移調がある場合の移調。
     let label = if !jam && (speed - 1.0).abs() < 0.001 && app.transpose != 0 { super::pages::semitones(app.transpose) } else { super::pages::times(speed) };
     let g = widgets::galley(ui, &label, theme::semibold(13.0), color, 60.0);
     ui.painter().galley(r.center() - g.size() / 2.0, g, color);
     if changed {
         ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
     }
-    // A small card over the button: the speed and the transpose, each a slider.
+    // ボタンの上に重なる小さな card: 速度と移調。それぞれ slider を持つ。
     let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         use super::pages as p;
@@ -1756,7 +1756,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
             app.transpose = transpose.round() as i32;
-            // Always there, so the card keeps its size while the sliders move.
+            // 常にそこにあるため、slider が動いても card はそのサイズを保つ。
             widgets::menu_divider(ui);
             let normal = !app.tempo_changed();
             ui.add_enabled_ui(!normal, |ui| {
@@ -1772,7 +1772,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
     });
 }
 
-/// One of the speed card's sliders: its name and value over it.
+/// 速度 card の slider の 1 つ: その上に名前と値。
 fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, f32, f32), home: f32) {
     let pad = 10.0;
     ui.horizontal(|ui| {
@@ -1789,16 +1789,16 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
     });
 }
 
-/// The player bar's row on a narrow window: the cover, title and artist on the left,
-/// previous/play-pause/next on the right, each a 44×44pt tap target (Apple's HIG
-/// minimum), and a smaller volume button before them. Everything else the wide bar
-/// also carries there — shuffle, repeat, dislike, the speed/output buttons, the time —
-/// moves to Now playing: open with a tap anywhere else on the bar, or a swipe up
-/// (already wired above, before this runs). Volume stays here too, on top of that: it's
-/// the one control worth a dedicated button over opening Now Playing just to nudge it.
+/// 狭いウィンドウにおける player bar の行: 左にカバー、タイトル、アーティスト、
+/// 右に前へ / 再生・一時停止 / 次へ。それぞれ 44×44pt の tap target (Apple の HIG
+/// の最小値) で、その前に小さな音量ボタン。その他、広い bar がそこにも持つもの — shuffle、
+/// repeat、dislike、速度 / 出力ボタン、時刻 — はすべて再生中画面へ移動する: bar の他の場所を tap するか、上へ
+/// swipe して開く (これは実行される前に、上で既に接続されている)。音量もここに残る。
+/// それに加えて、それは
+/// 音量を少し調整するためだけに再生中画面を開く価値がある唯一のコントロールである。
 fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate::model::Track>, playing: bool) {
     let cy = row.center().y;
-    // size + 16 (`icon_button`'s own halo) makes the tap target exactly this.
+    // size + 16 (`icon_button` 自身の halo) で tap target が正確にこれになる。
     const TAP: f32 = 44.0;
     const ICON: f32 = TAP - 16.0;
     const GAP: f32 = 2.0;
@@ -1839,26 +1839,26 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     }
 }
 
-/// A touch-sized mute icon, centred at `center`, that opens a small slider popup above
-/// it on tap — the narrow player row's own volume control (`narrow_player_row`), which
-/// previously had none at all: the wide bar's hover-revealed popup (`compact_vol`, in
-/// `player_bar`) is never reached from here, since this function runs *instead of* that
-/// one on a narrow window, not inside it.
+/// tap でその上に小さな slider popup を開く、touch サイズの mute アイコン。`center` を中心とする — 狭い player 行自身の
+/// 狭い player 行自身の音量コントロール (`narrow_player_row`)。以前は全くなかった: 広い bar の
+/// hover で現れる popup (`compact_vol`、`player_bar` 内) はここからは決して到達しない。この関数は
+/// 狭いウィンドウではその関数の代わりに実行され、
+/// 代わりに実行され、その中ではないためである。
 fn narrow_volume_button(app: &mut App, ui: &mut Ui, center: Pos2, tap: f32) {
     let vol = app.audio.volume();
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     let r = Rect::from_center_size(center, Vec2::splat(tap));
-    // Not `icon_button`: its own circle only shows on hover (`h > 0`), which never
-    // happens on touch — on a phone that left this with no visible affordance at all,
-    // just a bare glyph the same dim colour as everything else idle on the bar. A
-    // permanent faint circle instead, the same as the top bar's own compact icon
-    // buttons already use for exactly this reason.
+    // `icon_button` ではない: その円は hover の場合にのみ表示される (`h > 0`) が、touch では決して
+    // 起こらない — スマートフォンでは visible な affordance が全くなく、
+    // bar 上で idle な他のものと同じ淡い色の裸の glyph だけが残った。代わりに
+    // 常時表示の淡い円を使う。top bar 自身の compact なアイコンボタンが
+    // 全く同じ理由で既に使っているものと同じである。
     let vresp = named(ui.interact(r, ui.scope_id().with("narrow-vol"), Sense::click()), crate::tr!("ui-volume")).on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.painter().circle_filled(r.center(), tap / 2.0, theme::glass(0.08));
     icon_at(ui, r.center(), vglyph, tap - 16.0, theme::text_dim());
     let pop_id = ui.scope_id().with("narrow-vol-pop");
     let was_open = ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false));
-    // A tap anywhere else closes it again, the same as there's no hover-out on touch.
+    // 他の場所を tap すると再び閉じる。touch では hover-out がないのと同様である。
     let outside = ui.ctx().input(|i| i.pointer.any_click()) && ui.ctx().input(|i| i.pointer.interact_pos()).is_some_and(|p| !r.expand(60.0).contains(p));
     let open = if vresp.clicked() { !was_open } else { was_open && !outside };
     ui.data_mut(|d| d.insert_temp(pop_id, open));
@@ -1877,33 +1877,33 @@ fn narrow_volume_button(app: &mut App, ui: &mut Ui, center: Pos2, tap: f32) {
 
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let outer = ui.max_rect();
-    // `player_bar_height` grew `outer` by the home indicator's room, blank under the bar
-    // (its fill, painted over `outer` by `floating_bar` or the panel behind a docked
-    // one, still reaches the window's edge, but the controls below keep out of it) —
-    // unless the tab bar is up, in which case that's the one with the room added, and
-    // `outer` here is already just the bar's own plain height with nothing to keep clear
-    // of (double-subtracting it squeezed the bar's own controls up into a too-short
-    // area, with blank room left over at the bottom that belonged to the tab bar, not
-    // here).
+    // `player_bar_height` は home indicator の場所分だけ `outer` を拡大した。その下は空白である
+    // (その塗りは、docked のものの背後にある `floating_bar` または panel によって `outer` の上に描かれ、
+    // 依然としてウィンドウの端まで届くが、下のコントロールはその場所を避ける) —
+    // tab bar が表示されている場合を除く。その場合は場所が加えられているのは tab bar であり、
+    // ここでの `outer` は bar 自身の通常の高さだけで、避けるものは何もない
+    // (それを二重に引くと bar 自身のコントロールが短すぎる領域へ押し上げられ、
+    // 下部に空白が残ったが、それは tab bar に属するもので、
+    // ここではない)。
     let bottom_pad = if app.shows_nav_tabs(ui.ctx()) { 0.0 } else { super::safe_area::insets(ui.ctx()).bottom };
     let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - bottom_pad));
-    // A hairline between this bar and the tab bar directly below it: without one,
-    // both being the same opaque black reads as one slab of chrome rather than two
-    // bars. Drawn here, as this panel's own content (this panel is added second, so
-    // its content always paints last) — drawing it as the *tab* bar's content instead
-    // put it a moment before this panel's own opaque fill got painted over the shared
-    // edge, erasing the half of it that fell on this panel's side.
+    // この bar とその直下の tab bar の間の hairline: それがないと、
+    // どちらも同じ不透明な黒であるため、2 つの bar ではなく 1 枚の chrome の板として読めてしまう。
+    // ここに、この panel 自身のコンテンツとして描く (この panel は 2 番目に追加されるため、
+    // そのコンテンツは常に最後に描かれる) — 代わりに *tab* bar のコンテンツとして描くと、
+    // この panel 自身の不透明な塗りが共有された端の上に描かれる少し前に置かれ、
+    // この panel 側に落ちた半分が消えてしまう。
     if app.shows_nav_tabs(ui.ctx()) {
         ui.painter().hline(full.x_range(), outer.bottom(), egui::Stroke::new(1.0, theme::glass(0.16)));
     }
-    // A click on the bar's empty space opens Now playing, or closes it, as on the website.
-    // Registered first, so everything on the bar keeps its own clicks.
+    // bar の空きスペースをクリックすると、ウェブサイトと同様に、再生中画面を開くか閉じる。
+    // 最初に登録するため、bar 上のすべてのものは自身の click を保持する。
     if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
-    // A finger swiping up the bar opens it too, and down closes it.
+    // 指で bar を上へ swipe しても開き、下へ swipe すると閉じる。
     super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
-    // A floating bar is rounded: keep the progress line clear of its corners.
+    // floating bar は角が丸い: progress line がその角に干渉しないようにする。
     let look = app.look();
     let inset = if look.chrome.player_bar == crate::preset::PlayerBar::Floating { look.chrome.bar_radius.min(full.height() / 2.0) } else { 0.0 };
     let inset = inset.max(look.chrome.progress_inset);
@@ -1912,7 +1912,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let at_bottom = look.chrome.progress_at == crate::preset::ProgressAt::Bottom;
     let progress_color = crate::preset::paint(&look.chrome.progress_color, app.accent_color());
     let progress_color = if look.chrome.progress_color == "white" { theme::text() } else { progress_color };
-    // A fill meant for a dark bar has to show on a light one: at least 3:1 on its track.
+    // 暗い bar 向けの塗りは明るい bar でも表示されなければならない: その track に対して少なくとも 3:1。
     let progress_track = theme::over(theme::glass(look.chrome.progress_track), theme::bg());
     let readable = |c: Color32| if theme::light() { theme::deepen(c, progress_track, 3.0) } else { c };
     let progress_color = theme::with_alpha(readable(progress_color), look.chrome.progress_alpha);
@@ -1921,8 +1921,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let stops = chrome.bar_tint.len();
         for i in 0..stops - 1 {
             let at = |k: usize| theme::with_alpha(crate::preset::paint(&chrome.bar_tint[k], app.accent_color()), chrome.bar_tint_alpha);
-            // `outer`, not `full`: a decoration, not something to keep clear of the home
-            // indicator, so it reaches the window's true edge like the bar's own fill does.
+            // `outer` であり、`full` ではない: 装飾であり、home indicator を避けるものではないため、
+            // bar 自身の塗りと同様にウィンドウの本当の端まで届く。
             let seg = Rect::from_min_max(pos2(egui::lerp(full.x_range(), i as f32 / (stops - 1) as f32), outer.top()), pos2(egui::lerp(full.x_range(), (i + 1) as f32 / (stops - 1) as f32), outer.bottom()));
             hgradient(ui.painter(), seg, at(i), at(i + 1));
         }
@@ -1948,8 +1948,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         .unwrap_or(0.0);
     let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
 
-    // The cover showing through the bar while now playing is closed, under the progress line.
-    // Its blurred colours: the picture itself, stretched across a thin bar, is an unreadable crop.
+    // 再生中画面が閉じている間、progress line の下で bar を通して表示されるカバー。
+    // その blur された色: 画像自体を細い bar 全体に引き伸ばすと、判読できない切り抜きになる。
     if chrome.bar_cover_alpha > 0.0
         && !app.np_open
         && track.is_some()
@@ -1957,19 +1957,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     {
         let b = &look.background;
         let screen = ui.ctx().viewport_rect();
-        // `outer`, not `full`: the blur is a decoration, reaching the window's true
-        // bottom edge like the bar's own fill, not something to keep clear of it.
+        // `outer` であり、`full` ではない: blur は装飾であり、bar 自身の塗りと同様にウィンドウの本当の
+        // 下端まで届き、それを避けるものではない。
         bg.paint(&ui.painter().with_clip_rect(outer), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: chrome.bar_cover_alpha, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
     }
 
-    // Progress line along the top edge; thickens with a knob on hover.
+    // 上端に沿った progress line。hover で knob とともに太くなる。
     let above = look.chrome.progress_at == crate::preset::ProgressAt::AboveTransport;
-    // Over the transport, as wide as a third of the bar.
+    // transport の上にあり、bar の 3 分の 1 の幅。
     let track_rect = if above { Rect::from_center_size(pos2(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width(), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
-    // The time sits over the line, the line coming down to make room.
+    // 時刻は line の上に置かれ、line が下がって場所を作る。
     let time_over = above && look.chrome.time_at == crate::preset::TimeAt::AboveProgress;
     let edge_y = if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
-    // The bar's clip would cut a target centred on a line along its edge: those grow inward.
+    // bar の clip は、その端に沿った line を中心とする target を切ってしまう: それらは内側へ成長する。
     let bar_hit = if above {
         Rect::from_min_size(pos2(track_rect.left(), edge_y - 6.0), vec2(track_rect.width(), 14.0))
     } else if at_bottom {
@@ -1980,11 +1980,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let resp = ui.interact(bar_hit, ui.scope_id().with("progress"), Sense::click_and_drag());
     let resp = if total > 0.0 { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
-    // Right-click: A-B repeat, from or to the point clicked.
+    // 右クリック: クリックした地点から、またはそこまでの A-B repeat。
     super::ab_loop::loop_menu(app, ui, &resp, track_rect, total, pos);
-    // A knob shown all the time sticks out of the bar, past the clip that cuts the line's
-    // target: it gets a target of its own, above now playing and under menus. Not where the
-    // narrow window's queue floats over it.
+    // 常時表示される knob は bar からはみ出し、line の target を切る clip を超える:
+    // それは独自の target を持ち、再生中画面の上、menu の下にある。狭い
+    // ウィンドウの queue がその上に float する場所ではない。
     let knob_at = pos2(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }, edge_y + progress_px / 2.0);
     let knob_rect = Rect::from_center_size(knob_at, chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h)));
     let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
@@ -1993,26 +1993,26 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.ctx().move_to_top(knob.response.layer_id);
         knob.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
-    // The two targets on two layers, as one.
+    // 2 つの layer 上の 2 つの target を、1 つとして扱う。
     let any = |f: fn(&egui::Response) -> bool| f(&resp) || knob_resp.as_ref().is_some_and(f);
     let at = |f: fn(&egui::Response) -> Option<egui::Pos2>| f(&resp).or_else(|| knob_resp.as_ref().and_then(f));
-    // Pointed at, the wheel seeks (see `seek_wheel`).
+    // pointer が置かれている場合、wheel で seek する (`seek_wheel` を参照)。
     app.seek_wheel.hover(&resp);
     if let Some(k) = &knob_resp {
         app.seek_wheel.hover(k);
-        // Right on the knob, the same menu as on the line.
+        // knob の真上では、line 上と同じ menu。
         super::ab_loop::loop_menu(app, ui, k, track_rect, total, pos);
     }
     let h = theme::anim_bool(ui.ctx(), "progress-h", any(egui::Response::hovered) || any(egui::Response::dragged), 0.15);
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
-    // Along the bottom edge it thickens upward, staying inside the bar.
+    // 下端に沿っては上方向に太くなり、bar の内側に留まる。
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
     let line = Rect::from_min_size(pos2(track_rect.left(), line_y), vec2(track_rect.width(), thick));
     ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, thick));
     if chrome.progress_gradient.len() >= 2 {
-        // Stops along the whole bar, cut off at the position: four vertices a stop.
+        // bar 全体に沿った stop。位置で切り取られる: stop ごとに 4 つの頂点。
         let stops = chrome.progress_gradient.len();
         let at = |i: usize| readable(crate::preset::paint(&chrome.progress_gradient[i], app.accent_color()));
         for i in 0..stops - 1 {
@@ -2030,13 +2030,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
     if (h > 0.0 || always) && total > 0.0 {
         if progress_thumb {
-            // It sticks out above the bar, over now playing (a higher layer than the bar), so
-            // it goes on a layer above both and outside the bar's clip, still under menus.
+            // それは bar の上にはみ出し、再生中画面 (bar より高い layer) の上に来るため、
+            // 両方より上の layer に、bar の clip の外側に置く。menu の下ではある。
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
             let k = if always { 1.0 } else { h };
             let knob = pos2(filled.right(), line.center().y);
-            // A knob colour of the theme's own is for a dark bar: on a light one the knob is
-            // white with a hairline round it, as Windows' light sliders.
+            // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
+            // 白で、その周りに hairline がある。Windows の明るい slider と同様である。
             let edge = (theme::light() && crate::preset::hex(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
             let knob_c = match edge {
                 Some(_) => Color32::WHITE,
@@ -2064,7 +2064,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
         if let Some(p) = at(egui::Response::hover_pos) {
-            // The time tip goes over everything, now playing included.
+            // 時刻の tip はすべての上に来る。再生中画面も含む。
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             let tip = pos2(p.x, line.top() - 16.0);
@@ -2079,7 +2079,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         && let Some(p) = at(egui::Response::interact_pointer_pos)
     {
         let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
-        // Dragged with the left button: a right-click held or moved a little is the menu's.
+        // 左ボタンでドラッグした場合: 右クリックを保持するか少し動かした場合は menu のものである。
         if any(|r| r.dragged_by(egui::PointerButton::Primary)) {
             app.seek_drag = Some(t);
         }
@@ -2091,35 +2091,35 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     let [pad_x, pad_top] = chrome.bar_pad.unwrap_or([16.0, 6.0]);
     let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom()));
-    // Too narrow for the full transport (reported on an iPhone's width): just the song,
-    // play/pause and next, the rest a tap or a swipe up away on Now playing.
+    // 全体の transport には狭すぎる (iPhone の幅で報告された): 曲だけ、
+    // 再生 / 一時停止と次へ。残りは再生中画面で tap するか上へ swipe する距離にある。
     if sidebar_narrow(ui.ctx()) {
         return narrow_player_row(app, ui, row, track, playing);
     }
     let cy = row.center().y;
     let time_under = chrome.time_at == crate::preset::TimeAt::UnderTransport;
-    // Stock YouTube Music's order: the transport on the left, the song in the middle.
+    // YouTube Music 標準の順序: 左に transport、中央に曲。
     let song_middle = chrome.bar_layout == crate::preset::BarLayout::SongMiddle;
     let bar_scale = chrome.icon_scale.clamp(0.75, 1.5);
     let bar_rest = chrome.icon_alpha.clamp(0.5, 1.0);
 
-    // Narrow windows give way in steps so nothing overlaps: the transport tightens, the
-    // volume slider folds into its icon (hover to show it), then the time goes (the
-    // progress line still shows it on hover). The title shortens to keep clear on the left.
+    // 狭いウィンドウは段階的に場所を譲り、何も重ならない: transport が締まり、
+    // 音量 slider がそのアイコンへ折りたたまれ (hover で表示)、次に時刻が消える (progress
+    // line は hover で依然としてそれを表示する)。タイトルは左側で干渉しないよう短くなる。
     let time_c = [theme::with_alpha(theme::text_dim(), chrome.time_alpha), theme::text()];
     let time_galley = |pos: f32, left: bool| widgets::time_galley(ui, &super::fmt_running(pos, total, left), theme::weighted(chrome.time_weight, 13.0), time_c[0]);
     let time_g = (total > 0.0).then(|| time_galley(pos, app.time_left));
-    // Room for the widest it gets, all the time left from the start, so neither a click on
-    // the time nor its counting down folds it away or moves it.
+    // 最大になる場合の場所を常時確保するため、時刻をクリックしても、そのカウントダウンでも、
+    // それが折りたたまれたり移動したりしない。
     let time_w = time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x);
-    // Where the song starts: at the left, or just right of the left-hand transport, the
-    // middle of what's left then being about the bar's.
+    // 曲が始まる場所: 左端、または左側の transport のすぐ右。その後残りの中央が
+    // bar の中央あたりになる。
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
     let show_dislike = app.rating_settings.player_button;
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
-    // How wide the longer of the title and byline really is, buttons excluded: without the
-    // album that follows the artists (see below), and with it when they leave room for some.
+    // タイトルと byline のうち長い方の実際の幅。ボタンは除く: アーティストに続くアルバムなしの場合 (下記参照) と、
+    // アルバムが一部の場所を残す場合にそれを含めた場合。
     let (plain_text, album_text) = track.as_ref().map_or((0.0, 0.0), |t| {
         let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
         let byline = theme::regular(chrome.bar_byline_px);
@@ -2131,29 +2131,29 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         });
         (plain, album)
     });
-    // The speed button, when shown, takes 44 px.
+    // 速度ボタンは、表示される場合、44 px を取る。
     let speed_w = if app.tempo_on { 44.0 } else { 0.0 };
-    // Where the song goes with its text `song_text` wide: (art's middle, text's left, room for
-    // it with the song in the middle, where its buttons end).
+    // 曲がそのテキスト幅 `song_text` で置かれる場所: (art の中央、テキストの左端、そのための場所
+    // 曲を中央に置いた場合、そのボタンが終わる場所)。
     let place = |song_text: f32| {
         let art_x = if song_middle {
-            // The song centred in the bar, never under the transport to its left.
+            // 曲は bar の中央に置かれ、その左の transport の下には決して置かれない。
             let block = art_side + 14.0 + song_text.min(title_w(f32::INFINITY)) + song_tail;
             let min = if show_dislike { 290.0 } else { 300.0 };
             (row.center().x - block / 2.0 + art_side / 2.0).max(row.left() + min)
         } else {
             row.left() + 30.0
         };
-        // A record peeking out of the thumbnail takes room before the title.
+        // サムネイルから覗くレコードは、タイトルの前に場所を取る。
         let song_x = art_x + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
-        // Leave room for the right-hand controls even when volume has folded into its icon.
+        // 音量がそのアイコンへ折りたたまれている場合でも、右側のコントロールの場所を残す。
         let middle_room = row.right() - 240.0 - speed_w - song_tail - song_x;
         let song_end = song_x + if track.is_some() { song_text.min(title_w(middle_room)) + song_tail } else { 0.0 };
         (art_x, song_x, middle_room, song_end)
     };
-    // Room between the repeat button's edge (plus a gap) and the speed/output/lyrics/queue/expand/
-    // mini player buttons. The volume with its slider takes 140 px plus the time; the icon alone, 36.
-    // (Transport tightened, volume folded into its icon, room for the time.)
+    // repeat ボタンの端 (と gap) から、速度 / 出力 / 歌詞 / queue / 展開 /
+    // mini player ボタンまでの間の場所。音量は slider とともに 140 px と時刻分を取る。アイコンだけでは 36。
+    // (transport が締まり、音量がそのアイコンへ折りたたまれ、時刻の場所がある)。
     let fits = |song_end: f32| {
         let free = |half: f32| row.right() - 200.0 - speed_w - if song_middle { song_end } else { row.center().x + half + 12.0 };
         let tight = free(141.0) < 140.0 + time_w;
@@ -2161,56 +2161,56 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let compact_vol = free(half) < 140.0 + time_w || chrome.volume_on_hover || chrome.hide_volume;
         (tight, compact_vol, free(half) >= if compact_vol { 36.0 } else { 140.0 } + time_w)
     };
-    // The album only takes room that's free: never the volume slider's or the time's.
+    // アルバムは空いている場所だけを使う: 音量 slider や時刻の場所は決して使わない。
     let album_fits = fits(place(album_text).3) == fits(place(plain_text).3);
     let (art_x, song_x, middle_room, song_end) = place(if album_fits { album_text } else { plain_text });
     let (tight, compact_vol, time_fits) = fits(song_end);
     let half = if tight { 125.0 } else { 141.0 };
     let show_time = time_fits && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
-    // In a narrow window the thumbs-down folds into the song's menu (Dislike is there too)
-    // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
-    // with the song on the left, where the room depends on the window's width alone. A disliked
-    // song keeps it: the red thumb is all that shows it, and the menu can't take it back.
+    // 狭いウィンドウでは thumbs-down は曲の menu へ折りたたまれる (Dislike もそこにある)
+    // タイトルに数ポイントだけ残すのではなく: 最小サイズで "…" に切られていた。曲が左にある場合にのみ。
+    // そこでは場所はウィンドウ幅だけに依存する。dislike された
+    // 曲はそれを保持する: 赤い thumb がそれを示す唯一のものであり、menu では取り消せない。
     let disliked = app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
     let show_dislike = show_dislike && (song_middle || disliked || row.center().x - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
 
-    // Left: now playing
+    // 左: 再生中
     if let Some(t) = &track {
         let art = Rect::from_center_size(pos2(art_x, cy), Vec2::splat(art_side));
         let thumb_r = chrome.thumb_radius.unwrap_or(theme::thumb_radius() + 1.0);
-        // Under the song, sized once the title and its buttons have been placed.
+        // 曲の下に置かれ、タイトルとそのボタンが配置された時点でサイズが決まる。
         let block_slot = chrome.track_block.map(|_| ui.painter().add(egui::Shape::Noop));
         let x = song_x;
-        // With the song on the left, its buttons end before the shuffle button.
+        // 曲が左にある場合、そのボタンは shuffle ボタンの前で終わる。
         let room = if song_middle { middle_room } else { row.center().x - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
-        // Right click on the song has everything about it, like on any song's row. Registered
-        // first, so the art, title and artist links above it keep their clicks; they get the
-        // same menu below.
+        // 曲を右クリックすると、その曲に関するすべてが表示される。どの曲の行でも同様である。最初に登録する
+        // ため、その上の art、タイトル、アーティストのリンクは自身の click を保持する。それらは
+        // 同じ menu を下で得る。
         let song_area = Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()));
         let song_menu = ui.interact(song_area, ui.scope_id().with("song-menu"), Sense::click());
-        // Between the art, the title and the artists, a click is on the bar's empty space.
+        // art、タイトル、アーティストの間では、クリックは bar の空きスペースに対するものである。
         if song_menu.clicked() {
             app.actions.push(Action::OpenNowPlaying(!app.np_open));
         }
         let mut menu_on = vec![song_menu];
         if let Some(secs) = look.chrome.disc_secs {
-            // A record peeking out from behind the thumbnail, spinning while it plays.
+            // サムネイルの背後から覗くレコード。再生中は回転する。
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-            // Out of its sleeve while playing, back in on pause, if the theme has it move.
+            // 再生中は sleeve から出て、一時停止すると戻る。theme にその動きがある場合。
             let slide = look.cover.disc_slide_secs;
             let out = if slide > 0.0 { theme::ease_in_out(ui.ctx().animate_bool_with_time(egui::Id::unique("bar-disc-out"), playing, slide / theme::anim_speed())) } else { 1.0 };
             let c = art.center().lerp(art.right_center(), out);
             ui.painter().circle_filled(c, art.height() * 0.46, Color32::from_gray(18));
-            // Its edge, or on a dark bar only the label in the middle shows.
+            // その端。または暗い bar では中央のラベルだけが表示される。
             ui.painter().circle_stroke(c, art.height() * 0.46, egui::Stroke::new(1.0, theme::glass(0.25)));
             let dot = c + vec2(turn.cos(), turn.sin()) * art.height() * 0.28;
             ui.painter().circle_filled(c, art.height() * 0.14, progress_color);
             ui.painter().circle_filled(dot, 1.6, theme::glass(0.5));
         }
         let ar = ui.interact(art, ui.scope_id().with("np-art"), Sense::click());
-        // Like the corner's button: opens now playing, or closes it while it's open.
+        // 角のボタンと同様: 再生中画面を開くか、開いている間は閉じる。
         let np_open = app.np_open;
         let ar = named(ar, if np_open { crate::tr!("ui-close-now-playing") } else { crate::tr!("ui-open-now-playing") }).on_hover_cursor(egui::CursorIcon::PointingHand);
         menu_on.push(ar.clone());
@@ -2220,8 +2220,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same((art.width() / 2.0) as u8)));
             }
-            // The thumbnail as a little record. Frames for it come from the player's own
-            // pace; paused, it holds still.
+            // サムネイルを小さなレコードとして表示する。その frame は player 自身の
+            // ペースから来る。一時停止中は静止する。
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
             widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
             ui.painter().circle_filled(art.center(), 2.0, theme::shade(0.8));
@@ -2249,7 +2249,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             app.actions.push(Action::OpenNowPlaying(true));
         }
         let mut ax = x;
-        // A byline too long for its room scrolls while hovered, and still opens the artist.
+        // 長すぎる byline は hover 中にスクロールし、依然としてアーティストを開く。
         let byline_font = theme::regular(chrome.bar_byline_px);
         let byline_color = theme::with_alpha(theme::text_dim(), chrome.bar_byline_alpha);
         let byline_area = Rect::from_min_size(pos2(x, cy + 2.0), vec2(w, chrome.bar_byline_px + 4.0));
@@ -2268,7 +2268,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             clip.galley(byline_area.min - vec2(shift, 0.0), g.clone(), byline_color);
             clip.galley(byline_area.min + vec2(cycle - shift, 0.0), g, byline_color);
             if chrome.marquee_fade > 0.0 {
-                // The bar's own colour over each end, so it fades rather than cuts.
+                // 各端の上に bar 自身の色を重ねるため、切れるのではなく fade する。
                 let edge = bar_fill(look, 1.0);
                 let f = chrome.marquee_fade.min(w / 3.0);
                 hgradient(&clip, Rect::from_min_size(byline_area.min, vec2(f, byline_area.height())), edge, Color32::TRANSPARENT);
@@ -2310,8 +2310,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     break;
                 }
             }
-            // Then the album, as on the website, when the artists leave room for some of it;
-            // it opens the album (#491). Most videos and episodes have none.
+            // 次にアルバム。ウェブサイトと同様、アーティストがその一部の場所を残す場合。
+            // それはアルバムを開く (#491)。ほとんどの動画や episode にはない。
             if let Some(album) = t.album.as_ref().filter(|a| album_fits && !cut && !a.name.trim().is_empty()) {
                 let sep = if t.artists.is_empty() { "" } else { " \u{2022} " };
                 let sep_w = ui.painter().layout_no_wrap(sep.to_owned(), byline_font.clone(), byline_color).size().x;
@@ -2337,8 +2337,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 }
             }
         }
-        // Like: a heart right after the title/artist, filled red when liked.
-        // What's heard, like Now playing's menu: a song version standing in for the music video.
+        // Like: タイトル / アーティストの直後にあるハート。like されると赤く塗られる。
+        // 聞こえるもの。再生中画面の menu と同様: music video の代わりとなる曲のバージョン。
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
         let text_end = tr.right().max(ax).min(x + w);
@@ -2363,7 +2363,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
         let rating_size = 19.0;
         let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-        // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
+        // 一部の theme では静止時に隠れ、pointer が曲の上に来るとすぐに表示され、like された曲は常に表示する。
         let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
         let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
         let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
@@ -2380,21 +2380,21 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if show_dislike {
             super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
         }
-        // Hidden at rest with the heart in the same themes; kept while its menu is open.
+        // ハートと同じ theme では静止時に隠れる。その menu が開いている間は保持される。
         let kid = ui.scope_id().with("song-more");
         let open_id = kid.with("open");
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options"));
-            // Up from the bar: below it is the window's edge.
+            // bar から上方向へ: その下はウィンドウの端である。
             widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, liked, None, &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
     }
 
-    // Centre: transport
+    // 中央: transport
     let accent = app.accent_color();
-    // Active dots stay inside a short bar, clear of a progress line along its bottom.
+    // アクティブな点は短い bar の内側に留まり、その下端に沿った progress line を避ける。
     let dot_floor = full.bottom() - 5.0 - if at_bottom { progress_px } else { 0.0 };
     let center = if song_middle { pos2(row.left() + 130.0, cy) } else { pos2(row.center().x, cy) } + vec2(chrome.transport_shift + chrome.transport_shift_frac * full.width(), if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
     let ctl = |ui: &mut Ui, dx: f32, glyph: char, name: &str, active: bool, size: f32| -> bool {
@@ -2483,7 +2483,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         && let Some(g) = time_g.clone()
     {
         let at = pos2(center.x - g.size().x / 2.0, center.y + 21.0);
-        // As wide as the wider of the two, so a second click lands on it too; clear of Play above.
+        // 2 つのうち広い方と同じ幅にするため、2 回目のクリックもそこに着地する。上の Play を避ける。
         let hit = Rect::from_x_y_ranges(center.x - time_w / 2.0..=center.x + time_w / 2.0, at.y.max(pr.bottom())..=at.y + g.size().y);
         widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
     }
@@ -2491,15 +2491,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         && let Some(g) = time_g.clone()
     {
         let at = pos2(line.center().x - g.size().x / 2.0, edge_y - g.size().y - 3.0);
-        // Clear of the progress line's target below, which a press there drags.
+        // 下の progress line の target を避ける。そこへの press はそれをドラッグする。
         let hit = Rect::from_x_y_ranges(line.center().x - time_w / 2.0..=line.center().x + time_w / 2.0, at.y..=(at.y + g.size().y).min(bar_hit.top()));
         widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
     }
 
-    // Right: time, volume, lyrics, queue, expand
+    // 右: 時刻、音量、歌詞、queue、展開
     let mut rx = row.right();
     let mut right_btn = |ui: &mut Ui, glyph: char, name: &str, active: bool| -> egui::Response {
-        // The button is the icon's size plus 16: centred, whatever the theme scales it to.
+        // ボタンはアイコンのサイズに 16 を加えたもの: theme がそれをどれだけ拡大しても中央に来る。
         let size = 18.0 * bar_scale;
         let r = Rect::from_center_size(pos2(rx - 18.0, cy), Vec2::splat(size + 16.0));
         rx -= 40.0;
@@ -2511,7 +2511,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
         resp
     };
-    // Right to left: now playing keeps the corner (as in YouTube Music), the mini player next to it.
+    // 右から左へ: 再生中画面が角を保持し (YouTube Music と同様)、mini player がその隣にある。
     if right_btn(ui, if app.np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, crate::tr!("ui-now-playing"), app.np_open).clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
@@ -2521,7 +2521,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, icon::LIST_MUSIC, crate::tr!("ui-queue"), app.queue_shown()).clicked() {
         app.toggle_queue();
     }
-    // Not lit for a song without lyrics: now playing shows its artwork instead.
+    // 歌詞のない曲では点灯しない: 再生中画面は代わりにその artwork を表示する。
     let lyrics_on = app.np_open && app.np_tab == NpTab::Lyrics && !app.no_lyrics();
     if right_btn(ui, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
         if lyrics_on {
@@ -2531,9 +2531,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             app.actions.push(Action::OpenNowPlaying(true));
         }
     }
-    // Where the music plays: network speakers' kind, its name saying which, lit only while
-    // the music goes (or is on its way) to them. Not found yet, or let go of while nothing
-    // plays, they're only what's picked.
+    // 音楽が再生される場所: ネットワークスピーカーの種類、その名前がどれかを示し、音楽が
+    // そこへ送られている (または送られる途中である) 間だけ点灯する。まだ見つからない場合、または何も
+    // 再生されていない間に離された場合は、選ばれたものにすぎない。
     let kind = app.destination.kind();
     let mut lit = false;
     let name = match kind {
@@ -2564,9 +2564,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         tempo_button(app, ui, Rect::from_center_size(pos2(rx - 20.0, cy), vec2(40.0, 18.0 * bar_scale + 16.0)), bar_rest, accent, dot_floor);
         rx -= 44.0;
     }
-    // Volume: a slider beside its icon, or in a narrow window the icon alone with the
-    // slider in a small popup above it while the pointer is over either. A theme that
-    // hides the volume hides only the slider in the bar: the icon and its popup stay.
+    // 音量: そのアイコンの隣にある slider、または狭いウィンドウではアイコンだけで、
+    // pointer がどちらかの上にある間、その上に小さな popup の中に slider がある。theme が
+    // 音量を隠す場合、bar 内の slider だけを隠す: アイコンとその popup は残る。
     let vol = app.audio.volume();
     let vi = if compact_vol {
         Rect::from_center_size(pos2(rx - 16.0, cy), Vec2::splat(32.0))
@@ -2579,13 +2579,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let mresp = named(ui.interact(vi, ui.scope_id().with("mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
     icon_at(ui, vi.center(), vglyph, 18.0, if mresp.hovered() { theme::text() } else { theme::text_dim() });
     if compact_vol {
-        // This whole function only ever runs on a wide window (`player_bar` returns
-        // early into `narrow_player_row` on a narrow one, which has its own volume
-        // button — `narrow_volume_button` — instead), so this popup only ever needs
-        // the hover it already had: there's no touch case to design for here.
+        // この関数全体は広いウィンドウでのみ実行される (`player_bar` は狭いウィンドウでは
+        // 早い段階で `narrow_player_row` へ入り、それには独自の音量
+        // ボタン — `narrow_volume_button` — が代わりにある) ため、この popup は
+        // 既に持っていた hover だけを必要とする: ここで設計すべき touch のケースはない。
         let pop_id = ui.scope_id().with("vol-pop");
         let pop = Rect::from_center_size(pos2(vi.center().x, full.top() - 30.0), vec2(140.0, 40.0));
-        // Stays open across the gap between icon and popup, and while dragging.
+        // アイコンと popup の間の gap を越えても開いたままであり、ドラッグ中も同様である。
         let keep = ui.ctx().pointer_hover_pos().is_some_and(|p| pop.union(vi).expand(4.0).contains(p))
             || ui.input(|i| i.pointer.any_down());
         let open = mresp.hovered() || (ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false)) && keep);
@@ -2600,14 +2600,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 volume_slider(app, ui, Rect::from_center_size(r.center(), vec2(r.width() - 32.0, 20.0)), "s");
             });
         }
-        // Scrolling over the icon still sets the volume.
+        // アイコンの上でスクロールしても音量を設定できる。
         let scroll = if mresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
             app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
         }
     }
-    // On a touch window the same tap instead opens the slider (above); dragging it
-    // down to 0 is how touch mutes.
+    // touch ウィンドウでは、同じ tap で代わりに slider を開く (上)。それを 0 までドラッグするのが
+    // touch での mute の方法である。
     if mresp.clicked() && !app.narrow {
         super::mini::toggle_mute(app, ui);
     }
@@ -2620,12 +2620,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// Where Mute keeps the volume to go back to (the player bar's and the mini player's).
+/// Mute が戻るための音量を保持する場所 (player bar と mini player のもの)。
 pub fn unmute_id() -> egui::Id {
     egui::Id::unique("unmute")
 }
 
-/// What volume normalization does to the song playing, for its setting. None while it's off.
+/// その設定のために、再生中の曲に対して音量正規化が行うこと。無効の間は None。
 pub(super) fn normalization_note(app: &App) -> Option<String> {
     if app.normalize == crate::audio::Normalize::Off {
         return None;
@@ -2640,8 +2640,8 @@ pub(super) fn normalization_note(app: &App) -> Option<String> {
     })
 }
 
-/// The volume track: click or drag to set, scroll over it to nudge. Pointed at, the
-/// volume shows above the knob.
+/// 音量 track: クリックまたはドラッグで設定し、その上でスクロールして微調整する。pointer が置かれると、
+/// 音量が knob の上に表示される。
 pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str) {
     let vol = app.audio.volume();
     let vresp = ui.interact(slider, ui.scope_id().with(salt), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2666,8 +2666,8 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
         }
     }
     if vh > 0.0 {
-        // Where the volume is now, after this frame's drag or scroll. Above everything,
-        // so the player bar's popup slider doesn't cut it off.
+        // この frame のドラッグまたはスクロールの後の、現在の音量。すべての上に表示するため、
+        // player bar の popup slider がそれを切らない。
         let now = app.audio.volume();
         let at = pos2(track_r.left() + track_r.width() * now, track_r.top() - 12.0);
         let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with((salt, "pct")));
@@ -2675,32 +2675,32 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
     }
 }
 
-// ------------------------------------------------------------------ queue drawer
+// ------------------------------------------------------------------ キュードロワー
 
-/// The side Up next's width: narrowest, as it starts, and widest.
+/// 側面の Up next の幅: 最小、開始時、最大。
 pub const QUEUE_W: (f32, f32, f32) = (300.0, 340.0, 720.0);
-/// What the page keeps beside a widened Up next.
+/// ページが広げた Up next の隣に保持するもの。
 pub const QUEUE_PAGE_MIN: f32 = 480.0;
 
-/// The width saved, or as it starts.
+/// 保存された幅、または開始時の幅。
 pub fn load_queue_w(saved: Option<String>) -> f32 {
     saved.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(QUEUE_W.1).clamp(QUEUE_W.0, QUEUE_W.2)
 }
 
-/// How wide Up next is drawn: as dragged, within `room`, but never narrower than its least.
+/// Up next が描かれる幅: ドラッグされたもの。`room` の範囲内だが、その最小値より狭くはならない。
 pub fn queue_w(app: &App, room: f32) -> f32 {
     app.queue_w.min(room).max(QUEUE_W.0)
 }
 
-/// Up next's left edge (`panel` is the panel): drag it to make Up next wider or narrower,
-/// within `room`; a double click puts it back.
+/// Up next の左端 (`panel` は panel): ドラッグして Up next を広くしたり狭くしたりする。
+/// `room` の範囲内。ダブルクリックで元に戻す。
 pub fn queue_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect, room: f32) {
-    // Below the title bar's row, which moves the window, and mostly over the panel: the
-    // page's scroll bar is just left of it.
+    // title bar の行 (ウィンドウを移動する) の下であり、主に panel の上にある: ページの
+    // scroll bar はそのすぐ左にある。
     let edge = Rect::from_min_max(pos2(panel.left() - 2.0, panel.top() + super::titlebar::HEIGHT), pos2(panel.left() + 5.0, panel.bottom()));
     egui::Area::new(egui::Id::unique("queue-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);        if resp.dragged() {
-            // Leftwards is wider. From the width drawn, so a drag starts where the edge is.
+            // 左方向が広い。描かれた幅から始めるため、ドラッグは端がある場所から始まる。
             let from = app.queue_w.min(room).max(QUEUE_W.0);
             app.queue_w = (from - resp.drag_delta().x).clamp(QUEUE_W.0, room.clamp(QUEUE_W.0, QUEUE_W.2));
         }
@@ -2717,12 +2717,12 @@ pub fn queue_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect, room
 
 pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     let q = &app.look().app;
-    // The card is dark in light mode too: what's on it stays white.
+    // card は light mode でも暗い: その上にあるものは白のままである。
     let mut white_on_card = false;
     if q.queue_card
         && let Some(t) = app.current().cloned()
     {
-        // The heading on a card of what's playing.
+        // 再生中のものの card 上にある見出し。
         let r = Rect::from_min_size(ui.cursor().min - vec2(4.0, 6.0), vec2(ui.available_width() + 8.0, 44.0));
         widgets::paint_cover_fill(ui, r, &t.thumbs, Color32::from_gray(110));
         ui.painter().rect_filled(r, 0.0, theme::shade(0.35));
@@ -2730,7 +2730,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Left of the window buttons, which sit over the drawer's top right.
+            // ウィンドウボタンの左。drawer の右上に重なって置かれる。
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
             let close = if white_on_card {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
@@ -2746,20 +2746,20 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             if close.clicked() {
                 app.queue_open = false;
             }
-            // Left of Close, with more in the queue than the song playing.
+            // Close の左。queue 内に再生中の曲より多くのものがある場合。
             if app.queue.tracks.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
                 app.actions.push(Action::QueueClear);
             }
-            // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
+            // Clear queue の左。サインイン時: すべてを新しい playlist または自身のものへ入れる。
             if app.logged_in && !app.queue.tracks.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
                 app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
             }
-            // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
+            // 見出しは最後に、残りの場所に置く: 長い翻訳は短く切られ、ボタンの下には描かれない。
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let label = crate::tr!("ui-up-next");
                 let (label, size) = if q.queue_upper { (label.to_uppercase(), 13.0) } else { (label.to_owned(), 20.0) };
                 let font = theme::bold(size);
-                // Cut at its end, which in Arabic is its left: egui's own truncation keeps the end.
+                // その末尾で切る。アラビア語ではそれは左側である: egui 自身の truncation が末尾を保持する。
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ui.fonts_mut(|f| f.row_height(&font))), Sense::hover());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
                 text_at(ui, r.min, &label, font, if white_on_card { Color32::WHITE } else { theme::text() }, r.width());
@@ -2770,8 +2770,8 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     queue_list(app, ui, "drawer");
 }
 
-/// "Play similar songs automatically". A long translation wraps: one wider than Up next
-/// would widen it past the window, and the page would take that overflow, over the drawer.
+/// "Play similar songs automatically"。長い翻訳は折り返す: Up next より広いと
+/// それがウィンドウを超えて広がり、隣のページがその overflow を drawer の上へ持ち込んでしまう。
 fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
     ui.horizontal(|ui| {
         ui.add_space(pad);
@@ -2780,7 +2780,7 @@ fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
     });
 }
 
-/// "Playing from playlist", and its name, which opens it.
+/// "Playing from playlist" と、その名前。クリックすると開く。
 fn playing_from(app: &mut App, ui: &mut Ui) {
     let Some((label, name, target)) = app.playing_from() else { return };
     ui.label(egui::RichText::new(label).font(theme::regular(12.5)).color(theme::text_dim()));
@@ -2793,15 +2793,15 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
         ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text()));
     }
     if resp.clicked() {
-        // Liked Music is Library › Songs, where it was played from.
+        // Liked Music は Library › Songs であり、そこから再生された場所である。
         let liked = matches!(&target, Target::Playlist(id) if id == super::lists::LIKED_MUSIC);
         app.actions.push(if liked { Action::Go(Page::Library(LibTab::Songs)) } else { Action::Open(target) });
     }
     ui.add_space(8.0);
 }
 
-/// The whole queue, scrolled to the current song when it changes: the songs already
-/// played are above it. Shared by the drawer and now playing.
+/// queue 全体。現在の曲が変わるとそこへスクロールする: 既に再生された曲は
+/// その上にある。drawer と再生中画面で共有される。
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
     let q = app.look().app.queue_look;
@@ -2811,14 +2811,14 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         return;
     }
     let start = app.queue.index.unwrap_or(0);
-    // Above the list, so they stay in sight however far up it's scrolled.
+    // リストの上に置くため、どれだけ上にスクロールしても視界に留まる。
     playing_from(app, ui);
     autoplay_toggle(ui, &mut app.autoplay, q.side_pad, crate::tr!("ui-auto-similar"));
     if app.jam.is_host() {
         super::jam::order_row(app, ui, q.side_pad);
     }
     ui.add_space(6.0);
-    // A new current song (or a new queue) brings it back to the top of the list.
+    // 新しい現在の曲 (または新しい queue) は、それをリストの先頭に戻す。
     let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
     let shown = egui::Id::unique(("queue-at", salt));
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
@@ -2831,12 +2831,12 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let accent = app.accent_color();
         let (queue_state, liked, acts, has_current, by, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &app.jam.by, &mut app.row_drag);
         let queue = &queue_state.tracks;
-        // Songs can be dragged into another order, those played too, as in YouTube Music's
-        // queue, and songs dragged in from other lists land where they're let go; in a jam,
-        // by the host.
+        // 曲は別の順序へドラッグでき、再生済みのものも同様である。YouTube Music の
+        // queue と同様であり、他のリストからドラッグインした曲は離した場所に着地する。jam では、
+        // host が行う。
         let (list, movable) = (egui::Id::unique(("queue", salt)), !app.jam.guest());
         let gap = if has_current { q.current_gap } else { 0.0 };
-        // The songs below the current one are `gap` lower.
+        // 現在の曲より下の曲は `gap` だけ下にある。
         let top = ui.cursor().top();
         widgets::visible_rows_gap(ui, queue.len(), start, gap, |ui, i| {
             let t = &queue[i];
@@ -2845,14 +2845,14 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 row_drag::grip(ui, drag, list, i, t);
             }
             let queue_remove = (!current && drag.is_none()).then_some(i);
-            // A jam's songs say who added them, and Smart shuffle's say so.
+            // jam の曲は誰が追加したかを示し、Smart shuffle の曲はその旨を示す。
             let added = match by.get(&t.id) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let o = widgets::RowOpts { current, added, queue_remove, ..rows.opts(liked, t, None, false) };
             if widgets::track_row(ui, t, &o, acts).clicked() {
-                // The playing row pauses/resumes instead of doing nothing.
+                // 再生中の行は、何もしないのではなく、一時停止 / 再開する。
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
         });
@@ -2867,7 +2867,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
 }
 
-// ------------------------------------------------------------------ toast
+// ------------------------------------------------------------------ トースト
 
 pub(super) fn toast_hovered(ctx: &egui::Context) -> bool {
     let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("toast"));
@@ -2886,7 +2886,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     let tl = app.look().app.toast_look.clone();
     let hold = app.toast_hold();
     let undo = app.undo.is_some();
-    // With animations off it's there from its first frame, not a frame later.
+    // アニメーションが無効の場合、1 frame 後ではなく、最初の frame からそこにある。
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
     let screen = ctx.viewport_rect();
@@ -2896,7 +2896,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
         .pivot(Align2::CENTER_BOTTOM)
-        // Above the player bar; in the mini player, over the strip's middle.
+        // player bar の上。mini player では、帯の中央の上。
         .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { bottom } + 14.0 * (1.0 - t)))
         .show(ctx, |ui| {
             ui.set_opacity(t);
@@ -2907,7 +2907,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
             }
             egui::Frame::new()
                 .fill(match crate::preset::hex(&tl.color).filter(|_| !theme::light()) {
-                    // A pale see-through toast under light text only works frosted.
+                    // 明るいテキストの下にある淡い半透明の toast は、frosted の場合にのみ機能する。
                     Some(c) if glass.is_none() && tl.alpha < 0.6 && tl.text_color.is_empty() && c.r() as u32 + c.g() as u32 + c.b() as u32 > 380 => theme::menu_fill_solid(),
                     Some(c) => theme::with_alpha(c, if glass.is_some() { tl.alpha } else { tl.alpha.max(0.85) }),
                     None if glass.is_some() => theme::menu_fill(),
@@ -2945,7 +2945,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     if clicked {
         app.actions.push(Action::Undo);
     }
-    // Frames only while it fades in or out; in between it just waits.
+    // fade in または fade out している間だけ frame を進める。その間はただ待つ。
     if (theme::secs(0.25) as f32..hold).contains(&age) {
         ctx.request_repaint_after(std::time::Duration::from_secs_f32(hold - age));
     } else if age < hold + theme::secs(0.4) as f32 {
@@ -2959,9 +2959,9 @@ mod tests {
 
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, tapped};
 
-    /// A finger that lands on a button and rolls as it lifts still taps it: `egui` drops
-    /// the click once it has moved six points (`InputOptions::max_click_dist`), which a
-    /// thumb at the top of a phone does every time.
+    /// ボタンに指が触れて、離す際に転がっても、依然として tap になる: `egui` は
+    /// 6 ポイント動くと click を取りこぼす (`InputOptions::max_click_dist`)。これはスマートフォンの上部にある親指が
+    /// 毎回行う動きである。
     #[test]
     fn a_finger_that_rolls_as_it_lifts_still_taps() {
         let ctx = egui::Context::default();
@@ -2973,24 +2973,24 @@ mod tests {
             ctx.run_ui(raw, |ui| out.set(tapped(ui, egui::Id::unique("a-button"), rect))).textures_delta.clear();
             out.get()
         };
-        // Down on it, 30 points down it, up inside it.
+        // その上に押して、その 30 ポイント下まで移動し、その内側で離す。
         assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 70.0)]));
         assert!(!feed(vec![touch(egui::TouchPhase::Move, 46.0, 90.0)]));
         assert!(feed(vec![touch(egui::TouchPhase::End, 46.0, 100.0)]));
-        // Down on it, up off it: not a tap.
+        // その上に押して、その外で離す: tap ではない。
         assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 70.0)]));
         assert!(!feed(vec![touch(egui::TouchPhase::End, 46.0, 140.0)]));
-        // Down off it, up on it: not a tap either.
+        // その外で押して、その上で離す: これも tap ではない。
         assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 200.0)]));
         assert!(!feed(vec![touch(egui::TouchPhase::End, 46.0, 70.0)]));
-        // Down on it, then the gesture is taken away.
+        // その上に押して、その後 gesture が奪われる。
         assert!(!feed(vec![touch(egui::TouchPhase::Start, 46.0, 70.0)]));
         assert!(!feed(vec![touch(egui::TouchPhase::Cancel, 46.0, 70.0)]));
         assert!(!feed(vec![touch(egui::TouchPhase::End, 46.0, 70.0)]));
     }
 
-    /// A theme with the app's name in the top bar shows it there only beside the rail: the
-    /// open sidebar has it at its top already (#414).
+    /// top bar にアプリ名を持つ theme は、rail の隣でのみそこに表示する: 展開した
+    /// sidebar は既にその上部にそれを持っている (#414)。
     #[test]
     fn the_apps_name_shows_once() {
         let bar = crate::preset::all().iter().map(|p| &p.app.top_bar).find(|tb| tb.logo_in_bar).expect("a theme with the name in the bar");
@@ -2999,8 +2999,8 @@ mod tests {
         assert!(!logo_in_bar(bar, true, 500.0));
     }
 
-    /// A long translation of the autoplay toggle stays inside Up next: wider, it would push
-    /// the drawer past the window and the page beside it into the drawer (#327).
+    /// autoplay toggle の長い翻訳は Up next の内側に留まる: それより広いと、
+    /// drawer がウィンドウを超え、隣のページが drawer の中へ押し込まれてしまう (#327)。
     #[test]
     fn a_long_autoplay_toggle_keeps_the_page_out_of_up_next() {
         let ctx = egui::Context::default();
@@ -3020,7 +3020,7 @@ mod tests {
         assert!(page.get().right() <= screen.right() - QUEUE_W.0, "{:?}", page.get());
     }
 
-    /// Up next starts at its own width; saved, it stays between its narrowest and widest.
+    /// Up next は自身の幅から始まる。保存された場合は、その最小値と最大値の間に留まる。
     #[test]
     fn queue_width_loads_within_its_range() {
         assert_eq!(load_queue_w(None), QUEUE_W.1);
@@ -3031,7 +3031,7 @@ mod tests {
         assert_eq!(load_queue_w(Some("5000".into())), QUEUE_W.2);
     }
 
-    /// Unsaved or unreadable, the sidebar is the theme's width; saved, it stays in range.
+    /// 保存されていないか読めない場合、sidebar は theme の幅である。保存された場合は範囲内に留まる。
     #[test]
     fn a_saved_sidebar_width_keeps_to_its_range() {
         assert_eq!(parse_sidebar_w("240"), Some(240.0));
@@ -3043,8 +3043,8 @@ mod tests {
         assert_eq!(parse_sidebar_w("wide"), None);
     }
 
-    /// A dragged width leaves the page its room, but the window never takes it below the
-    /// theme's; never dragged, it's the theme's.
+    /// ドラッグした幅はページに場所を残すが、ウィンドウがそれを theme のものより
+    /// 下げることは決してない。一度もドラッグされていない場合は theme のものである。
     #[test]
     fn a_dragged_sidebar_leaves_the_page_room() {
         assert_eq!(fitted_sidebar_w(None, 236.0, 100.0), 236.0);
@@ -3054,7 +3054,7 @@ mod tests {
         assert_eq!(fitted_sidebar_w(Some(210.0), 236.0, 100.0), 210.0);
     }
 
-    /// Unsaved or unreadable, the background is the theme's own; saved, it stays in range.
+    /// 保存されていないか読めない場合、背景は theme 自身のものである。保存された場合は範囲内に留まる。
     #[test]
     fn background_factors_default_to_the_theme() {
         assert_eq!(load_factor(None, BG_SPEED), 1.0);
@@ -3063,12 +3063,12 @@ mod tests {
         assert_eq!(load_factor(Some("1.50".into()), BG_SPEED), 1.5);
         assert_eq!(load_factor(Some("9".into()), BG_BRIGHTNESS), BG_BRIGHTNESS.1);
         assert_eq!(load_factor(Some("0".into()), BG_SPEED), BG_SPEED.0);
-        // Off its steps (an older or hand-edited save), it comes back onto them.
+        // その step から外れている場合 (古い、または手作業で編集された保存)、その step 上に戻す。
         assert_eq!(load_factor(Some("1.05".into()), BG_SPEED), 1.0);
         assert_eq!(load_factor(Some("0.93".into()), BG_BRIGHTNESS), 0.9);
     }
 
-    /// Animation speed goes from the theme's own up to four times as fast, in quarters.
+    /// アニメーション速度は theme 自身のものから最大 4 倍まで。4 分の 1 刻みである。
     #[test]
     fn a_saved_animation_speed_loads_on_its_steps_and_in_range() {
         let load = |v: &str| load_factor(Some(v.to_owned()), crate::theme::ANIM_SPEED_RANGE);
@@ -3080,7 +3080,7 @@ mod tests {
         assert_eq!(load("0"), 1.0);
         assert_eq!(load("fast"), 1.0);
         assert_eq!(load("NaN"), 1.0);
-        // Off, the step past the fastest, comes back as Off; a number never loads as it.
+        // Off (最速を超えた step) は Off として戻る。数値がそのように読み込まれることは決してない。
         assert_eq!(load_anim_speed(Some(save_anim_speed(crate::theme::ANIM_OFF))), crate::theme::ANIM_OFF);
         assert_eq!(load_anim_speed(Some(save_anim_speed(2.5))), 2.5);
         assert_eq!(load_anim_speed(Some("1000".into())), 4.0);

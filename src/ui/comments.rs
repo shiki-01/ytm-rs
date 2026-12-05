@@ -1,10 +1,10 @@
-//! Now playing's Comments panel (Settings › Playback › Show comments): the playing song's
-//! YouTube comments, Top or Newest, with their replies opening inline. Signed in, a box to
-//! comment in, Reply on each comment, and likes.
+//! 再生中の Comments panel (Settings › Playback › Show comments): 再生中の曲の
+//! YouTube comments を Top または Newest で表示し、replies を inline で開きます。Signed in の場合は、
+//! comment を入力する box、各 comment への Reply、likes が利用できます。
 //!
-//! It all comes from music.youtube.com's own `next` calls: the song's Comments tab holds a
-//! token for the first page, and every list ("N replies", "Show more…", Newest) has its own.
-//! Comments come as entities (`frameworkUpdates`) that each thread points to by key.
+//! すべて music.youtube.com 自身の `next` calls から取得します: 曲の Comments tab には
+//! 最初の page 用の token があり、すべての list ("N replies", "Show more…", Newest) にそれぞれ token があります。
+//! Comments は entities (`frameworkUpdates`) として届き、各 thread が key でそれらを参照します。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
@@ -28,28 +28,28 @@ struct Comment {
     published: String,
     text: String,
     likes: String,
-    /// The count once liked (YouTube sends both).
+    /// Liked 時の count (YouTube は両方を送信します)。
     likes_liked: String,
     replies: String,
     creator: bool,
     hearted: bool,
     liked: bool,
-    /// Top-level only: the token for its replies.
+    /// Top-level のみ: その replies 用の token。
     replies_token: Option<String>,
-    /// Signed in only: what `comment/create_comment_reply` needs to answer it.
+    /// Signed in のみ: それに回答するために `comment/create_comment_reply` が必要とするもの。
     reply_params: Option<String>,
-    /// Signed in only: the `comment/perform_comment_action` actions to like and unlike it.
+    /// Signed in のみ: like と unlike を行うための `comment/perform_comment_action` actions。
     like_action: Option<String>,
     unlike_action: Option<String>,
-    /// Bytes of `text` that are a leading @mention (YouTube shows it as a link, with no
-    /// space after it in the text itself).
+    /// `text` のうち、先頭の @mention に当たる bytes (YouTube は link として表示し、
+    /// text 自体ではその後に space はありません)。
     mention: usize,
 }
 
 #[derive(Clone)]
 enum Node {
     Comment(Box<Comment>, u8),
-    /// "Show more": the next page of this list.
+    /// "Show more": この list の次の page。
     More { token: String, label: String, depth: u8 },
 }
 
@@ -58,26 +58,26 @@ enum Load {
     #[default]
     Loading,
     Ready,
-    /// The song has comments turned off.
+    /// 曲の comments が off になっています。
     Off,
     Failed,
 }
 
 #[derive(Default)]
 struct State {
-    /// The song these are for: another one starts over.
+    /// これらが対象とする曲: 別の曲になると最初からやり直します。
     video: Option<String>,
     load: Load,
     count: String,
-    /// Signed in only: what `comment/create_comment` needs.
+    /// Signed in のみ: `comment/create_comment` が必要とするもの。
     create_params: Option<String>,
-    /// The tokens for Top and Newest, and which is showing.
+    /// Top と Newest 用の tokens と、どちらを表示しているか。
     sort: [Option<String>; 2],
     newest: bool,
-    /// The sort being fetched: its page replaces the list.
+    /// Fetch 中の sort: その page が list を置き換えます。
     sorting: Option<String>,
     root: Vec<Node>,
-    /// A top-level comment's replies, by its id, once opened.
+    /// 開いた後の、top-level comment の replies (その id ごと)。
     threads: HashMap<String, Vec<Node>>,
     open: HashSet<String>,
     pending: HashSet<String>,
@@ -86,9 +86,9 @@ struct State {
     reply_to: Option<String>,
     reply_draft: String,
     note: Option<String>,
-    /// A comment or reply is on its way to YouTube.
+    /// YouTube へ送信中の comment または reply。
     sending: bool,
-    /// Likes clicked here, by comment id, over what YouTube sent.
+    /// ここで click された likes (comment id ごと、YouTube から送られた内容に対する上書き)。
     liked: HashMap<String, bool>,
 }
 
@@ -98,7 +98,7 @@ fn s(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 
-/// The first string keyed `key` anywhere under `v`.
+/// `v` の下のどこかにある、`key` を key とする最初の string。
 fn find_str(v: &Value, key: &str) -> Option<String> {
     match v {
         Value::Object(m) => m.get(key).and_then(Value::as_str).map(str::to_owned).or_else(|| m.values().find_map(|x| find_str(x, key))),
@@ -135,8 +135,8 @@ fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<
     let by_key = |k: &Value| k.as_str().and_then(|key| muts.iter().find(|m| m["entityKey"] == key)).map(|m| &m["payload"]);
     let e = &by_key(&vm["commentKey"])?["commentEntityPayload"];
     let state = by_key(&vm["toolbarStateKey"]).map(|t| &t["engagementToolbarStateEntityPayload"]);
-    // Signed out, the toolbar's commands are sign-ins; signed in, Reply opens a dialog that
-    // carries `createReplyParams`, and like / unlike are comment actions.
+    // Signed out 時は toolbar の commands は sign-ins になり、signed in 時は Reply が dialog を開き、
+    // それが `createReplyParams` を保持し、like / unlike は comment actions になります。
     let surface = by_key(&vm["toolbarSurfaceKey"]).map(|p| &p["engagementToolbarSurfaceEntityPayload"]);
     let action = |k: &str| surface.and_then(|p| p[k]["innertubeCommand"]["performCommentActionEndpoint"]["action"].as_str()).map(str::to_owned);
     Some(Comment {
@@ -159,8 +159,8 @@ fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<
     })
 }
 
-/// `items` as rows at `depth`. A top-level thread keeps its replies behind a token; a
-/// reply's own replies (YouTube nests one level deeper) come inline.
+/// `depth` における rows としての `items`。Top-level thread は replies を token の背後に保持し、
+/// reply 自体の replies (YouTube は 1 level 深く nest します) は inline で届きます。
 fn nodes(items: &[Value], muts: &[Value], depth: u8, out: &mut Vec<Node>) {
     for item in items {
         let t = &item["commentThreadRenderer"];
@@ -186,7 +186,7 @@ fn nodes(items: &[Value], muts: &[Value], depth: u8, out: &mut Vec<Node>) {
     }
 }
 
-/// Split a reply's leading @mention of someone in the thread off its text.
+/// Reply の text から、thread 内の誰かへの先頭の @mention を分離します。
 fn mark_mentions(list: &mut [Node], authors: &[String]) {
     for n in list {
         let Node::Comment(c, d) = n else { continue };
@@ -201,7 +201,7 @@ fn mark_mentions(list: &mut [Node], authors: &[String]) {
     }
 }
 
-/// A first page (the song's, or another sort's): it replaces the list.
+/// 最初の page (曲のもの、または別の sort のもの): list を置き換えます。
 fn fill(st: &mut State, v: &Value) {
     let items = continuation_items(v);
     for item in &items {
@@ -238,8 +238,8 @@ fn open_thread(st: &mut State, app: &App, id: &str, token: String) {
     }
 }
 
-/// What came back for a `Req::Comments`, `Req::CommentsPage` or `Req::CommentAction`, by
-/// its tag (`None`: it failed).
+/// `Req::Comments`、`Req::CommentsPage`、または `Req::CommentAction` に対して返ってきた内容 (その
+/// tag による (`None`: 失敗しました))。
 pub fn on_page(tag: &str, page: Option<Value>) {
     let mut guard = STATE.lock().unwrap();
     let st = &mut *guard;
@@ -277,7 +277,7 @@ pub fn on_page(tag: &str, page: Option<Value>) {
             st.note = Some(if thread.is_some() { crate::tr!("comment-reply-failed") } else { crate::tr!("comment-post-failed") }.into());
             return;
         };
-        // The new comment comes back under actions[].create…Action.contents.
+        // 新しい comment は actions[].create…Action.contents の下に返ってきます。
         let items: Vec<Value> = v["actions"]
             .as_array()
             .into_iter()
@@ -304,7 +304,7 @@ pub fn on_page(tag: &str, page: Option<Value>) {
         }
         return;
     }
-    // A "Show more": the page takes its place.
+    // "Show more": page がその位置を引き継ぎます。
     let Some(v) = page else {
         st.failed.insert(tag.to_owned());
         return;
@@ -333,22 +333,22 @@ enum Act {
     Sort(bool),
     Reply(String, String),
     CancelReply,
-    /// Its params, and the top-level thread it goes under.
+    /// その params と、それが属する top-level thread。
     SendReply(Option<String>, String),
     SendComment,
     CancelComment,
-    /// The comment, the action to send, and whether it ends up liked.
+    /// Comment、その送信する action、最終的に liked になるかどうか。
     Like(String, Option<String>, bool),
     SignIn,
     Retry,
 }
 
-/// The panel: the count and Top / Newest, the comment box, then the comments.
+/// Panel: count と Top / Newest、comment box、そして comments。
 pub fn panel(app: &mut App, ui: &mut Ui) {
     let Some(video) = app.playing_id().map(str::to_owned) else { return };
     let mut guard = STATE.lock().unwrap();
     let st = &mut *guard;
-    // Another song: its own comments, asked for only now that the panel shows.
+    // 別の曲: その曲自身の comments で、panel が表示された今初めて要求します。
     if st.video.as_deref() != Some(video.as_str()) {
         *st = State { video: Some(video.clone()), ..Default::default() };
         app.backend.request(Req::Comments { video_id: video });
@@ -440,7 +440,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// The loaded list: header, comment box, comments and their open replies.
+/// 読み込み済みの list: header、comment box、comments とその開かれた replies。
 fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     let signed_in = app.logged_in;
     let look = app.look();
@@ -491,10 +491,10 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     });
 }
 
-/// A rounded text field in `rect`.
+/// `rect` 内の角丸の text field。
 fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, salt: &str) -> egui::Response {
     let inner = rect.shrink2(vec2(16.0, 0.0));
-    // The fill goes under the text, but how bright it is depends on the field's focus.
+    // Fill は text の下にありますが、その明るさは field の focus に依存します。
     let bg = ui.painter().add(egui::Shape::Noop);
     let edit = ui.put(
         inner,
@@ -513,7 +513,7 @@ fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, salt: &str) -> 
     edit
 }
 
-/// Pills in a row, right-aligned in `rect`: (label, primary, enabled). Which were clicked.
+/// `rect` 内に右寄せで並べた pills: (label, primary, enabled)。どれが click されたか。
 fn pills(ui: &mut Ui, rect: Rect, list: &[(&str, bool, bool)]) -> Vec<bool> {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
     child.spacing_mut().item_spacing.x = 8.0;
@@ -522,7 +522,7 @@ fn pills(ui: &mut Ui, rect: Rect, list: &[(&str, bool, bool)]) -> Vec<bool> {
     clicked
 }
 
-/// The box at the top: signed in, a field to comment in; signed out, a prompt to sign in.
+/// 上部の box: signed in 時は comment 入力用の field、signed out 時は sign in を促す表示。
 fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
     let left = ui.max_rect().left() + pad;
@@ -530,7 +530,7 @@ fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, r
     let top = ui.cursor().top();
     let avatar = Rect::from_min_size(pos2(left, top + 4.0), vec2(32.0, 32.0));
     ui.painter().circle_filled(avatar.center(), 16.0, theme::glass(0.14));
-    // Signed in: the account's own picture, as beside YouTube's box.
+    // Signed in 時: account 自身の画像 (YouTube の box の横にあるものと同様)。
     if let Some(url) = photo.filter(|_| signed_in) {
         widgets::paint_remote(ui, url, avatar, 16.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
@@ -599,7 +599,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     if !c.avatar.is_empty() {
         widgets::paint_remote(ui, &c.avatar, avatar, size / 2.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
-    // @handle · time; the uploader's own handle on a pill, as YouTube marks it.
+    // @handle · time; uploader 自身の handle は pill 上に表示します (YouTube の marking と同様)。
     let y = top + pad;
     let name_font = theme::semibold(13.0);
     let name_r = if c.creator {
@@ -614,8 +614,8 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     };
     text_at(ui, pos2(name_r.right() + 6.0, y + 1.0), &c.published, theme::regular(12.0), theme::text_dim(), tw * 0.3);
     ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
-    // The like: the thumb and count are a button. Liked, the thumb is filled and white;
-    // hover only brightens it.
+    // Like: thumb と count が button です。Liked 時は thumb が塗りつぶされて白くなり、
+    // hover では明るくなるだけです。
     let ty = y + 22.0 + body.size().y + 8.0;
     let liked = st.liked.get(&c.id).copied().unwrap_or(c.liked);
     let count = if liked && !c.likes_liked.is_empty() { &c.likes_liked } else { &c.likes };
@@ -641,7 +641,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
         let prefill = if depth > 0 { format!("{} ", c.author) } else { String::new() };
         acts.push(Act::Reply(c.id.clone(), prefill));
     }
-    // "▾ 11 replies" / "▴ Hide replies", white: a cover-sampled accent can be the backdrop's own colour.
+    // "▾ 11 replies" / "▴ Hide replies" は白: cover から sampling した accent が backdrop 自身の色になる場合があります。
     if toggle {
         let open = st.open.contains(&c.id);
         let label = if open {
@@ -659,13 +659,13 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     }
 }
 
-/// The inside of Lucide's thumbs-up, to fill under its outline glyph (the icon font has
-/// outlines only). Convex pieces of its 24-unit path: the cuff, the hand, the thumb.
+/// Lucide の thumbs-up の内側 (その outline glyph の下を塗るため。icon font には
+/// outlines のみがあります)。その 24-unit path の convex pieces: cuff、hand、thumb。
 fn thumb_fill(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
-    // Map the path's units the way `icon_at` places the glyph: its ink centred on `center`.
+    // `icon_at` が glyph を配置する方法と同様に、path の units を map します: その ink は `center` を中心とします。
     let g = ui.painter().layout_no_wrap(THUMBS_UP.to_string(), theme::icon_font(size), color);
     let ink = g.mesh_bounds;
-    // The stroked path spans x 1..22.75 and y 1..23 (2..21.75 and 2..22, plus a 1-unit stroke).
+    // Stroke された path は x 1..22.75 と y 1..23 に広がります (2..21.75 と 2..22 に 1-unit stroke を加えたもの)。
     let k = if ink.is_positive() { ink.height() / 22.0 } else { size / 24.0 };
     let p = |x: f32, y: f32| center + vec2((x - 11.875) * k, (y - 12.0) * k);
     let pieces: [&[(f32, f32)]; 3] = [
@@ -679,7 +679,7 @@ fn thumb_fill(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
     }
 }
 
-/// A clickable bit of text, white and semibold, on a soft pill when hovered. `true`: clicked.
+/// Click 可能な text の断片 (白で semibold、hover 時は柔らかい pill の上)。`true`: click されました。
 fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &str) -> bool {
     let gw = if glyph.is_some() { 20.0 } else { 0.0 };
     let g = widgets::galley(ui, label, theme::semibold(12.5), Color32::PLACEHOLDER, 240.0);
@@ -696,8 +696,8 @@ fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &st
     resp.clicked()
 }
 
-/// Under the comment being answered: signed in, a field and Cancel / Reply; signed out, a
-/// prompt to sign in.
+/// 回答対象の comment の下: signed in 時は field と Cancel / Reply、signed out 時は
+/// sign in を促す表示。
 #[allow(clippy::too_many_arguments)]
 fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, signed_in: bool, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let right = ui.max_rect().right() - row.pad.max(8.0);
@@ -729,7 +729,7 @@ fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, sig
     ui.allocate_rect(Rect::from_min_max(pos2(x, top), pos2(right, top + h + 12.0)), Sense::hover());
 }
 
-/// "Show more replies", "Loading replies…", or a retry when it failed.
+/// "Show more replies"、"Loading replies…"、または失敗時の retry。
 fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
     let x = ui.max_rect().left() + INDENT * f32::from(depth.min(2)) + pad;

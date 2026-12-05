@@ -1,4 +1,4 @@
-//! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
+//! Discord、Last.fm、ListenBrainz、remote control、system media controls、app icon、updates、tray。
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -23,11 +23,11 @@ impl App {
         }
     }
 
-    /// What's playing, as Discord would get it, paused or not.
+    /// 再生中の内容を、Discord に渡す形式にしたもの。一時停止中かどうかは問わない。
     pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
         let t = self.playing_track()?;
         let now = crate::unix_ms() as i64;
-        // In real time: a song at 2x is over in half its length.
+        // 実時間で計算する。2倍速の曲は長さの半分で終わるためである。
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
         let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
@@ -35,7 +35,7 @@ impl App {
             video_id: t.id.clone(),
             title: t.title.clone(),
             artist: t.artist_line(),
-            // Not an uploaded song's artist or album: only its uploader can open those.
+            // upload された曲の artist や album ではない。それらを開けるのは uploader のみである。
             artist_id: t.first_artist_id().filter(|id| !crate::ytm::uploaded(id)).map(str::to_owned),
             album: t.album.as_ref().map(|a| a.name.clone()),
             album_id: t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !crate::ytm::uploaded(id)),
@@ -49,16 +49,16 @@ impl App {
         })
     }
 
-    /// Mirror playback into Discord. Cheap enough to run every frame: it only sends when
-    /// the card would look different, as on a new song, play/pause, a seek or new settings.
+    /// playback を Discord に反映する。毎 frame 実行しても負荷は低い。card の見た目が変わる場合にのみ送信するためである。
+    /// 新しい曲、play/pause、seek、新しい設定などが該当する。
     pub(super) fn sync_discord(&mut self, ctx: &egui::Context) {
         if self.discord.is_none() {
             return;
         }
         self.want_artist_pic();
         let Some(d) = &self.discord else { return };
-        // A name is sent once it's typed, not a letter at a time: Discord limits how often
-        // the card may change.
+        // 名前は入力された時点で送信し、1文字ごとには送信しない。Discord には card の変更頻度に
+        // 制限があるためである。
         let typing = ctx.memory(|m| m.has_focus(super::presence::name_id()));
         let prefs = &self.discord_prefs;
         let typed;
@@ -80,7 +80,7 @@ impl App {
         }
     }
 
-    /// Look up the playing artist's picture once, when the card's badge shows it.
+    /// card の badge に表示される場合に、再生中の artist の画像を一度だけ検索する。
     fn want_artist_pic(&mut self) {
         let p = &self.discord_prefs;
         if p.badge != crate::discord::BadgeShows::Artist || !p.art || p.hide_details {
@@ -95,10 +95,10 @@ impl App {
         }
     }
 
-    /// The window's title, which the taskbar and Alt+Tab show: the current song, or the
-    /// app's name with none. Named like a browser's picture in picture while the mini
-    /// player is the video: Wayland lets no app put itself above others, but a KDE window
-    /// rule for that title (and the app, ytm-rs) can.
+    /// window の title。taskbar と Alt+Tab に表示される。現在の曲、または
+    /// 曲がない場合は app 名。mini player が video の間は browser の picture in picture のような名前にする。Wayland では app が自身を他の
+    /// window より前面に置けないが、その title (と app 名 ytm-rs) に対する KDE window
+    /// rule では可能である。
     pub(super) fn sync_title(&mut self, ctx: &egui::Context) {
         let want = if self.mini.active() && super::mini::video_active() {
             crate::tr!("player-pip").to_owned()
@@ -111,9 +111,9 @@ impl App {
         }
     }
 
-    /// A notification when a new song starts while the window is hidden, minimized or
-    /// behind other windows (the mini player on show counts as seen). Not for the song
-    /// picked in the app, nor the same song again (Repeat one).
+    /// window が隠れている、最小化されている、または他の window の後ろにあるときに新しい曲が始まった場合の通知 (表示中の mini
+    /// 他の window の後ろにあるときに新しい曲が始まった場合の通知 (表示中の mini player は閲覧済みとみなす)。app 内で選んだ曲については対象外で、
+    /// 同じ曲の繰り返し (Repeat one) も対象外である。
     pub(super) fn sync_song_notification(&mut self, ctx: &egui::Context) {
         if !self.song_notifications || !self.playing() || self.buffering || !crate::notify::available() {
             return;
@@ -146,7 +146,7 @@ impl App {
             let cover = match art {
                 Some(url) => async {
                     let bytes = http.get(&url).timeout(Duration::from_secs(5)).send().await?.error_for_status()?.bytes().await?;
-                    // A new name per song: Windows keeps showing an older picture by its path.
+                    // 曲ごとに新しい名前を使う。Windows は path によって古い画像を表示し続けるためである。
                     let _ = std::fs::remove_dir_all(&dir);
                     std::fs::create_dir_all(&dir)?;
                     let path = dir.join(format!("{}.jpg", file_safe(&id)));
@@ -162,8 +162,8 @@ impl App {
         });
     }
 
-    /// Mirror playback to a Stream Deck plugin, and keep the socket open only while the
-    /// setting is on. Cheap every frame: clients are told only when the snapshot changes.
+    /// playback を Stream Deck plugin に反映し、設定が有効な間だけ socket を開いたままにする。
+    /// 毎 frame でも負荷は低い。snapshot が変わった場合にのみ client へ伝えるためである。
     pub(super) fn sync_remote(&mut self, ctx: &egui::Context) {
         if !self.remote_enabled {
             if self.remote.is_running() {
@@ -193,22 +193,22 @@ impl App {
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
         });
-        // The window may be hidden, and nothing else would move the position along.
+        // window が隠れている場合があり、他に position を進めるものがない。
         if self.playing() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
-    /// Tell Last.fm and ListenBrainz what's playing, and scrobble it once it has played
-    /// half its length or 4 minutes (songs under 30 s don't count). Runs every frame, like
-    /// Discord's.
+    /// 再生中の内容を Last.fm と ListenBrainz へ伝え、長さの半分または4分再生された時点で scrobble する
+    /// (30秒未満の曲は対象外)。Discord と同様に毎 frame 実行する。
+    /// Discord の場合と同様である。
     pub(super) fn sync_scrobbles(&mut self) {
         let result = self.lastfm_result.lock().unwrap().take();
         if let Some(r) = result {
             match r {
                 Ok(name) => {
                     self.toast(crate::tr!("settings-lastfm-connected", name = name.as_str()));
-                    // Only when nothing was listening already, so this play isn't sent twice.
+                    // 既に何も listen していなかった場合のみ。これにより、この再生が二重に送信されない。
                     if self.listenbrainz_user.is_none() {
                         self.scrobble = None;
                     }
@@ -235,7 +235,7 @@ impl App {
         if !lastfm && !listenbrainz {
             return;
         }
-        // A song's music video picked on its switch is still that song.
+        // 曲の switch で選ばれた music video も、その曲自体である。
         let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
@@ -245,7 +245,7 @@ impl App {
             track: t.title.clone(),
             album: t.album.as_ref().map(|a| a.name.clone()),
             duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
-            // When it started, in real time.
+            // 開始時刻。実時間で表す。
             timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,
         };
         if play.artist.is_empty() {
@@ -302,7 +302,7 @@ impl App {
         }
     }
 
-    /// Check the pasted token with ListenBrainz, then keep it.
+    /// 貼り付けられた token を ListenBrainz で確認し、その後保持する。
     pub(super) fn listenbrainz_connect(&mut self) {
         if self.listenbrainz_busy.swap(true, Ordering::Relaxed) {
             return;
@@ -325,7 +325,7 @@ impl App {
         }
     }
 
-    /// Switch the window, tray and shortcuts to another icon.
+    /// window、tray、shortcuts を別の icon に切り替える。
     pub(crate) fn set_app_icon(&mut self, ctx: &egui::Context, id: &'static str) {
         if id == self.app_icon {
             return;
@@ -339,12 +339,12 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         }
         crate::appicon::sync_shortcuts(id, self.backend.data_dir());
-        // `tray_window` makes it again with the new icon.
+        // `tray_window` が新しい icon で作り直す。
         self.tray = None;
         log::info!("app icon: {id}");
     }
 
-    /// Automatic update checks: shortly after launch, then every six hours.
+    /// 自動 update check。起動直後、その後は6時間ごと。
     pub(super) fn tick_updates(&mut self, ctx: &egui::Context, now: f64) {
         use crate::update::{State, Updater};
         if self.updater.is_none() {
@@ -352,7 +352,7 @@ impl App {
             self.updater = Some(Updater::new(self.backend.data_dir(), self.update_nightly, move || c.request_repaint()));
         }
         let Some(u) = self.updater.clone() else { return };
-        // After a check GitHub turned down for its rate limit (a manual one too), again when the limit ends.
+        // rate limit により GitHub に拒否された check (手動のものも含む) の後は、制限が終わる時点で再び行う。
         let next = match u.state() {
             State::RateLimited { until } => now + until.saturating_duration_since(std::time::Instant::now()).as_secs_f64(),
             _ => self.update_checked.map_or(8.0, |t| t + 6.0 * 3600.0),
@@ -363,7 +363,7 @@ impl App {
             self.update_checked = Some(now);
             u.check();
         } else if enabled && !matches!(u.state(), State::Ready { .. }) {
-            // An idle app doesn't repaint on its own: wake up when the next check is due.
+            // idle 状態の app は自発的に repaint しない。次の check の期限が来たときに起きる。
             ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.5) + 0.1));
         }
         match u.state() {
@@ -371,7 +371,7 @@ impl App {
                 self.update_announced = true;
                 self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
-            // A packaged copy (.deb, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
+            // package 化された copy (.deb、Arch、Flatpak)。version ごとに一度だけであり、起動ごとではない (sidebar には表示され続ける)。
             State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
                 self.update_announced = true;
                 self.update_seen = Some(version.clone());
@@ -381,8 +381,8 @@ impl App {
         }
     }
 
-    /// Switch between the stable and nightly update channels, and look for an update
-    /// on the new one if updates are automatic.
+    /// stable channel と nightly update channel を切り替え、自動 update が有効な場合は新しい channel で
+    /// update を検索する。
     pub(super) fn set_update_nightly(&mut self, nightly: bool) {
         if nightly == self.update_nightly {
             return;
@@ -397,27 +397,27 @@ impl App {
         }
     }
 
-    /// Close the app so the downloaded update installs, then relaunch it.
+    /// download 済みの update を install するため app を閉じ、その後再起動する。
     pub(super) fn restart_to_update(&mut self, ctx: &egui::Context) {
         self.restart_for_update = true;
         self.quit(ctx);
     }
 
-    /// Close and start again, e.g. so a new proxy setting takes effect.
+    /// 閉じて再起動する。例えば、新しい proxy 設定を反映するためである。
     pub(super) fn restart(&mut self, ctx: &egui::Context) {
         self.restart_app = true;
         self.quit(ctx);
     }
 
-    /// Settings › General › Open when you sign in. The system's entry is written again
-    /// for every choice but Off, so it starts this copy; how it opens is read at launch.
+    /// Settings › General › Open when you sign in。system の entry は、
+    /// Off 以外のすべての選択で system の entry が書き直されるため、この copy が起動する。開き方は起動時に読み取られる。
     pub(super) fn set_autostart(&mut self, start: crate::autostart::Start) {
         use crate::autostart::Start;
         match crate::autostart::set(start != Start::Off) {
             Ok(()) => {
                 self.autostart = start;
                 self.autostart_error = None;
-                // The tray is where it opens: × should keep it there too.
+                // tray は開く場所である。× でもそこに保持すべきである。
                 if start == Start::Tray {
                     self.close_to_tray = true;
                 }
@@ -429,21 +429,21 @@ impl App {
         }
     }
 
-    /// Close the app for real, even with "Close to tray" on.
+    /// "Close to tray" が有効でも、app を実際に閉じる。
     pub(super) fn quit(&mut self, ctx: &egui::Context) {
         self.exiting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
-    /// "Close to tray": while it's on there's a tray icon, and × hides the window
-    /// behind it. The icon brings the window back or quits. eframe keeps running
-    /// `logic` while the window is hidden.
+    /// "Close to tray"。有効な間は tray icon があり、× で window がその後ろに隠れる
+    /// icon から window を戻すか終了できる。window が隠れている間も eframe は
+    /// `logic` を実行し続ける。
     ///
-    /// On Wayland a window can't hide itself, so × minimizes it instead. It can't
-    /// bring itself back either: the compositor is only asked for attention, and the
-    /// window counts as hidden until it has focus again.
+    /// Wayland では window は自身を隠せないため、× では代わりに最小化する。自身を戻すことも
+    /// できない。compositor に注意を引くよう求めるだけで、
+    /// window は再び focus を得るまで隠れているとみなされる。
     pub(super) fn tray_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        // Turning the setting off and on again tries again after a failure.
+        // 設定を off にして再び on にすると、失敗後に再試行する。
         self.tray_failed &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
@@ -451,11 +451,11 @@ impl App {
             self.tray_error = None;
             match crate::tray::Tray::new(crate::appicon::get(self.app_icon), move || c.request_repaint()) {
                 Ok(t) => self.tray = Some(t),
-                // Without an icon there'd be no way back: × just closes.
+                // icon がなければ戻る方法がない。× では単に閉じる。
                 Err(e) => {
                     log::warn!("tray icon unavailable: {e:#}");
                     if let Some(u) = e.downcast_ref::<crate::tray::Unsupported>() {
-                        // It can't work here: off, with the reason under the setting.
+                        // ここでは動作できない。理由を設定の下に表示して off にする。
                         self.close_to_tray = false;
                         self.tray_error = Some(u.0.clone());
                     } else {
@@ -469,7 +469,7 @@ impl App {
                 self.show_window(ctx);
             }
         }
-        // A launch at sign-in: into the tray once it's there, else minimized.
+        // sign-in 時の起動。tray があればそこへ入り、なければ最小化する。
         if let Some(start) = self.start_hidden.take() {
             if start == crate::autostart::Start::Tray && self.tray.is_some() {
                 ctx.send_viewport_cmd(hide_command(is_wayland(frame)));
@@ -496,12 +496,12 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             hide(self);
         }
-        // Minimized counts as hidden: "Show" is what brings it back.
+        // 最小化も隠れているものとして扱う。"Show" で戻る。
         let shown = |app: &Self| !app.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
         for cmd in crate::tray::take() {
             match cmd {
                 crate::tray::Cmd::Click if !self.tray_click_plays => show(self),
-                // Playing or pausing waits to see it isn't a double-click, which shows the window.
+                // 再生または一時停止は、window を表示する double-click ではないことを確認するまで待つ。
                 crate::tray::Cmd::Click if self.tray_click.take().is_some() => show(self),
                 crate::tray::Cmd::Click => {
                     self.tray_click = Some(std::time::Instant::now());
@@ -509,7 +509,7 @@ impl App {
                 }
                 crate::tray::Cmd::Toggle if shown(self) => hide(self),
                 crate::tray::Cmd::Toggle => show(self),
-                // As the media keys do.
+                // media keys と同様である。
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
                 crate::tray::Cmd::Prev => self.prev(),
@@ -526,7 +526,7 @@ impl App {
             }
         }
         let shown = shown(self);
-        // "Pause" while a song is starting too, as the media controls have it.
+        // media controls と同様に、曲が始まっている間も "Pause" とする。
         let playing = self.playing() || self.buffering;
         let song = self.current().map(|t| (t.title.clone(), t.artist_line()));
         if let Some(t) = &mut self.tray {
@@ -535,8 +535,8 @@ impl App {
         }
     }
 
-    /// The window back for the tray's Show or a later launch. Wayland ignores Visible,
-    /// un-minimizing and Focus, so there it can only ask for attention (see `tray_window`).
+    /// tray の Show または後の起動で window を戻す。Wayland は Visible、
+    /// 最小化解除、Focus を無視するため、そこでは注意を引くよう求めることしかできない (`tray_window` を参照)。
     pub(super) fn bring_back(&mut self, ctx: &egui::Context, wayland: bool) {
         if wayland {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
@@ -545,7 +545,7 @@ impl App {
         }
     }
 
-    /// Bring the window back (from the tray, or minimized) and to the front.
+    /// window を (tray または最小化から) 戻し、前面に出す。
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -553,14 +553,14 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
-    /// Download the media controls' cover through our own client, into a file.
+    /// media controls の cover を独自の client 経由で download し、file に保存する。
     pub(super) fn fetch_media_cover(&self, video_id: String, url: String) {
         let (slot, b) = (self.media_cover.clone(), self.backend.clone());
         let dir = self.backend.data_dir().join("media-cover");
         self.backend.spawn(async move {
             let res = async {
                 let bytes = b.http().get(&url).send().await?.error_for_status()?.bytes().await?;
-                // A new name per song, so Windows doesn't show a cached older cover.
+                // 曲ごとに新しい名前を使う。Windows が cache された古い cover を表示しないためである。
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir)?;
                 let path = dir.join(format!("{}.jpg", file_safe(&video_id)));
@@ -579,7 +579,7 @@ impl App {
     }
 }
 
-/// "Title – Artist" for a song, the app's name without one.
+/// 曲については "Title – Artist"、曲がない場合は app 名。
 fn window_title(song: Option<(&str, String)>) -> String {
     match song {
         Some((title, artist)) if !artist.is_empty() => format!("{title} – {artist}"),
@@ -593,14 +593,14 @@ pub(super) fn is_wayland(frame: &eframe::Frame) -> bool {
     frame.display_handle().is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)))
 }
 
-/// `Visible(false)` does nothing on Wayland; minimizing is what's left.
+/// `Visible(false)` は Wayland では何もしない。残される手段は最小化である。
 fn hide_command(wayland: bool) -> egui::ViewportCommand {
     if wayland { egui::ViewportCommand::Minimized(true) } else { egui::ViewportCommand::Visible(false) }
 }
 
-/// Wayland doesn't say when a minimized window comes back (from the taskbar, say),
-/// but it gets focus again. `left_focus` needs the focus lost first, since the window
-/// still has it for a moment after being minimized.
+/// Wayland は、最小化された window がいつ戻るか (例えば taskbar から) を知らせないが、
+/// 再び focus は得る。`left_focus` では先に focus が失われる必要がある。window は最小化された直後しばらく
+/// まだ focus を保持しているためである。
 fn back_from_tray(focused: bool, left_focus: &mut bool) -> bool {
     if !focused {
         *left_focus = true;
@@ -609,8 +609,8 @@ fn back_from_tray(focused: bool, left_focus: &mut bool) -> bool {
     std::mem::take(left_focus)
 }
 
-/// A song's ID as a file name: only letters, digits, `-` and `_`, so one that isn't a
-/// YouTube ID can't point outside the folder.
+/// 曲の ID を file 名にしたもの。letters、digits、`-`、`_` のみとし、YouTube
+/// ID ではないものが folder の外を指さないようにする。
 fn file_safe(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
 }
@@ -636,12 +636,12 @@ mod tests {
     #[test]
     fn stays_in_tray_until_focus_is_lost_and_regained() {
         let mut left = false;
-        // Still focused just after minimizing: not back yet.
+        // 最小化直後はまだ focus がある。まだ戻っていない。
         assert!(!back_from_tray(true, &mut left));
         assert!(!back_from_tray(false, &mut left));
         assert!(!back_from_tray(false, &mut left));
         assert!(back_from_tray(true, &mut left));
-        // Once only.
+        // 一度だけである。
         assert!(!back_from_tray(true, &mut left));
     }
 }

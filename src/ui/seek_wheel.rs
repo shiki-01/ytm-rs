@@ -1,45 +1,45 @@
-//! The mouse wheel over a seek bar seeks, as it sets the volume over the volume, and so
-//! do ← and →.
+//! seek bar 上の mouse wheel は seek し、volume 上では volume を設定するのと同様に、
+//! ← と → もそうする。
 //!
-//! A seek bar pointed at takes the frame's wheel events before smooth scrolling sees them,
-//! so nothing scrolls under it and a touchpad flick has no coast to seek on with. The
-//! position shown moves at once, as while dragging; the seek itself goes once the wheel
-//! rests, so a fast spin is one seek, not dozens (an HLS or MP3 seek takes a while). The
-//! position shown stays there until playback gets there, so turning on goes on from it.
+//! 指している seek bar は、smooth scrolling が見る前にその frame の wheel events を取得し、
+//! その下では何も scroll せず、touchpad の flick による coast で seek することもない。
+//! 表示位置は dragging 中と同様に即座に動き、seek 自体は wheel が静止した時点で
+//! 実行されるため、速い回転でも数十回ではなく1回の seek になる (HLS や MP3 の seek には時間がかかる)。
+//! 表示位置は playback がそこに到達するまで保持され、さらに回すとそこから続く。
 
 use egui::{Event, MouseWheelSource, MouseWheelUnit, Pos2, Rect};
 
 use super::wheel::{NOTCH_PX, PAUSE, TOUCHPAD_SCALE};
 use super::{Action, App};
 
-/// How far a wheel notch or an arrow key seeks, seconds: YouTube's arrow-key step. Fine enough to hear a
-/// line again, and ten notches go most of a minute.
+/// wheel の1 notch または arrow key で seek する量 (秒): YouTube の arrow-key step。1行を聞き直すのに十分で、
+/// 10 notch でほぼ1分進む。
 const STEP: f32 = 5.0;
-/// A touchpad's points per notch: a swipe that would scroll a page by a notch seeks a step.
+/// touchpad の1 notch あたりの points: page を1 notch scroll する swipe で1 step seek する。
 const NOTCH_PT: f32 = NOTCH_PX / TOUCHPAD_SCALE;
-/// Less than this, a touchpad's drift, moves nothing, seconds.
+/// これ未満の touchpad の drift では何も動かない (秒)。
 const MIN: f32 = 1.0;
-/// How long the wheel rests before the seek goes, seconds.
+/// seek が実行されるまでに wheel が静止する時間 (秒)。
 const SETTLE: f64 = 0.3;
-/// How long the position shown waits for a seek to land before giving up on it, seconds.
+/// 表示位置が seek の到達を待ってから諦めるまでの時間 (秒)。
 const HOLD: f64 = 2.0;
-/// How near playback counts as there, seconds.
+/// playback が到達したとみなす近さ (秒)。
 const NEAR: f32 = 1.0;
-/// How far short of the end the wheel stops, seconds: a seek to the very end finishes the
-/// song, which a notch too many near the end shouldn't.
+/// wheel が end の手前で止まる距離 (秒): 最後まで seek すると曲が終了してしまうため、
+/// end 付近での余分な1 notch でそうならないようにする。
 const END: f32 = 1.0;
 
 pub(super) struct SeekWheel {
-    /// The seek bar pointed at, last frame (set while drawing them).
+    /// 指している seek bar (前 frame、描画時に設定)。
     over: Option<Rect>,
-    /// Seconds turned that haven't moved the position yet (under [`MIN`]).
+    /// 回した秒数のうち、まだ位置を動かしていない分 ([`MIN`] 未満)。
     secs: f32,
-    /// Where it's seeking to, shown until playback gets there; and the song it's in.
+    /// seek 先。playback が到達するまで表示される。およびその曲。
     target: Option<f32>,
     song: Option<String>,
-    /// When the seek went, if it has.
+    /// seek が実行された時刻 (実行済みの場合)。
     sent: Option<f64>,
-    /// When the wheel last turned, and last turned a whole notch.
+    /// wheel が最後に回った時刻、および最後に丸1 notch 回った時刻。
     last: f64,
     notched: f64,
 }
@@ -51,28 +51,28 @@ impl Default for SeekWheel {
 }
 
 impl SeekWheel {
-    /// A seek bar drawn: pointed at, the wheel over it seeks next frame.
+    /// 描画された seek bar: 指していると、その上の wheel で次 frame に seek する。
     pub(super) fn hover(&mut self, resp: &egui::Response) {
         if resp.hovered() {
             self.over = Some(self.over.map_or(resp.interact_rect, |r| r.union(resp.interact_rect)));
         }
     }
 
-    /// Whether it has a position to show: one it's seeking to, or will.
+    /// 表示すべき位置があるかどうか: seek 中の位置、または seek 予定の位置。
     pub(super) fn seeking(&self) -> bool {
         self.target.is_some()
     }
 
-    /// Takes the wheel events over the seek bar pointed at last frame out of one frame's
-    /// `events`, at `time`, the pointer starting at `pointer`, and moves the target from `pos`
-    /// within `0..=total`, short of its end (seconds). Ctrl+wheel zoom stays. Returns whether it took any.
+    /// 前 frame に指していた seek bar 上の wheel events を、1 frame 分の
+    /// `events` から取り除き、`time` 時点で、pointer の開始位置を `pointer` として、target を `pos` から
+    /// `0..=total` の範囲内、end の手前まで動かす (秒)。Ctrl+wheel の zoom は残す。何か取得したかを返す。
     fn take(&mut self, events: &mut Vec<Event>, time: f64, mut pointer: Option<Pos2>, pos: f32, total: f32) -> bool {
         let Some(over) = self.over.take().filter(|_| total > 0.0) else { return false };
-        // A notch anywhere in the frame makes it the wheel's, whatever order its events are in.
+        // frame 内のどこかに notch があれば、その events の順序によらず wheel のものとする。
         if events.iter().any(|e| matches!(e, Event::MouseWheel { unit: MouseWheelUnit::Line | MouseWheelUnit::Page, modifiers, .. } if !(modifiers.command || modifiers.ctrl))) {
             self.notched = time;
         }
-        // Drift from a turn that rested is gone, not added to the next.
+        // 静止した回転による drift は消え、次の回転には加算されない。
         if time - self.last >= SETTLE {
             self.secs = 0.0;
         }
@@ -87,19 +87,19 @@ impl SeekWheel {
             if modifiers.command || modifiers.ctrl || !pointer.is_some_and(|p| over.contains(p)) {
                 return true;
             }
-            // macOS's coast after a flick: nothing scrolls under the bar, and nothing seeks.
+            // macOS の flick 後の coast: bar の下では何も scroll せず、何も seek しない。
             if *source == MouseWheelSource::Momentum {
                 return false;
             }
             let secs = STEP
                 * match unit {
                     MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
-                    // A high-resolution wheel's part notches, between its whole ones (see
-                    // `wheel::Glide`): the notches count already.
+                    // 高解像度 wheel の部分 notch は、完全な notch の間にあるもの (次を参照
+                    // `wheel::Glide`): notch は既に数えられている。
                     MouseWheelUnit::Point if time - self.notched <= PAUSE => 0.0,
                     MouseWheelUnit::Point => delta.y / NOTCH_PT,
                 };
-            // A sideways swipe turns nothing.
+            // 横方向の swipe では何も回らない。
             if secs != 0.0 {
                 self.secs += secs;
                 turned = true;
@@ -108,7 +108,7 @@ impl SeekWheel {
         });
         if turned {
             self.last = time;
-            // Turning on from a seek sent takes more than drift too.
+            // 送信済みの seek からさらに回す場合も、drift より大きな量が必要である。
             if (self.target.is_some() && self.sent.is_none()) || self.secs.abs() >= MIN {
                 let secs = std::mem::take(&mut self.secs);
                 self.shift(secs, pos, total);
@@ -117,22 +117,22 @@ impl SeekWheel {
         events.len() != before
     }
 
-    /// The target moved `secs` on from where it is, or from `pos`, within `0..=total`, short of its end.
+    /// target を現在位置、または `pos` から `secs` だけ進めたもの。`0..=total` の範囲内、end の手前まで。
     fn shift(&mut self, secs: f32, pos: f32, total: f32) {
         let from = self.target.unwrap_or(pos);
-        // Already within `END` of the end, onward goes nowhere (and back still works).
+        // 既に end から `END` 以内にある場合、前進はどこにも行かない (後退は引き続き動作する)。
         let last = (total - END).max(from.min(total));
         let t = (from + secs).clamp(0.0, last);
-        // At the end, a seek there already sent isn't sent again, nor one to where
-        // playback already is.
+        // end では、既に送信済みのそこへの seek は再送されず、現在の playback 位置への seek も
+        // 送信されない。
         if self.target != Some(t) && (self.target.is_some() || t != pos) {
             (self.target, self.sent) = (Some(t), None);
         }
     }
 
-    /// ← or → (`back`) at `time`, playback at `pos` of `total`. A press with no seek under
-    /// way seeks at once, returning where to; a held key's repeats, and presses while one
-    /// is under way, move the target and seek once the key rests, as the wheel does.
+    /// ← または → (`back`) を `time` に押下。playback は `total` のうち `pos` の位置。seek が進行中でない
+    /// 押下では即座に seek し、seek 先を返す。key の長押しによる repeat や、seek 進行中の
+    /// 押下では target を動かし、wheel と同様に key が静止した時点で seek する。
     fn key(&mut self, back: bool, repeat: bool, time: f64, pos: f32, total: f32) -> Option<f32> {
         if total <= 0.0 {
             return None;
@@ -147,8 +147,8 @@ impl SeekWheel {
         None
     }
 
-    /// The target to seek to, once the wheel has rested at `time`; drift too small to move
-    /// is dropped.
+    /// wheel が `time` に静止した後に seek する target。動かすには小さすぎる drift は
+    /// 破棄される。
     fn settled(&mut self, time: f64) -> Option<f32> {
         if self.sent.is_some() || time - self.last < SETTLE {
             return None;
@@ -158,12 +158,12 @@ impl SeekWheel {
         self.target
     }
 
-    /// Whether the seek sent has landed, playback being at `pos` at `time`, or given up on.
+    /// 送信済みの seek が到達したかどうか。`time` 時点で playback が `pos` にあるか、または諦めたか。
     fn landed(&self, time: f64, pos: f32) -> bool {
         self.sent.is_some_and(|sent| self.target.is_some_and(|t| (pos - t).abs() < NEAR) || time - sent >= HOLD)
     }
 
-    /// How long until the wheel counts as rested, or the seek as landed, seconds.
+    /// wheel が静止したとみなされるまで、または seek が到達したとみなされるまでの時間 (秒)。
     fn wait(&self, time: f64) -> Option<f32> {
         let until = match self.sent {
             Some(sent) => sent + HOLD,
@@ -173,8 +173,8 @@ impl SeekWheel {
         Some((until - time).max(0.0) as f32)
     }
 
-    /// Whether something else moved the position shown (`shown`: a drag, a click) or the
-    /// song changed under the target.
+    /// 他の何かが表示位置を動かしたかどうか (`shown`: drag、click)、または
+    /// target の下で曲が変わったかどうか。
     fn stale(&self, shown: Option<f32>, song: Option<&str>) -> bool {
         self.target.is_some_and(|t| shown != Some(t) || self.song.as_deref() != song)
     }
@@ -190,7 +190,7 @@ impl App {
         status.duration().map(|d| d.as_secs_f32()).or(self.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
     }
 
-    /// The target dropped; the position shown, if still its, back to playback's.
+    /// target は破棄される。表示位置がまだそのものであれば、playback の位置に戻る。
     fn seek_wheel_drop(&mut self) {
         if self.seek_drag == self.seek_wheel.target {
             self.seek_drag = None;
@@ -198,7 +198,7 @@ impl App {
         self.seek_wheel.reset();
     }
 
-    /// The target, unless something else moved the position shown or the song changed.
+    /// target。ただし、他の何かが表示位置を動かした場合や曲が変わった場合を除く。
     fn seek_wheel_keep(&mut self) {
         let song = self.current_id().map(str::to_owned);
         if self.seek_wheel.stale(self.seek_drag, song.as_deref()) {
@@ -207,28 +207,28 @@ impl App {
         self.seek_wheel.song = song;
     }
 
-    /// A seek to `at`, seconds: one elsewhere than the wheel's (Previous back to the start,
-    /// a jam guest's) ends the wheel's.
+    /// `at` への seek (秒): wheel 以外によるもの (Previous で先頭に戻る、
+    /// jam guest によるもの) は wheel の seek を終了させる。
     pub(super) fn seek_wheel_seeked(&mut self, at: f32) {
         if self.seek_wheel.target.is_some_and(|t| (t - at).abs() > 0.01) {
             self.seek_wheel_drop();
         }
     }
 
-    /// Before the frame: the wheel over a seek bar moves the position shown. While a button
-    /// is held (a drag) the wheel does nothing there.
+    /// frame の前: seek bar 上の wheel で表示位置を動かす。button が
+    /// 押されている間 (drag 中) は、wheel はそこで何もしない。
     pub(super) fn seek_by_wheel(&mut self, ctx: &egui::Context, events: &mut Vec<Event>, time: f64) {
         self.seek_wheel_keep();
         let total = self.seek_length();
         let pos = self.seek_drag.unwrap_or(self.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0));
         let (down, pointer) = ctx.input(|i| (i.pointer.any_down(), i.pointer.latest_pos()));
-        // Nor for a jam guest the host hasn't given control: the bar would move, then go
-        // back once the host said no.
+        // host が control を与えていない jam guest に対しても同様: bar が動いても、host が拒否すると
+        // 元に戻ってしまうため。
         if down || self.jam.guest_without_control() {
             self.seek_wheel.over = None;
         }
         if self.seek_wheel.take(events, time, pointer, pos, total) {
-            // Nor does a page coasting under it scroll on.
+            // その下で coast している page も scroll し続けない。
             self.wheel.stop_coast();
             if self.seek_wheel.target.is_some() {
                 self.seek_drag = self.seek_wheel.target;
@@ -236,11 +236,11 @@ impl App {
         }
     }
 
-    /// ← or → pressed (`back`), held if `repeat`: 5 seconds back or on. Nothing playing,
-    /// a live stream or a length not known yet has nowhere to go, nor does a queue played
-    /// out (the player has stopped, and drops a seek).
+    /// ← または → の押下 (`back`)、`repeat` の場合は長押し: 5秒戻るか進む。何も再生されていない、
+    /// live stream、または長さがまだ不明な場合は行き先がなく、再生し終えた queue も同様である
+    /// (player は停止しており、seek は破棄される)。
     pub(super) fn seek_by_key(&mut self, ctx: &egui::Context, back: bool, repeat: bool) {
-        // A drag on a seek bar has the position, as it does from the wheel.
+        // seek bar 上の drag が位置を保持する。wheel からの場合と同様である。
         let (down, time) = ctx.input(|i| (i.pointer.any_down(), i.time));
         let played_out = self.ended && self.resume_at.is_none();
         if self.current().is_none() || played_out || down || self.jam.guest_without_control() {
@@ -255,13 +255,13 @@ impl App {
         if let Some(t) = now {
             self.apply(Action::Seek(t));
         }
-        // The seek goes, or the position shown goes back, from the next frame's `seek_wheel_rest`.
+        // seek の実行、または表示位置の復帰は、次 frame の `seek_wheel_rest` から行われる。
         ctx.request_repaint();
     }
 
-    /// In the frame, after the actions and the jam's news (a song changed by them isn't seeked
-    /// in): the seek once the wheel rests, and the position shown back to playback's once it's
-    /// there.
+    /// frame 内で、actions と jam の通知の後 (それらで変わった曲には seek しない):
+    /// wheel が静止した時点で seek し、表示位置は playback が到達したらその位置に戻る。
+    /// 到達後の処理。
     pub(super) fn seek_wheel_rest(&mut self, ctx: &egui::Context, now: f64) {
         self.seek_wheel_keep();
         if let Some(t) = self.seek_wheel.settled(now) {
@@ -292,7 +292,7 @@ mod tests {
         wheel(MouseWheelUnit::Line, n)
     }
 
-    /// One frame over a seek bar at `pos` of a 200 s song; returns the target.
+    /// 200秒の曲の `pos` における seek bar 上の1 frame。target を返す。
     fn turn(w: &mut SeekWheel, mut events: Vec<Event>, time: f64, pos: f32) -> Option<f32> {
         w.over = Some(BAR);
         assert!(w.take(&mut events, time, IN, pos, 200.0));
@@ -304,7 +304,7 @@ mod tests {
     fn notches_seek_a_step_each_and_settle_once() {
         let mut w = SeekWheel::default();
         assert_eq!(turn(&mut w, vec![notch(1.0)], 1.0, 60.0), Some(65.0));
-        // The position shown is the target now; another notch goes on from it.
+        // 表示位置は現在 target であり、次の notch はそこから進む。
         assert_eq!(turn(&mut w, vec![notch(1.0), notch(1.0)], 1.1, 65.0), Some(75.0));
         assert_eq!(turn(&mut w, vec![notch(-1.0)], 1.2, 75.0), Some(70.0));
         assert_eq!(w.settled(1.2 + SETTLE - 0.01), None);
@@ -318,13 +318,13 @@ mod tests {
         let mut w = SeekWheel::default();
         turn(&mut w, vec![notch(1.0)], 1.0, 60.0);
         assert_eq!(w.settled(2.0), Some(65.0));
-        // A slow seek, playback still where it was: another turn goes on from the target.
+        // 遅い seek で playback がまだ元の位置にある場合: 次の回転は target から進む。
         assert!(!w.landed(2.5, 60.0));
         assert_eq!(turn(&mut w, vec![notch(1.0)], 2.5, 65.0), Some(70.0));
         assert!(!w.landed(5.0, 60.0));
         assert_eq!(w.settled(5.0), Some(70.0));
         assert!(w.landed(5.1, 70.2));
-        // Or it never lands.
+        // または、到達しない場合。
         assert!(!w.landed(5.0 + HOLD - 0.01, 60.0));
         assert_eq!(w.wait(5.0 + HOLD - 0.5), Some(0.5));
         assert!(w.landed(5.0 + HOLD, 60.0));
@@ -333,12 +333,12 @@ mod tests {
     #[test]
     fn a_touchpad_seeks_in_proportion_past_its_drift() {
         let mut w = SeekWheel::default();
-        // A Windows touchpad's fractional lines, a tenth of a notch at a time: nothing
-        // until a second's worth, then every bit.
+        // Windows touchpad の小数 lines、1回に notch の10分の1: 何も起きない
+        // 1秒分に達するまで。その後はすべて反映される。
         assert_eq!(turn(&mut w, vec![notch(0.1)], 1.0, 60.0), None);
         assert_eq!(turn(&mut w, vec![notch(0.1)], 1.02, 60.0), Some(61.0));
         assert_eq!(turn(&mut w, vec![notch(0.1)], 1.04, 61.0), Some(61.5));
-        // Points elsewhere, a notch's worth scrolled being a step's.
+        // 他の場所での points、1 notch 分の scroll が1 step 分である。
         let mut w = SeekWheel::default();
         let t = turn(&mut w, vec![wheel(MouseWheelUnit::Point, -2.0 * NOTCH_PT)], 1.0, 60.0).unwrap();
         assert!((t - 50.0).abs() < 1e-3, "{t}");
@@ -367,9 +367,9 @@ mod tests {
         let mut w = SeekWheel::default();
         assert_eq!(turn(&mut w, vec![notch(-3.0)], 1.0, 4.0), Some(0.0));
         let mut w = SeekWheel::default();
-        // A second short of the end, so the song doesn't finish.
+        // end の1秒手前であり、曲は終了しない。
         assert_eq!(turn(&mut w, vec![notch(10.0)], 1.0, 190.0), Some(199.0));
-        // Back from there goes from there, not from past it.
+        // そこから戻る場合はそこからであり、それを超えた位置からではない。
         assert_eq!(turn(&mut w, vec![notch(-1.0)], 1.1, 199.0), Some(194.0));
     }
 
@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn a_high_res_wheels_part_notches_dont_count_twice() {
         let mut w = SeekWheel::default();
-        // A part notch ahead of the notch in its frame, then one later in the spin.
+        // その frame 内の notch より先行する部分 notch、その後の回転中の notch。
         assert_eq!(turn(&mut w, vec![wheel(MouseWheelUnit::Point, 1.25), notch(1.0)], 1.0, 60.0), Some(65.0));
         assert_eq!(turn(&mut w, vec![wheel(MouseWheelUnit::Point, 1.25)], 1.1, 65.0), Some(65.0));
     }
@@ -396,11 +396,11 @@ mod tests {
         let mut events = vec![notch(1.0)];
         assert!(!w.take(&mut events, 1.0, IN, 60.0, 200.0));
         assert_eq!(events.len(), 1);
-        // A live stream, or a length not known yet.
+        // live stream、または長さがまだ不明な場合。
         w.over = Some(BAR);
         assert!(!w.take(&mut events, 1.0, IN, 0.0, 0.0));
         assert_eq!(events.len(), 1);
-        // Pointed at only counts for the next frame.
+        // 指していることは次 frame についてのみ有効である。
         assert_eq!(w.over, None);
     }
 
@@ -411,7 +411,7 @@ mod tests {
         assert!(w.take(&mut events, 1.0, IN, 60.0, 200.0));
         assert_eq!(events.len(), 4);
         assert_eq!(w.target, Some(65.0));
-        // Already off it.
+        // 既に外れている場合。
         let mut w = SeekWheel { over: Some(BAR), ..SeekWheel::default() };
         let mut events = vec![notch(1.0)];
         assert!(!w.take(&mut events, 1.0, Some(pos2(50.0, 40.0)), 60.0, 200.0));
@@ -433,7 +433,7 @@ mod tests {
         assert!(!w.stale(None, Some("b")));
         turn(&mut w, vec![notch(1.0)], 1.0, 60.0);
         assert!(!w.stale(Some(65.0), Some("a")));
-        // A drag, a click clearing it, another song.
+        // drag、それを消す click、別の曲。
         assert!(w.stale(Some(30.0), Some("a")));
         assert!(w.stale(None, Some("a")));
         assert!(w.stale(Some(65.0), Some("b")));
@@ -444,15 +444,15 @@ mod tests {
         let mut w = SeekWheel::default();
         turn(&mut w, vec![notch(1.0)], 1.0, 60.0);
         assert_eq!(w.settled(2.0), Some(65.0));
-        // A sideways swipe, then a touchpad's drift, while the seek lands.
+        // 横方向の swipe、次に touchpad の drift。seek が到達する間。
         let sideways = Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(30.0, 0.0), phase: TouchPhase::Move, modifiers: Modifiers::NONE, source: MouseWheelSource::Unknown };
         assert_eq!(turn(&mut w, vec![sideways], 2.1, 65.0), Some(65.0));
         assert_eq!(turn(&mut w, vec![notch(0.1)], 2.2, 65.0), Some(65.0));
         assert_eq!(w.settled(3.0), None);
-        // More than drift goes on from the target.
+        // drift より大きな量は target から進む。
         assert_eq!(turn(&mut w, vec![notch(0.1)], 2.3, 65.0), Some(66.0));
         assert_eq!(w.settled(3.0), Some(66.0));
-        // Drift a while apart doesn't add up.
+        // 間隔を空けた drift は合算されない。
         assert_eq!(turn(&mut w, vec![notch(0.1)], 3.1, 66.0), Some(66.0));
         assert_eq!(turn(&mut w, vec![notch(0.1)], 4.1, 66.0), Some(66.0));
         assert_eq!(w.settled(5.0), None);
@@ -462,7 +462,7 @@ mod tests {
     fn an_arrow_key_seeks_a_step_at_once() {
         let mut w = SeekWheel::default();
         assert_eq!(w.key(false, false, 1.0, 60.0, 200.0), Some(65.0));
-        // Sent already: resting doesn't send it again.
+        // 既に送信済み: 静止しても再送されない。
         assert_eq!(w.settled(2.0), None);
         assert!(w.landed(2.0, 65.1));
         w.reset();
@@ -473,14 +473,14 @@ mod tests {
     fn a_held_arrow_key_seeks_once_it_rests() {
         let mut w = SeekWheel::default();
         assert_eq!(w.key(false, false, 1.0, 60.0, 200.0), Some(65.0));
-        // The repeats move the target from the last one, and nothing goes until they stop.
+        // repeat により target は前回から動き、停止するまで何も送信されない。
         for (n, time) in [1.5, 1.53, 1.56].into_iter().enumerate() {
             assert_eq!(w.key(false, true, time, 60.0, 200.0), None);
             assert_eq!(w.target, Some(65.0 + 5.0 * (n + 1) as f32));
         }
         assert_eq!(w.settled(1.56 + SETTLE - 0.01), None);
         assert_eq!(w.settled(1.56 + SETTLE), Some(80.0));
-        // Quick presses while a seek is under way add up the same way.
+        // seek 進行中の素早い押下も同様に合算される。
         assert_eq!(w.key(true, false, 2.0, 60.0, 200.0), None);
         assert_eq!(w.key(true, false, 2.25, 60.0, 200.0), None);
         assert_eq!(w.settled(2.25 + SETTLE - 0.01), None);
@@ -493,12 +493,12 @@ mod tests {
         assert_eq!(w.key(true, false, 1.0, 3.0, 200.0), Some(0.0));
         let mut w = SeekWheel::default();
         assert_eq!(w.key(false, false, 1.0, 197.0, 200.0), Some(199.0));
-        // At the start, or in the last second, the way it goes goes nowhere.
+        // 先頭、または最後の1秒では、進む方向にはどこにも行かない。
         let mut w = SeekWheel::default();
         assert_eq!(w.key(true, false, 1.0, 0.0, 200.0), None);
         assert_eq!(w.key(false, false, 1.0, 199.5, 200.0), None);
         assert_eq!(w.wait(1.0), None);
-        // Held into the end: the one seek there, once.
+        // end まで長押し: そこへの seek は1回のみ。
         let mut w = SeekWheel::default();
         assert_eq!(w.key(false, false, 1.0, 190.0, 200.0), Some(195.0));
         assert_eq!(w.key(false, true, 1.5, 190.0, 200.0), None);

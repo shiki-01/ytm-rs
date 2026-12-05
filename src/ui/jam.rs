@@ -1,5 +1,5 @@
-//! Listen together: the page (start, join, the room), the host sending its playback
-//! to the room, and guests following it. The connection itself is `crate::jam`.
+//! 一緒に聴く機能。page (開始、参加、room)、host が playback を room へ送る処理、
+//! guest がそれに追従する処理を扱う。接続自体は `crate::jam` である。
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -16,71 +16,71 @@ use crate::jam::{Cmd, Event, Jam, Member, RoomState, Tick};
 use crate::model::Target;
 use crate::theme::{self, icon};
 
-/// Guests further than this from the host jump to where the host is.
+/// host からこれ以上離れた guest は、host の位置へ jump する。
 const MAX_DRIFT: Duration = Duration::from_millis(350);
-/// The host re-sends its position this often while playing, so drift gets corrected.
+/// host は再生中にこの間隔で位置を再送する。drift が補正されるためである。
 const TICK_EVERY: Duration = Duration::from_secs(15);
-/// Songs before / after the current one sent to guests (liked-songs queues are huge).
+/// guest へ送る現在の曲の前後の曲 (liked-songs の queue は非常に大きい)。
 const BEFORE: usize = 20;
 const AFTER: usize = 100;
-/// Songs one guest may have waiting in the queue at once.
+/// 1人の guest が queue に同時に待機させられる曲数。
 const GUEST_WAITING: usize = 5;
 
-/// How the host keeps the jam's queue in order (#510).
+/// host が jam の queue の順序を保つ方法 (#510)。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Order {
-    /// As songs come in: people's after the current song, ahead of autoplay's.
+    /// 曲が入ってきた順。参加者の曲は現在の曲の後、autoplay の曲より前に置く。
     #[default]
     Added,
-    /// People's songs take turns, and new ones join the turns as they come in.
+    /// 参加者の曲は順番に回り、新しい曲は入ってきた時点でその順番に加わる。
     ByListener,
 }
 
 #[derive(Default)]
 pub struct Session {
     conn: Option<Jam>,
-    /// We started the room (until the server says who the host is).
+    /// room を開始した側である (server が host を知らせるまではこの扱い)。
     created: bool,
     welcomed: bool,
     reconnecting: bool,
     you: String,
     host: String,
     control: bool,
-    /// Guests may add songs.
+    /// guest が曲を追加できる。
     queue: bool,
     members: Vec<Member>,
-    /// Who added which song (video ID → name), for songs guests added.
+    /// どの曲を誰が追加したか (video ID → 名前)。guest が追加した曲について。
     pub by: HashMap<String, String>,
-    /// Who added which song (video ID → member ID), the host's own songs too.
+    /// どの曲を誰が追加したか (video ID → member ID)。host 自身の曲も含む。
     owner: HashMap<String, String>,
-    /// Host: how the queue is kept in order.
+    /// Host: queue の順序を保つ方法。
     pub order: Order,
-    /// Host: the latest Play next, which By listener leaves next.
+    /// Host: 最新の Play next。By listener ではこれを次に残す。
     next: Option<String>,
-    /// The code typed on the page.
+    /// page で入力された code。
     code_input: String,
-    /// The name others see (saved); empty: the account's name.
+    /// 他の人に表示される名前 (保存される)。空の場合は account の名前。
     pub name: String,
     error: Option<String>,
 
-    // host
-    /// Fingerprint of the last state sent, and where playback was then.
+    // host 側
+    /// 最後に送信した state の fingerprint と、その時点の playback の位置。
     sent_sig: u64,
     sent: Option<(Tick, Instant)>,
-    /// Index in our queue of the first song sent (guests' indexes are relative to it).
+    /// 送信した最初の曲の、自側 queue 内の index (guest の index はこれを基準とする)。
     sent_from: usize,
 
-    // guest
-    /// The host's latest position.
+    // guest 側
+    /// host の最新の位置。
     last: Option<(Tick, Instant)>,
-    /// The song we started for the room, and when we asked for it.
+    /// room のために開始した曲と、それを要求した時刻。
     loaded: Option<String>,
-    /// The last song reported to YouTube as played, so pauses don't count it twice.
+    /// YouTube に再生済みとして最後に報告した曲。一時停止で二重に数えないためである。
     reported: Option<String>,
     load_started: Option<Instant>,
-    /// How long songs take to start here, so they're opened that far ahead.
+    /// ここで曲の開始にかかる時間。これだけ先行して曲を開くためである。
     load_ms: u64,
-    /// Steps of the YTM_JAM_SCRIPT dev hook already run.
+    /// 既に実行された YTM_JAM_SCRIPT dev hook の steps。
     script_done: usize,
 }
 
@@ -93,17 +93,17 @@ impl Session {
         self.active() && if self.welcomed { self.you == self.host } else { self.created }
     }
 
-    /// In a room someone else hosts: playback follows the host.
+    /// 他の人が host を務める room にいる。playback は host に追従する。
     pub fn guest(&self) -> bool {
         self.active() && !self.is_host()
     }
 
-    /// A guest the host hasn't let control playback.
+    /// host から playback の操作を許可されていない guest。
     pub fn guest_without_control(&self) -> bool {
         self.guest() && !self.control
     }
 
-    /// The room's code, once it has let you in.
+    /// 入室を許可された後の、room の code。
     pub fn code(&self) -> Option<&str> {
         self.conn.as_ref().filter(|_| self.welcomed).map(|c| c.code.as_str())
     }
@@ -113,7 +113,7 @@ impl Session {
     }
 
     fn leave(&mut self) {
-        // is_host() depends on conn still being present.
+        // is_host() は conn がまだ存在することに依存する。
         let host = self.is_host();
         if let Some(c) = self.conn.take() {
             if host {
@@ -133,7 +133,7 @@ fn my_name(app: &App) -> String {
         .unwrap_or_else(|| crate::tr!("jam-guest").to_owned())
 }
 
-/// A new session, keeping what the page holds (the typed code, the name).
+/// 新しい session。page が保持する内容 (入力された code、名前) は引き継ぐ。
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
@@ -148,8 +148,8 @@ fn start_with(app: &mut App, code: String) {
     leave(app);
     fresh(app, true);
     app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app)));
-    // Guests get the host's exact upload: a song version standing in for a music video
-    // goes back to the video, from the same point.
+    // guest は host の正確な upload を受け取る。music video の代わりになっている曲の version は、
+    // 同じ位置から video に戻る。
     app.play_listed_upload();
 }
 
@@ -162,7 +162,7 @@ pub fn join(app: &mut App, code: &str) {
         return;
     }
     leave(app);
-    // A guest plays at the host's position: where the track playing here was left is noted now.
+    // guest は host の位置で再生する。ここで再生中だった track がどこまで進んでいたかを今記録する。
     app.note_where_left();
     app.left_from = None;
     fresh(app, false);
@@ -170,15 +170,15 @@ pub fn join(app: &mut App, code: &str) {
     app.play_listed_upload();
 }
 
-/// Leave the room (the host ends it for everyone). Playback carries on locally.
+/// room から退出する (host の場合は全員について room を終了する)。playback は local で続く。
 pub fn leave(app: &mut App) {
     app.jam.leave();
     fresh(app, false);
-    // A guest's queue was the host's: hidden explicit songs leave it.
+    // guest の queue は host のものだった。hidden explicit な曲はそこから離れる。
     app.queue.drop_explicit();
 }
 
-/// Dev hooks: YTM_JAM_HOST=<code> starts a room with that code, YTM_JAM_JOIN=<code> joins one.
+/// Dev hooks: YTM_JAM_HOST=<code> はその code で room を開始し、YTM_JAM_JOIN=<code> は room に参加する。
 pub fn dev_hooks(app: &mut App) {
     if let Some(code) = super::dev_var("YTM_JAM_HOST").and_then(crate::jam::normalize_code) {
         app.go(Page::Jam);
@@ -189,10 +189,10 @@ pub fn dev_hooks(app: &mut App) {
     }
 }
 
-/// Dev hook: YTM_JAM_SCRIPT="<secs>:<action>,…" presses buttons at those app times, as
-/// whoever this instance is (a guest's go to the host as requests). Actions: skip, prev,
-/// toggle, seek=<secs>, add=<videoId> (titled with it), control=on|off, queue=on|off, and
-/// the host's order=added|listener and shuffle.
+/// Dev hook: YTM_JAM_SCRIPT="<secs>:<action>,…" は、指定された app 時刻に button を押す。この instance が
+/// 誰であるかとして動作する (guest の操作は host への request として送られる)。Actions: skip、prev、
+/// toggle、seek=<secs>、add=<videoId> (それを title とする)、control=on|off、queue=on|off、
+/// host の order=added|listener、shuffle。
 pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     let Some(script) = super::dev_var("YTM_JAM_SCRIPT") else { return };
     for (i, step) in script.split(',').enumerate() {
@@ -202,7 +202,7 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             continue;
         }
         if now < t {
-            // A paused app doesn't redraw on its own.
+            // 一時停止中の app は自発的に再描画しない。
             ctx.request_repaint_after(Duration::from_secs_f64(t - now));
             break;
         }
@@ -233,8 +233,8 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     }
 }
 
-/// A link (or a code from another launch) asked to join a room: its code is filled in on
-/// the page, and joining waits for Join, so a web page can't put anyone in a room.
+/// link (または別の起動で得た code) が room への参加を求めた。その code が page に入力されるが、
+/// 参加は Join を待つ。web page が誰かを room に入れることはできないようにするためである。
 pub fn open_link(app: &mut App, code: String) {
     app.go(Page::Jam);
     let normalized = crate::jam::normalize_code(&code);
@@ -248,7 +248,7 @@ pub fn open_link(app: &mut App, code: String) {
     }
 }
 
-/// Every frame: handle what arrived, then (host) send changes or (guest) catch up.
+/// 毎 frame。到着した内容を処理し、その後 (host は) 変更を送るか、(guest は) 追いつく。
 pub fn tick(app: &mut App) {
     let Some(conn) = &app.jam.conn else { return };
     let mut events = Vec::new();
@@ -281,7 +281,7 @@ fn on_event(app: &mut App, e: Event) {
             s.control = control;
             s.queue = queue;
             s.members = members;
-            // Send our state straight away when hosting.
+            // host の場合は直ちに自側の state を送る。
             s.sent_sig = 0;
             if !rejoin && s.created {
                 app.toast(crate::tr!("jam-started"));
@@ -295,7 +295,7 @@ fn on_event(app: &mut App, e: Event) {
             s.members = members;
             if promoted {
                 s.sent_sig = 0;
-                // The queue is ours now: hidden explicit songs leave it.
+                // queue は自側のものになった。hidden explicit な曲はそこから離れる。
                 app.queue.drop_explicit();
                 app.toast(crate::tr!("jam-became-host"));
             }
@@ -338,11 +338,11 @@ fn on_event(app: &mut App, e: Event) {
     }
 }
 
-// ------------------------------------------------------------------------ host
+// ------------------------------------------------------------------------ host 側
 
-/// The part of the queue the room sees, the playing song's position, and a signature
-/// of what would be sent: it runs every frame, so the state itself is only built
-/// (`host_state`) when the signature changed.
+/// room が見る queue の部分、再生中の曲の位置、送信される内容の signature。
+/// 毎 frame 実行されるため、state 自体は signature が変わった場合にのみ構築される
+/// (`host_state`)。
 fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
     let index = app.queue.index.unwrap_or(0);
     let from = index.saturating_sub(BEFORE);
@@ -373,7 +373,7 @@ fn host_state(app: &App, range: std::ops::Range<usize>, tick: &Tick) -> RoomStat
 }
 
 fn host_send(app: &mut App) {
-    // A song still loading has no real position yet: send once it plays.
+    // まだ loading 中の曲には実際の位置がまだない。再生されてから送る。
     if app.buffering {
         return;
     }
@@ -401,7 +401,7 @@ fn host_send(app: &mut App) {
         return;
     }
     let Some((sent, at)) = &s.sent else { return };
-    // A seek: the position moved away from where it should be.
+    // seek。位置が本来あるべき位置から離れた。
     let expected = sent.position_at(*at).as_millis() as i64;
     let jumped = (expected - tick.pos as i64).abs() > 1500;
     if jumped || (tick.playing && at.elapsed() >= TICK_EVERY) {
@@ -411,7 +411,7 @@ fn host_send(app: &mut App) {
     }
 }
 
-/// Songs `member` added that haven't played yet.
+/// `member` が追加し、まだ再生されていない曲。
 fn waiting(app: &App, member: &str) -> usize {
     let start = app.queue.index.map_or(0, |i| i + 1);
     app.queue.tracks.get(start..).unwrap_or_default().iter().filter(|t| app.jam.owner.get(&t.id).is_some_and(|m| m == member)).count()
@@ -422,12 +422,12 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         return;
     }
     if let Cmd::Add { track } | Cmd::Next { track } = &cmd {
-        // The host's setting decides what the jam plays.
+        // host の設定が、jam が何を再生するかを決める。
         if app.hide_explicit && track.explicit {
             app.toast(crate::tr!("jam-explicit-skipped", name = name.as_str()));
             return;
         }
-        // Their app checks this too; two adds can cross the latest state, though.
+        // 相手の app もこれを確認する。ただし、2つの add が最新の state と交差する可能性がある。
         if waiting(app, &from) >= GUEST_WAITING && from != app.jam.you {
             log::info!("jam: {name} already has {GUEST_WAITING} songs waiting");
             return;
@@ -439,7 +439,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Add { track } => {
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             app.jam.by.insert(track.id.clone(), name);
-            // A guest's song isn't the playlist's: while it plays, that isn't playing.
+            // guest の曲は playlist のものではない。それが再生中は、playlist は再生中ではない。
             app.queue.note_added(&track.id);
             let Some(i) = app.queue.index else {
                 app.queue.tracks.push(track);
@@ -447,8 +447,8 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 app.play_current();
                 return;
             };
-            // After the current song and the other songs people added, ahead of autoplay. In
-            // By listener at the end, after their other songs, for the turns to place it.
+            // 現在の曲と他の人が追加した曲の後、autoplay より前。By listener の場合は
+            // 末尾で、その人の他の曲の後に置き、turns が配置できるようにする。
             let mut at = if app.jam.order == Order::ByListener { app.queue.tracks.len() } else { i + 1 };
             while app.queue.tracks.get(at).is_some_and(|t| app.jam.by.contains_key(&t.id)) {
                 at += 1;
@@ -472,7 +472,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             }
             reorder(app);
         }
-        // The server only passes these on while guests may control playback.
+        // server は、guest が playback を操作できる間にのみこれらを渡す。
         Cmd::Toggle => app.toggle(),
         Cmd::Skip => app.next(),
         Cmd::Prev => app.prev(),
@@ -487,8 +487,8 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     }
 }
 
-/// Host: a song we added ourselves (Add to queue, Play next) is ours in By listener's
-/// turns, unless a guest added it (their copy waiting still counts toward their cap).
+/// Host: 自分で追加した曲 (Add to queue、Play next) は By listener の turns では自側のものになる。
+/// ただし guest が追加した場合は除く (待機中のその copy は、その guest の上限に数えられる)。
 pub fn host_added(app: &mut App, id: &str, next: bool) {
     if !app.jam.is_host() || app.jam.you.is_empty() {
         return;
@@ -500,9 +500,9 @@ pub fn host_added(app: &mut App, id: &str, next: bool) {
     reorder(app);
 }
 
-/// Host: keep the queue in `order` from now on. As added keeps the order it has. By
-/// listener turns the player's Shuffle off (keeping the order), which would reshuffle
-/// the playlist's next pages and, turned off, put back the order from before.
+/// Host: 今後は queue を `order` の順序に保つ。As added は現在の順序を保つ。By
+/// listener は player の Shuffle を off にする (順序は保つ)。これをしなければ playlist の次の pages が再 shuffle され、
+/// off にしたときに以前の順序に戻ってしまう。
 pub fn set_order(app: &mut App, order: Order) {
     app.jam.order = order;
     if order == Order::ByListener {
@@ -511,8 +511,8 @@ pub fn set_order(app: &mut App, order: Order) {
     reorder(app);
 }
 
-/// Host: the songs after the current one shuffled, once, the player's Shuffle off as for
-/// By listener. New songs then go in as added (By listener would only put its turns back).
+/// Host: 現在の曲より後の曲を一度だけ shuffle し、By listener の場合と同様に player の Shuffle を off にする。
+/// その後、新しい曲は added として入る (By listener では turns しか戻らないため)。
 pub fn shuffle_once(app: &mut App) {
     let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.tracks.len());
     let (done, rest) = app.queue.tracks.split_at_mut(from);
@@ -523,8 +523,8 @@ pub fn shuffle_once(app: &mut App) {
     app.prefetch_next();
 }
 
-/// By listener: the songs after the current one, and after the latest Play next, put in
-/// turns (`by_listener`) from the one after whoever added the song playing.
+/// By listener: 現在の曲より後、最新の Play next より後の曲を、再生中の曲を追加した人の次の人から
+/// turns (`by_listener`) に配置する。
 fn reorder(app: &mut App) {
     let (s, q) = (&mut app.jam, &mut app.queue);
     if s.order != Order::ByListener || !s.is_host() {
@@ -548,8 +548,8 @@ fn reorder(app: &mut App) {
     app.prefetch_next();
 }
 
-/// Host: a new queue (a playlist, an album, a radio; `kept`: from the song playing, which
-/// stays as it was). No one added its other songs, even one someone added before.
+/// Host: 新しい queue (playlist、album、radio。`kept`: 再生中の曲からで、その曲は
+/// そのまま残る)。他の曲は誰も追加していない。以前に誰かが追加した曲も同様である。
 pub fn queue_replaced(app: &mut App, kept: bool) {
     if !app.jam.is_host() {
         return;
@@ -558,15 +558,15 @@ pub fn queue_replaced(app: &mut App, kept: bool) {
     app.jam.owner.retain(|id, _| cur.as_ref() == Some(id));
     app.jam.by.retain(|id, _| cur.as_ref() == Some(id));
     app.jam.next = None;
-    // An undo of the queue from before would bring back songs no one added now.
+    // 以前の queue に対する undo は、今は誰も追加していない曲を戻してしまう。
     if matches!(app.undo, Some(super::undo::Undo::Queue(_))) {
         app.undo = None;
     }
 }
 
-/// Host: the queue came back shuffled or not (a playlist's Shuffle, an undo). The player's
-/// Shuffle is an order of the host's own, which By listener would undo, so then the order
-/// goes back to As added; otherwise By listener puts it in turns again.
+/// Host: queue が shuffle された状態またはされていない状態で戻った (playlist の Shuffle、undo)。player の
+/// Shuffle は host 自身の順序であり、By listener はそれを元に戻してしまうため、その場合は順序は
+/// As added に戻る。それ以外の場合は By listener が再び turns に配置する。
 pub fn queue_came_back(app: &mut App) {
     if app.queue.shuffled() {
         app.jam.order = Order::Added;
@@ -574,13 +574,13 @@ pub fn queue_came_back(app: &mut App) {
     reorder(app);
 }
 
-/// By listener's order for songs added by `owners` (member IDs; None for the playlist's
-/// and autoplay's): one song from each listener in turn, each one's in the order they
-/// were, skipping anyone with none left, then the songs no one added, as they were. The
-/// turns go in `listeners`' order, from the one after `after` (whose song plays now);
-/// people who left keep a turn, after them (by ID, so in the same order each time),
-/// `after` too if they left.
-/// Indexes into `owners`.
+/// `owners` が追加した曲に対する By listener の順序 (member IDs。playlist の曲と
+/// autoplay の曲は None)。各 listener から順番に1曲ずつ、それぞれの曲は追加された順序のまま、
+/// 残りがない人を skip し、その後、誰も追加していない曲を元の順序で並べる。
+/// turns は `listeners` の順序で、`after` の次の人から始まる (`after` の曲が現在再生中)。
+/// 退出した人も turn を保持し、ここにいる人の後 (ID 順で、毎回同じ順序になる)、
+/// 退出した場合は `after` も同様である。
+/// `owners` への indexes。
 fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>) -> Vec<usize> {
     let mut left: Vec<&str> = owners.iter().flatten().copied().chain(after).filter(|o| !listeners.contains(o)).collect();
     left.sort_unstable();
@@ -606,7 +606,7 @@ fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>)
     out
 }
 
-/// Host, above the queue: how it's kept in order, and Shuffle once.
+/// Host: queue の上部。順序の保ち方と、一度だけの Shuffle。
 pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
     ui.horizontal(|ui| {
         ui.add_space(pad);
@@ -625,14 +625,14 @@ pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
     });
 }
 
-/// Where a guest's jump goes in the host's queue: `index` counts from the first song the
-/// guests were sent (`sent_from`). None past the queue's end, including for an index too
-/// large to add, which a guest's app can send as it likes.
+/// guest の jump が host の queue のどこへ行くか。`index` は guest へ送信した最初の曲から数える
+/// (`sent_from`)。queue の末尾を超える場合は None。追加できないほど大きい index も含む。guest の app が
+/// 任意に送る可能性があるためである。
 fn jump_target(sent_from: usize, index: usize, len: usize) -> Option<usize> {
     sent_from.checked_add(index).filter(|&i| i < len)
 }
 
-/// Host: what guests may do (control playback, add songs).
+/// Host: guest ができること (playback の操作、曲の追加)。
 fn set_control(app: &mut App, on: bool, queue: bool) {
     app.jam.control = on;
     app.jam.queue = queue;
@@ -641,7 +641,7 @@ fn set_control(app: &mut App, on: bool, queue: bool) {
     }
 }
 
-// ----------------------------------------------------------------------- guest
+// ----------------------------------------------------------------------- guest 側
 
 fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     let tick = Tick { vid: state.vid.clone(), pos: state.pos, playing: state.playing };
@@ -649,7 +649,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.jam.owner = state.owner;
     app.queue_source = None;
     app.queue.fill = None;
-    // The host's queue, in the host's order.
+    // host の queue。host の順序のまま。
     app.queue.clear_shuffle();
     app.play_pending = None;
     if state.queue.is_empty() {
@@ -666,13 +666,13 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     sync(app);
 }
 
-/// Get playback to where the host is.
+/// playback を host の位置に合わせる。
 fn sync(app: &mut App) {
     let Some((tick, at)) = app.jam.last.clone() else { return };
     if tick.vid.is_empty() {
         return;
     }
-    // A tick can name a song before its state arrives: wait for the state then.
+    // tick は、その state が到着する前に曲を指すことがある。その場合は state を待つ。
     if app.current_id() != Some(tick.vid.as_str()) {
         match app.queue.tracks.iter().position(|t| t.id == tick.vid) {
             Some(i) => app.queue.index = Some(i),
@@ -682,16 +682,16 @@ fn sync(app: &mut App) {
     let target = tick.position_at(at);
     if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
         if tick.playing {
-            // Opened a little ahead: by the time it starts, the host is there.
+            // 少し先行して開く。開始する頃には host がそこにいるためである。
             let ahead = Duration::from_millis(app.jam.load_ms);
-            // Joining a song counts as a play; catching up on the same one doesn't.
+            // 曲への参加は再生として数える。同じ曲への追いつきは数えない。
             let report = app.jam.reported.as_deref() != Some(tick.vid.as_str());
             app.jam.reported = Some(tick.vid.clone());
             app.jam.loaded = Some(tick.vid.clone());
             app.jam.load_started = Some(Instant::now());
             app.play_current_at(target + ahead, report);
         } else if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at != Some(target) {
-            // Paused: show the song at the host's position without loading it.
+            // Paused: load せずに、曲を host の位置で表示する。
             app.audio.send(AudioCmd::Stop);
             app.jam.loaded = None;
             app.resume_at = Some(target);
@@ -720,8 +720,8 @@ fn sync(app: &mut App) {
 }
 
 fn guest_follow(app: &mut App) {
-    // A song we started for the room just began: learn how long that took, and
-    // line up with the host.
+    // room のために開始した曲がちょうど始まった。その所要時間を学習し、
+    // host に合わせる。
     if let Some(t) = app.jam.load_started
         && !app.buffering
         && app.playing()
@@ -737,7 +737,7 @@ fn guest_follow(app: &mut App) {
     }
 }
 
-/// Ask the host to do something (as a guest).
+/// host に何かを行うよう求める (guest として)。
 pub fn request(app: &mut App, cmd: Cmd) {
     if cmd.is_control() && !app.jam.control {
         app.toast(crate::tr!("jam-host-only-playback"));
@@ -767,8 +767,8 @@ pub fn request(app: &mut App, cmd: Cmd) {
     }
 }
 
-/// A guest's action: things that would change the room's playback go to the host
-/// instead. Returns the action if it should run locally.
+/// guest の action。room の playback を変えるものは、代わりに host へ送る。
+/// local で実行すべき場合は、その action を返す。
 pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
     match a {
         Action::Play(tracks, i) | Action::PlayFound(tracks, i) => {
@@ -794,7 +794,7 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
     None
 }
 
-// ------------------------------------------------------------------------ page
+// ------------------------------------------------------------------------ page 側
 
 pub fn page(app: &mut App, ui: &mut Ui) {
     let avail = ui.available_width();
@@ -850,7 +850,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         dim(ui, crate::tr!("jam-join-desc"));
         ui.add_space(10.0);
         let mut join_now = false;
-        // Button on the right edge, the field filling the rest, both one height.
+        // 右端に button、残りを field が埋め、両方とも同じ高さ。
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             join_now |= pill(ui, crate::tr!("jam-join-button"), None, true).clicked();
             ui.add_space(10.0);
@@ -980,7 +980,7 @@ fn room(app: &mut App, ui: &mut Ui) {
 mod order_tests {
     use super::by_listener;
 
-    /// The owners in By listener's order.
+    /// By listener の順序における owners。
     fn turns<'a>(owners: &[Option<&'a str>], listeners: &[&str], after: Option<&str>) -> Vec<Option<&'a str>> {
         by_listener(owners, listeners, after).into_iter().map(|i| owners[i]).collect()
     }
@@ -989,7 +989,7 @@ mod order_tests {
     fn listeners_take_turns_and_those_out_of_songs_are_skipped() {
         let (a, b, c) = (Some("a"), Some("b"), Some("c"));
         assert_eq!(turns(&[a, a, a, b, c, c], &["a", "b", "c"], None), [a, b, c, a, c, a]);
-        // Each one's songs stay in their order.
+        // 各人の曲は、その順序のまま保持される。
         assert_eq!(by_listener(&[a, a, b, a], &["a", "b"], None), [0, 2, 1, 3]);
     }
 
@@ -997,9 +997,9 @@ mod order_tests {
     fn turns_start_after_whoever_added_the_song_playing() {
         let (a, b, c) = (Some("a"), Some("b"), Some("c"));
         assert_eq!(turns(&[a, b, c], &["a", "b", "c"], Some("a")), [b, c, a]);
-        // Also when they have nothing waiting.
+        // 待機中の曲がない場合も同様である。
         assert_eq!(turns(&[a, c], &["a", "b", "c"], Some("b")), [c, a]);
-        // Someone who left, with nothing waiting: from the one after them.
+        // 退出した人で、待機中の曲がない場合。その次の人から。
         assert_eq!(turns(&[b, a], &["a", "b"], Some("x")), [a, b]);
         let y = Some("y");
         assert_eq!(turns(&[y, a, b], &["a", "b"], Some("x")), [y, a, b]);
@@ -1017,7 +1017,7 @@ mod order_tests {
     fn someone_who_left_keeps_a_turn_after_those_here() {
         let (a, b, gone) = (Some("a"), Some("b"), Some("gone"));
         assert_eq!(turns(&[gone, gone, a, b], &["a", "b"], None), [a, b, gone, gone]);
-        // Those who left go by ID, however their songs are placed now.
+        // 退出した人は、現在の曲の配置にかかわらず ID 順に並ぶ。
         let (x, y) = (Some("x"), Some("y"));
         assert_eq!(turns(&[y, x, a], &["a", "b"], None), [a, x, y]);
         assert_eq!(turns(&[x, y, a], &["a", "b"], None), [a, x, y]);

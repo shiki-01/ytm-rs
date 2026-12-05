@@ -1,4 +1,4 @@
-//! Read the signed-in YouTube Music ratings shown by the player and visible song rows.
+//! player と表示中の曲の行が示す、サインイン中の YouTube Music の評価を読み取る。
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -15,9 +15,9 @@ use super::{Action, App, widgets};
 const MAX_READS: usize = 3;
 const READ_GAP: f64 = 0.2;
 const RETRY_DELAY: f64 = 2.0;
-/// Ratings kept for rows that have scrolled away.
+/// scroll して見えなくなった行のために保持する評価。
 const KEEP: usize = 2000;
-/// Seconds before coming back to the window asks for the ratings on show again.
+/// window に戻ってきたときに表示中の評価を再び要求するまでの秒数。
 const REFRESH_AFTER: f64 = 600.0;
 pub(super) const MIN_UNLIKE_MS: f32 = 200.0;
 pub(super) const MAX_UNLIKE_MS: f32 = 3000.0;
@@ -138,9 +138,9 @@ pub(super) struct LikeGesture {
     pub hint: bool,
 }
 
-// The input owner and target are both part of the identity. A new button or selection
-// starts from zero, even when it occupies the same place as the previous one.
-// The palette keeps focus in its search field and forwards the initial Enter press.
+// input の所有者と target の両方が identity の一部である。新しい button や選択は、
+// 前のものと同じ場所を占めていても、ゼロから始まる。
+// palette は検索 field に focus を保持し、最初の Enter の押下を転送する。
 pub(super) fn like_gesture(
     ui: &Ui,
     response: &Response,
@@ -168,7 +168,7 @@ pub(super) fn like_gesture(
     let focused = response.enabled() && (response.has_focus() || selected_enter_press.is_some());
     let pointer = response.enabled() && response.contains_pointer();
     let start = if pointer && mouse_down && mouse_pressed && response.is_pointer_button_down_on() {
-        // The row's drag grip would otherwise take over when egui's ordinary click times out.
+        // そうしないと、egui の通常の click が timeout したときに行の drag grip が奪ってしまう。
         if enabled && liked {
             ctx.stop_dragging();
         }
@@ -187,8 +187,8 @@ pub(super) fn like_gesture(
     let (activate, progress, hint) = ctx.data_mut(|d| {
         let existing = d.get_temp::<UnlikeHold>(state).filter(|hold| hold.target == target && pass - hold.last_pass <= 1);
         if !enabled || !liked {
-            // A completed hold already drew the outline. Keep that look while the
-            // player's ordinary unlike animation catches up with the new state.
+            // 完了した長押しはすでに outline を描画している。その見た目を保持する間、
+            // player の通常の unlike animation が新しい状態に追いつく。
             let completed = existing.filter(|_| enabled && start.is_none());
             let finish_press = completed.is_some_and(|hold| {
                 let (down, released) = input_state(hold.input);
@@ -267,9 +267,9 @@ enum Entry {
     Confirmed(SongRating),
 }
 
-/// Answers are kept after their rows scroll away, so scrolling back doesn't ask again,
-/// up to [`KEEP`] of them. Requests for scrolled-away tracks still count toward the limit
-/// until they finish.
+/// 回答はその行が scroll して見えなくなった後も保持されるため、scroll して戻っても再び要求せず、
+/// 最大で [`KEEP`] 件まで保持する。scroll して見えなくなった track への request も、完了するまでは上限に
+/// 対して数える。
 #[derive(Default)]
 pub(super) struct Ratings {
     entries: HashMap<String, Entry>,
@@ -288,8 +288,8 @@ impl Ratings {
         self.playing = None;
     }
 
-    /// When the window regains focus, refresh both rating sources at most every
-    /// [`REFRESH_AFTER`]. The caller reloads Liked Music when this returns true.
+    /// window が focus を取り戻したとき、両方の評価の取得元を最大でも
+    /// [`REFRESH_AFTER`] ごとに更新する。これが true を返すと呼び出し元は Liked Music を再読み込みする。
     pub fn refresh_if_stale(&mut self, now: f64) -> bool {
         if now - self.refreshed_at >= REFRESH_AFTER {
             self.refresh();
@@ -304,7 +304,7 @@ impl Ratings {
     }
 
     pub fn confirm(&mut self, id: &str, rating: SongRating) {
-        // An older read can still finish, but its round no longer matches this entry.
+        // 古い読み取りがまだ完了する場合があるが、その round はこの entry ともはや一致しない。
         self.entries.insert(id.to_owned(), Entry::Confirmed(rating));
     }
 
@@ -349,8 +349,8 @@ impl Ratings {
         if self.in_flight.len() >= MAX_READS {
             return;
         }
-        // The overlay reports one upload at a time. The player goes first and large
-        // lists only ask for rows on screen, spaced out even when scrolling.
+        // overlay は一度に1件の upload を報告する。player が優先され、大きな
+        // リストは画面上の行のみを要求し、scroll 中でも間隔を空ける。
         let mut next_retry = f64::INFINITY;
         let next = wanted.iter().find_map(|id| match self.entries.get(id) {
             None => Some((id, true)),
@@ -386,8 +386,8 @@ struct Rows {
 
 impl Rows {
     fn rating(&self, id: &str, liked: bool) -> Option<SongRating> {
-        // Liked Music is already loaded from the account. Show its hearts while
-        // the individual requests catch up, and prefer the newer answer when it arrives.
+        // Liked Music はすでにアカウントから読み込まれている。その heart を表示する間、
+        // 個別の request が追いつき、新しい回答が届いたらそちらを優先する。
         self.ratings.get(id).copied().or(liked.then_some(SongRating::Like))
     }
 }
@@ -448,8 +448,8 @@ pub(super) fn player_button(app: &mut App, ui: &Ui, rect: Rect, track: &Track, s
 }
 
 impl App {
-    // Run during painting, so a logic-only tick cannot consume the visible
-    // tracks before the next frame has a chance to report them again.
+    // 描画中に実行する。そのため logic のみの tick が表示中の
+    // track を、次の frame が再び報告する機会の前に消費することはない。
     pub(super) fn sync_ratings(&mut self, ctx: &Context, now: f64) {
         let settings = &self.rating_settings;
         let visible = ctx.data_mut(|d| std::mem::take(&mut d.get_temp_mut_or_default::<Rows>(rows_id()).visible));
@@ -471,8 +471,8 @@ impl App {
         if enabled {
             wanted.extend(visible);
         }
-        // A liked song can't also be disliked: its rating is known without asking, which
-        // spares a request for every row of Liked Music. What's playing is always asked.
+        // like した曲が dislike でもあることはない: その評価は要求せずに分かるため、
+        // Liked Music のすべての行に対する request を省ける。再生中のものは常に要求する。
         let fetch: Vec<String> = wanted
             .iter()
             .enumerate()
@@ -663,7 +663,7 @@ mod tests {
         let track = Track { id: "audio".into(), title: "Song".into(), stands_for: Some("video".into()), ..Default::default() };
         let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None };
         let look = &crate::preset::active().app.row_look;
-        // The neutral rating is only known after the account's reply.
+        // 中立の評価はアカウントの応答後にのみ分かる。
         for (rating, icons) in [(None, true), (Some(Indifferent), true), (Some(Like), true), (Some(Dislike), true), (Some(Indifferent), false)] {
             let ctx = Context::default();
             crate::theme::install_fonts(&ctx, "", &[]);
@@ -684,7 +684,7 @@ mod tests {
                     played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
                 });
                 output.textures_delta.clear();
-                // The heart is a texture of its own, the thumbs-down another.
+                // heart はそれ自体の texture で、thumbs-down は別の texture である。
                 let textures = ctx.tex_manager();
                 let heart = output.shapes.iter().any(|s| {
                     matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds().center().distance(slot) < 1.0

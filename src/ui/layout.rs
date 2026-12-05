@@ -1,17 +1,17 @@
-//! Now-playing overlay: big art + synced lyrics / up next, over the full-strength
-//! animated background. The lyrics themselves are drawn by `karaoke` (a port of the
-//! better-lyrics renderer); this adds their toolbar and the plain-text fallback.
+//! 再生中 overlay: 大きな art と同期した lyrics / up next を、最大強度の
+//! animated background の上に重ねる。lyrics 自体は `karaoke` (better-lyrics
+//! renderer の移植) が描画する。ここではその toolbar と plain-text fallback を追加する。
 //!
-//! Layout map: `overlay` is the whole sliding sheet; `body` lays out everything
-//! inside it — the header (`notch_header`/`header_extras`: close chevron, the
-//! Lyrics/Up Next/Comments chip row, `options_menu`'s "⋯" menu), the cover/art
-//! (`np_content`), the title+artist block (the `at` closure inside `body`, just
-//! after the title-card block), the like/dislike row (`show_like_row` →
-//! `widgets::like_dislike_row`), and the transport row (shuffle/prev/play/next/
-//! repeat: `show_transport_row` → `transport_row`). The side panel (lyrics/up
-//! next/comments, when not shown as a sheet) is `panel_motion` + `lyrics_panel`.
-//! When `now_playing.lyrics_sheet` is on, Lyrics instead opens as a full-screen
-//! sheet over everything via `lyrics_sheet_overlay`, not the side panel.
+//! Layout の対応関係: `overlay` は sliding sheet 全体、`body` はその内側のすべてを
+//! 配置する — header (`notch_header`/`header_extras`: 閉じる chevron、
+//! Lyrics/Up Next/Comments の chip 列、`options_menu` の "⋯" menu)、cover/art
+//! (`np_content`)、title+artist block (`body` 内の `at` closure、title-card block の
+//! 直後)、like/dislike row (`show_like_row` →
+//! `widgets::like_dislike_row`)、transport row (shuffle/prev/play/next/
+//! repeat: `show_transport_row` → `transport_row`)。side panel (lyrics/up
+//! next/comments、sheet として表示しない場合) は `panel_motion` + `lyrics_panel`。
+//! `now_playing.lyrics_sheet` が on の場合、Lyrics は side panel ではなく
+//! `lyrics_sheet_overlay` により全体の上に full-screen sheet として開く。
 
 use std::time::{Duration, Instant};
 
@@ -23,23 +23,23 @@ use crate::lyrics::{Lyrics, Sync, SyncKind};
 use crate::shader::Params;
 use crate::theme::{self, icon};
 
-/// A video's glow: its colours now, where they're easing to, and its picture.
+/// video の glow: 現在の色、easing の目標となる色、およびその画像。
 pub(super) struct Glow {
     current: Vec<[f32; 3]>,
     target: Vec<[f32; 3]>,
     tex: egui::TextureHandle,
 }
 
-/// Now playing's layer. The player bar keeps its own layer just above it while it's up.
+/// 再生中の layer。player bar は表示中、そのすぐ上に自前の layer を保持する。
 pub fn layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
 }
 
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-    // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
+    // spring の overshoot はここには向かない。行き過ぎると下部に隙間が残る。
     let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
     if t <= 0.001 {
-        // Closed: nothing to decode for. It picks up from the music's place when opened.
+        // 閉じている場合: decode するものはない。開いたときに音楽の位置から再開する。
         app.drop_cover_clip(now);
         if app.video.take().is_some() {
             app.video_frame = None;
@@ -49,16 +49,16 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     let screen = ctx.viewport_rect();
-    // One sheet the size of the window, coming up from its bottom edge. The player bar
-    // stays over it (on its own layer, above this one), so it slides up behind the bar,
-    // and around a floating bar it shows the whole way.
+    // window と同じ大きさの sheet が1枚、下端から上がってくる。player bar は
+    // それより上に残る (自前の layer で、この layer より上) ため、bar の後ろを滑り上がり、
+    // floating bar の周囲では全体が見える。
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
-    // Its content, where it sits once the sheet is up: above the bar, moving with the
-    // sheet — except on a narrow window, where nothing peeks above it (the bar's own
-    // layer trick is only for a wide one, `App::shows_nav_tabs`'s own narrow-window
-    // doc): there the chrome is simply painted over once this covers the screen, so
-    // reserving room for it here left a dead, unpainted, untappable band the width of
-    // the player bar and tab bar combined at the very bottom.
+    // sheet が上がり切った後の content の位置: bar より上で、sheet とともに
+    // 移動する — ただし狭い window では例外で、その上には何も覗かない (bar 自体の
+    // layer の仕掛けは広い window 専用で、`App::shows_nav_tabs` の狭い window 向け
+    // doc を参照)。そこでは画面を覆った時点で chrome が単に上から描かれるため、
+    // ここでその分の余地を確保すると、player bar と tab bar を合わせた幅の、
+    // 死んだ、描画されず tap もできない帯が最下部に残っていた。
     let content_h = if app.fullscreen || app.shows_nav_tabs(ctx) { screen.height() } else { screen.height() - app.bar_height(ctx) };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
@@ -68,32 +68,32 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         .order(layer().order)
         .fixed_pos(sheet.min)
         .constrain(false)
-        // While it's moving, the pointer stays with what's under it, so a click doesn't
-        // flash the hand of whatever slides past.
+        // 移動中は pointer はその下にあるものに属するため、click で滑り過ぎるものの
+        // hand cursor が点滅しない。
         .interactable(t >= 1.0)
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
             ui.set_clip_rect(shown);
-            // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
-            // Once it's all the way up that's above the window.
+            // 覆っている page の上に柔らかい shadow を置き、上端が硬い切断にならないようにする。
+            // 上がり切った後は、それは window の上側になる。
             if !app.fullscreen && t < 1.0 {
                 let band = Rect::from_min_max(pos2(sheet.left(), sheet.top() - 28.0), pos2(sheet.right(), sheet.top()));
                 super::shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen), band, Color32::TRANSPARENT, theme::shade(0.3));
             }
-            // Swallow input so the page underneath doesn't react.
+            // input を飲み込み、下の page が反応しないようにする。
             let sheet_id = ui.allocate_rect(shown, Sense::click_and_drag()).id;
             if let Some(video) = &video_only {
                 video_fullscreen(app, ui, rect, video, now);
                 return;
             }
-            // It covers the window's top too: that still moves the window.
+            // window の上部も覆う: それでも window は移動する。
             let top = Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT));
             if !app.fullscreen {
                 super::titlebar::drag_area(ui, top, "now-playing");
             } else {
-                // Full screen has no title bar, but its top works like one: a double-click
-                // leaves full screen, and dragging leaves it and moves the window.
-                // Clicks only: sensing drags, it would take one started on the buttons over it.
+                // full screen には title bar がないが、その上部は title bar のように働く: double-click で
+                // full screen を終了し、drag でも終了して window を移動する。
+                // click のみ: drag を感知すると、その上にある buttons から始まった drag を奪ってしまう。
                 let strip = ui.interact(top, egui::Id::unique("np-full-top"), Sense::CLICK);
                 if strip.double_clicked() {
                     app.set_fullscreen(ctx, false);
@@ -114,39 +114,39 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             body(app, &mut child, now);
-            // A finger swiping down it closes it, as on the bar; not one dragging the
-            // lyrics, the seek line or the window. After `body`, so those drags are known.
+            // 指で下へ swipe すると bar と同様に閉じる。lyrics、seek line、window を
+            // drag している場合は除く。`body` の後に行うため、それらの drag が判明している。
             if t >= 1.0 {
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
             }
         });
 }
 
-/// A full-bleed cover behind the lyrics-only layout (reCover): it's there for the panel.
+/// lyrics-only layout (reCover) の背後にある full-bleed cover: panel のためにある。
 #[derive(Clone, Copy)]
 struct BehindPanel {
-    /// On a wide window it fills the height on the left, the panel beside it; else the whole window.
+    /// 広い window では左側で高さいっぱいに広がり、panel はその横に置かれる。それ以外では window 全体。
     beside: bool,
-    /// How much of it shows: it leaves with the panel, for the cover on its own in the middle.
+    /// どれだけ見えるか: panel とともに退場し、中央に cover だけが残る。
     vis: f32,
 }
 
-/// See [`BehindPanel`]; `None` for the other layouts, whose full-bleed cover always fills the window.
+/// [`BehindPanel`] を参照。他の layouts では `None` で、そちらの full-bleed cover は常に window を満たす。
 fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<BehindPanel> {
     if app.look().cover.layout_in(app.fullscreen) != crate::preset::Layout::LyricsOnly {
         return None;
     }
     let track = app.current()?;
-    // Lyrics sheet (see `np_content`): behaves as if Art were picked, same as there.
+    // Lyrics sheet (`np_content` を参照): そちらと同様、Art が選ばれたものとして振る舞う。
     let lyrics_sheet = app.look().now_playing.lyrics_sheet;
     let tab = if lyrics_sheet && app.np_tab == NpTab::Lyrics { NpTab::Art } else { app.np_tab };
-    // A video takes the middle instead of the cover.
+    // video が cover の代わりに中央を占める。
     let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now, tab).art_vis };
     let (_, _, content) = np_rects(ctx, area, app.fullscreen);
     Some(BehindPanel { beside: content_wide(ctx, content), vis })
 }
 
-/// Now playing's background laid out over `rect`, drawn only inside `clip`.
+/// `rect` の上に配置される再生中の background。`clip` の内側にのみ描画する。
 fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind: Option<BehindPanel>) {
     use crate::preset::BgMode;
     let look = app.look();
@@ -154,28 +154,28 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let ctx = ui.ctx().clone();
     let painter = ui.painter_at(clip);
     let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
-    // One colour: no cover, no gradient, no scrim. The visualizer still draws below.
+    // 単色: cover も gradient も scrim もない。visualizer はその下に描画される。
     if app.flat_bg {
         painter.rect_filled(rect, 0.0, super::shell::base_color(app));
     }
     let themed = !app.flat_bg;
-    // A video has the background.
+    // video が background を持つ。
     let on_video = (b.video_backdrop && app.video.as_ref().is_some_and(|(_, player)| player.is_some())).then_some(());
     let over = ((app.art_brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
-    // Settings › Appearance › Background brightness goes on top of the theme's dimming.
+    // Settings › Appearance › Background brightness は theme の dimming の上に重なる。
     let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * app.bg_brightness;
     let theme_fullscreen = b.fullscreen_fullbleed.filter(|_| app.fullscreen);
     let fullbleed_level = (theme_fullscreen.unwrap_or(b.np_dim) * app.bg_brightness).clamp(0.0, 1.0);
-    // Then darker still where the art would show too bright for the white text over it,
-    // unless the theme sets how bright its full-screen cover is (reCover: at full).
+    // 次に、art がその上の白い text に対して明るすぎる箇所ではさらに暗くする。
+    // ただし theme が full-screen cover の明るさを設定している場合 (reCover: 最大) は除く。
     let readable = if app.dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(app.art_brightness * shown_level(b, art, fullbleed_level, app.fullscreen, auto_dim)) } else { 1.0 };
     if themed && let (Some(layer), Some(bg)) = (b.layer, app.bg.as_ref()) {
-        // The theme's still cover under everything, pulsing if it does.
-        // On the background's clock, so Settings › Appearance › Background speed moves it too.
+        // theme の静止 cover がすべての下にあり、pulse する場合は pulse する。
+        // background の clock に従うため、Settings › Appearance › Background speed でも動く。
         let t = app.layer_time;
         let pulse = if layer.pulse_secs > 0.0 { (t as f32 * std::f32::consts::TAU / layer.pulse_secs).sin() * layer.pulse } else { 0.0 };
         let rotate = if layer.rotate_secs > 0.0 { (t / layer.rotate_secs as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-        // Turning, it needs room for its corners.
+        // 回転時は、その角のために余地が必要。
         let room = if layer.rotate_secs > 0.0 { 1.45 } else { 1.0 };
         bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
         if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.playing() {
@@ -187,8 +187,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     } else if themed && let Some(bg) = app.bg.as_ref().filter(|_| art) {
         let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
         let level = if app.reactive_bg && app.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
-        // Over a layer the dim is the canvas's opacity (the theme's `opacity`): the
-        // layer shows through instead of black, so only `auto_dim` darkens it.
+        // layer の上では dim は canvas の opacity (theme の `opacity`) になる:
+        // 黒ではなく layer が透けて見えるため、暗くするのは `auto_dim` のみ。
         let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim) } else { ((b.np_dim * auto_dim).min(1.0) * readable, 1.0) };
         bg.paint(
             &painter,
@@ -213,20 +213,20 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     }
     let shows = behind.map_or(1.0, |p| p.vis);
     if themed && b.fullbleed(app.fullscreen) {
-        // The cover itself fills the screen behind a scrim. With the lyrics-only
-        // layout on a wide window it fills the height on the left instead and
-        // fades out toward the lyrics (reCover).
+        // cover 自体が scrim の背後で画面を満たす。lyrics-only
+        // layout では、広い window の場合、代わりに左側で高さいっぱいに広がり、
+        // lyrics に向かって fade out する (reCover)。
         if let Some(track) = app.current() {
             let side_by_side = behind.is_some_and(|p| p.beside);
             let area = if side_by_side { Rect::from_min_size(rect.min, Vec2::splat(rect.height())) } else { rect };
-            // Made even while it's hidden, so the buttons after it keep their ids (and focus).
+            // hidden の間も作成し、その後の buttons が id (と focus) を保持できるようにする。
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             child.set_clip_rect(area.intersect(clip));
-            // Kept up while hidden too, so it doesn't replay an old song's crossfade when it's back.
+            // hidden の間も保持し、戻ったときに古い曲の crossfade を再生しないようにする。
             let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, &track.id, &track.thumbs, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
             if shows > 0.001 {
                 let tint = Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
-                // Over the theme's own background it fades away to show that; alone, into its flat colour.
+                // theme 自体の background の上ではそれへ向けて fade away し、それを示す。単独では、その flat な色へ fade する。
                 let mask = (side_by_side && b.mode != BgMode::CoverFullbleed).then_some(b.fade);
                 match fading {
                     Some((old, k)) => {
@@ -264,17 +264,17 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     }
     if app.visualizer && app.playing() && app.shown_video().is_none() {
         visualizer(app, &painter, rect);
-        // The bars change every ~21 ms: 30 fps, like the animated layer, without drawing
-        // Now playing at the screen's full rate.
+        // bars は約 21 ms ごとに変化する: animated layer と同様に 30 fps で、Now playing を
+        // 画面の full rate で描画しない。
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 
-/// Settings › Appearance › Visualizer: a bar per band along the bottom, in the accent
-/// colour, faint enough for the lyrics and art over it.
+/// Settings › Appearance › Visualizer: 下端に沿って band ごとに1本の bar を、accent
+/// colour で、その上の lyrics や art に対して十分に薄く描く。
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     let bars = app.audio.status.spectrum();
-    // On the content's bottom edge: the player bar covers the backdrop below it.
+    // content の下端上: player bar がその下の backdrop を覆う。
     let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height(painter.ctx()) };
     let n = bars.len().max(1) as f32;
     // 本数を増やしても棒と隙間の比は保つ: 隙間は棒1本分の幅の 2 割まで、最大 4 px。
@@ -289,22 +289,22 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     }
 }
 
-/// About how much of the art's own brightness now playing's background shows, after the
-/// theme's dimming (`auto_dim` included) and scrim: `art`, the theme's background is
-/// the art; `fullbleed_level`, the full-screen cover's brightness where there is one.
+/// theme の dimming (`auto_dim` を含む) と scrim の後に、再生中の background が art 自体の
+/// 明るさをどれくらい示すか。`art`: theme の background が art そのものの場合。
+/// `fullbleed_level`: full-screen cover がある場合のその明るさ。
 fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, fullscreen: bool, auto_dim: f32) -> f32 {
-    // Without the art, what's under it is a flat colour (which covers any layer too).
+    // art がない場合、その下にあるのは flat な色である (layer も覆う)。
     let mut level = match b.layer {
         _ if !art => 0.0,
-        // Each as painted: no brighter than the art itself.
+        // 描画されるままに: art 自体より明るくはならない。
         None => (b.np_dim * auto_dim).min(1.0),
-        // The art at `np_dim` over the layer.
+        // layer の上に `np_dim` で置かれた art。
         Some(l) => b.np_dim * auto_dim.min(1.0) + (1.0 - b.np_dim) * (l.opacity * l.brightness.unwrap_or(1.0) * auto_dim).min(1.0),
     };
     if b.fullbleed(fullscreen) {
         level = level.max(fullbleed_level);
     }
-    // The scrim's darkening, on average across the screen.
+    // scrim による暗転。画面全体の平均。
     let k = b.scrim / 0.3;
     let scrim = match b.scrim_gradient {
         Some([from, to]) => (from + to) / 2.0,
@@ -314,8 +314,8 @@ fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, f
     level * (1.0 - scrim.clamp(0.0, 1.0))
 }
 
-/// A cover filling `area`. `mask`: it's whole up to the first fraction across and gone by
-/// the second (`mask-image`), for what's under it to show through; `area` is then square.
+/// `area` を満たす cover。`mask`: 横方向の最初の fraction までは全体が見え、2番目までに
+/// 消える (`mask-image`) ことで、その下にあるものが透けて見える。その場合 `area` は正方形。
 fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Color32, mask: Option<[f32; 2]>) {
     let Some([from, to]) = mask else { return widgets::paint_cover_fill(ui, area, thumbs, tint) };
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
@@ -346,11 +346,11 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, extras_row, content) = np_rects(ui.ctx(), area, app.fullscreen);
-    // Decided every frame, a video's too, so what it was is never one from before a resize.
+    // 毎 frame 決定する。video の場合も同様で、resize 前のものが残ることはない。
     let wide = content_wide(ui.ctx(), content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
-    // In some themes full screen's header leaves until the pointer moves. It comes back at once, and for the keyboard too.
+    // 一部の themes では full screen の header は pointer が動くまで退場する。即座に戻り、keyboard でも戻る。
     let hide = look.now_playing.header_autohide && app.fullscreen;
     let moved_id = egui::Id::unique("np-pointer-moved");
     if hide {
@@ -371,30 +371,30 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         fullscreen_progress(app, ui, ui.ctx().viewport_rect(), look.now_playing.fullscreen_progress_px);
     }
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
-    // A song gets the switch too once its music video is found (or is playing). Songs, not
-    // music videos, with videos off: no switch on a song, and no music video looked up for
-    // it. A music video keeps its own: it's the only way from its song back to the video.
-    // A song standing in for a liked video is that video's too, as a music video is.
+    // 曲の music video が見つかった (または再生中の) 時点で、その曲にも switch が付く。曲であって
+    // music videos ではなく、videos が off の場合: 曲に switch はなく、その曲の music video も
+    // 検索されない。music video は自前のものを保持する: その曲から video へ戻る唯一の手段であるため。
+    // liked video の代わりに立つ曲は、その video のものでもある。music video と同様に。
     let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
     if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
         song_video_switch(app, ui, header);
     }
-    // Its actions (like, download, share…) are for what's heard: a song version
-    // standing in for the music video.
+    // その actions (like、download、share…) は聴いているものに対するもの: music video の
+    // 代わりに立つ曲 version。
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
     let lyrics_menu = app.np_tab == NpTab::Lyrics && !no_lyrics;
-    // With the app's own title bar these go in the notches. While now playing closes the
-    // notch is the page's again (the account button): they don't come back to the header
-    // meanwhile.
+    // app 自体の title bar では、これらは notches に入る。再生中が閉じている間、
+    // notch は再び page のもの (account button) になる: その間、これらは header には
+    // 戻らない。
     if super::titlebar::notch_shown(ui.ctx()) {
         if app.np_open {
             notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode);
         }
         return;
     }
-    // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
+    // 自前の id: その前に描かれる covers や cards が出入りすると、その buttons の id がずれてしまう (focus も失う)。
     let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    // macOS: past the traffic lights, which stay over now playing.
+    // macOS: 再生中の上にも残る traffic lights より右側。
     let gap = super::titlebar::left_gap(hui.ctx(), hui.max_rect(), 0.0);
     if gap > 0.0 {
         hui.add_space(gap);
@@ -414,9 +414,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         if extras_row.is_some() {
             return;
         }
-        // Just the ⋯ menu until the pointer comes near it (always out on touch / narrow);
-        // then Lyrics, Up next and full screen slide out to its left, and stay while one
-        // of them has keyboard focus.
+        // pointer が近づくまでは ⋯ menu のみ (touch / 狭い画面では常時表示)。
+        // その後 Lyrics、Up next、full screen がその左へ slide out し、いずれかが
+        // keyboard focus を持つ間は出たままになる。
         let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
@@ -439,13 +439,13 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// Now playing's buttons in the notches: the close arrow in its own at the top left, the
-/// ⋯ menu in the window buttons', and Lyrics, Up next and full screen sliding out beside
-/// it when the pointer comes near.
+/// notches 内の再生中 buttons: 左上の自前の notch に閉じる arrow、
+/// window buttons の notch に ⋯ menu、そして pointer が近づくとその横に slide out する
+/// Lyrics、Up next、full screen。
 fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool) {
     use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
-    // Now playing's first pass only measures it and draws nothing: the notch would show
-    // room for buttons that aren't there.
+    // 再生中の最初の pass では測定のみで何も描画しない: notch に、存在しない buttons の
+    // ための余地が見えてしまうため。
     if ui.is_sizing_pass() {
         return;
     }
@@ -454,25 +454,25 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     {
         app.np_open = false;
     }
-    // Their full width, whether one has focus, and where the pointer brings them out, as
-    // they were last frame.
+    // それらの全幅、いずれかが focus を持つか、pointer がそれらを出現させる場所。前 frame の
+    // 状態のまま。
     let state_id = egui::Id::unique("np-notch-extras");
     let (full_w, focused, near, menu_open, shown) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect, bool, f32)>(state_id)).unwrap_or((220.0, false, Rect::NOTHING, false, 0.0));
     let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
     let want = hovered || focused || menu_open;
-    // The notch makes room first and they fade in once it has; going, they fade out
-    // first and then it closes up. Nothing shows half cut off by its edge.
+    // notch がまず余地を作り、それができてから fade in する。消える時は、先に fade out
+    // してから notch が閉じる。その端で半分切れて見えることはない。
     let t = theme::anim_bool(ui.ctx(), "np-notch-extras", want || shown > 0.0, 0.16);
     let shown = theme::anim_bool(ui.ctx(), "np-notch-extras-shown", want && t >= 1.0, 0.12);
-    // The ⋯ button, a gap, and as much room as the notch has made for them.
+    // ⋯ button、隙間、そして notch がそれらのために作った余地すべて。
     const GAP: f32 = 6.0;
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
     let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return };
     let slot = n.max_rect();
-    // Its actions (like, download, share…) are for what's heard: a song version standing
-    // in for the music video.
+    // その actions (like、download、share…) は聴いているものに対するもの: music video の
+    // 代わりに立つ曲 version。
     let open = options_menu(app, &mut n, heard, lyrics_menu, true);
-    // Around the ⋯ button and all of them, out or not, and a little below the notch.
+    // ⋯ button とそれらすべて (出ているかどうかを問わない) の周囲、および notch の少し下まで。
     let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
@@ -483,9 +483,9 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open, shown)));
 }
 
-/// Lyrics, Up next (and Comments) and full screen, sliding out `t` of their `full_w`
-/// to the left of the ⋯ menu, `alpha` seen: `compact` in the window buttons' notch.
-/// Their full width now, and whether one has keyboard focus.
+/// Lyrics、Up next (と Comments)、full screen。⋯ menu の左へ、その `full_w` のうち `t` だけ
+/// slide out し、`alpha` で見える: window buttons の notch 内では `compact`。
+/// 現在の全幅と、いずれかが keyboard focus を持つかどうか。
 #[allow(clippy::too_many_arguments)]
 fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool) -> (f32, bool) {
     let h = if compact { super::titlebar::NOTCH_BUTTON.y } else { ui.max_rect().height() };
@@ -510,10 +510,10 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     }
     ui.add_space(if compact { 2.0 } else { 8.0 });
     let mut focused = fs_btn.has_focus();
-    // Clicking the active chip again turns it off, leaving just the artwork. These look
-    // the same in every theme.
-    // Comments, rightmost of the three (right to left: drawn first), with Settings ›
-    // Playback › Show comments on.
+    // active な chip を再度 click すると off になり、artwork だけが残る。これらは
+    // どの theme でも同じ見た目。
+    // Comments は3つのうち最も右 (right to left: 最初に描画)、Settings ›
+    // Playback › Show comments が on の場合。
     if !app.show_comments && app.np_tab == NpTab::Comments {
         app.np_tab = NpTab::Art;
     }
@@ -525,8 +525,8 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if up.clicked() {
         app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
     }
-    // A song without lyrics: the chip is off and does nothing, but the choice stays
-    // Lyrics so the next song that has them shows them.
+    // lyrics のない曲: chip は off で何もしないが、選択は Lyrics のままに
+    // 残るため、lyrics のある次の曲ではそれらが表示される。
     let lyr = ui.scope(|ui| {
         if no_lyrics {
             ui.disable();
@@ -541,21 +541,21 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     (ui.min_rect().width(), focused)
 }
 
-/// Where now playing's side panel is in sliding in or out.
+/// 再生中の side panel が slide in / out のどの位置にあるか。
 struct PanelMotion {
-    /// The panel showing, or the one that was while the Art tab hides it.
+    /// 表示中の panel、または Art tab がそれを隠している間に表示されていた panel。
     tab: NpTab,
-    /// Linear 0..1 over the transition, 1 with the panel up; each part eases its own slice of it.
+    /// transition 全体で linear な 0..1。panel が上がっている状態で 1。各部分はその区間を自前の easing で進む。
     p: f32,
     panel_vis: f32,
-    /// The artwork alone (in the middle).
+    /// artwork のみ (中央)。
     art_vis: f32,
 }
 
-/// Whether the lyrics panel should be shown given the track's lyric state:
-/// `loaded_lyrics` is `None` while lyrics are still fetching for the new track, in which
-/// case we hold `prev_open` so switching between songs without lyrics stays centered
-/// without flashing the loading spinner.
+/// track の lyrics の状態を踏まえ、lyrics panel を表示すべきかどうか:
+/// `loaded_lyrics` は、新しい track の lyrics をまだ fetching 中は `None` で、その
+/// 場合は `prev_open` を保持し、lyrics のない曲同士の切り替えで中央に留まり、
+/// loading spinner が点滅しないようにする。
 fn lyrics_panel_wanted(loaded_lyrics: Option<bool>, wait_done: bool, prev_open: bool) -> bool {
     match loaded_lyrics {
         Some(true) => true,
@@ -573,9 +573,9 @@ struct PanelState {
     want: bool,
 }
 
-/// The side panel (lyrics / up next / comments) slides in and out when toggled or when
-/// switching between songs with and without lyrics. Called again in the same pass it gives
-/// the same answer.
+/// side panel (lyrics / up next / comments) は、toggle 時や、lyrics のある曲とない曲の
+/// 切り替え時に slide in / out する。同じ pass で再度呼ばれても
+/// 同じ答えを返す。
 fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool, now: f64, tab: NpTab) -> PanelMotion {
     let state_id = egui::Id::unique("np-panel-state");
     let pass = ctx.cumulative_pass_nr();
@@ -587,7 +587,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             if tab != NpTab::Art {
                 last_panel = tab;
             }
-            // Manually switching into Lyrics opens the panel even while lyrics are loading.
+            // Lyrics へ手動で切り替えると、lyrics の loading 中でも panel が開く。
             let mut lyrics_open = prev.is_none_or(|s| s.lyrics_open);
             if tab == NpTab::Lyrics && prev.is_some_and(|s| s.tab != NpTab::Lyrics) {
                 lyrics_open = true;
@@ -605,7 +605,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
                     };
                     let wait = app.look().now_playing.no_lyrics.center_after;
                     let wait_done = if loaded_lyrics == Some(false) && wait > 0.0 && lyrics_open {
-                        // A while in its usual place, then smoothly over to the middle.
+                        // しばらく通常の位置に留まり、その後滑らかに中央へ移動する。
                         let since = ctx.memory_mut(|m| *m.data.get_temp_mut_or_insert_with(egui::Id::unique(("no-lyrics-wait", track_id)), || now));
                         if now - since < wait as f64 {
                             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait as f64 - (now - since) + 0.01));
@@ -628,11 +628,11 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     };
     let p = ctx.animate_bool_with_time(egui::Id::unique("np-panel"), state.want, 0.6 * theme::speed());
     if p > 0.0 && p < 1.0 {
-        // Every frame while sliding, not the now-playing view's usual 30 fps.
+        // sliding 中は毎 frame。再生中 view の通常の 30 fps ではない。
         ctx.request_repaint();
     }
-    // Whichever is leaving slides and fades out over the first 45%, then the other
-    // comes in over the last 70%, both easing out, in either direction.
+    // 離れる方は最初の 45% で slide して fade out し、もう一方は
+    // 最後の 70% で入ってくる。どちらの方向でも両方とも ease out する。
     let (panel_vis, art_vis) = if state.want {
         (theme::ease_out((p - 0.3) / 0.7), 1.0 - theme::ease_out(p / 0.45))
     } else {
@@ -642,9 +642,9 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
 }
 
-/// Lyrics as a full-screen sheet over the cover, YTM-style, when `NowPlayingStyle::lyrics_sheet`
-/// is on: opened by the header's existing Lyrics chip (`header_extras`), which just toggles
-/// `app.np_tab` as it always has — this only changes how that tab is drawn once chosen.
+/// `NowPlayingStyle::lyrics_sheet` が on の場合に、cover の上に YTM-style で lyrics を full-screen sheet として表示する:
+/// header の既存の Lyrics chip (`header_extras`) で開く。これは従来どおり
+/// `app.np_tab` を toggle するだけである — ここでは、その tab が選ばれた後の描画方法だけが変わる。
 fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: f64) {
     let open = app.np_tab == NpTab::Lyrics;
     let e = theme::anim_bool_linear(ctx, "lyrics-sheet", open, 0.18);
@@ -652,14 +652,14 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
         return;
     }
     let rect = content.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 24.0));
-    // The page's own background colour, not a hardcoded opaque black: this sheet replaces
-    // the cover/art view entirely, so it should read as the same page continuing, not a
-    // separate black surface dropped on top of it.
+    // page 自体の background colour で、hardcode された opaque な黒ではない: この sheet は
+    // cover/art view を完全に置き換えるため、その上に落とされた別の黒い surface ではなく、
+    // 同じ page が続いているように読めるべきである。
     let bg = app.look().solid();
     ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lyrics-sheet")));
     egui::Area::new(egui::Id::unique("lyrics-sheet")).order(egui::Order::Foreground).fixed_pos(content.min).constrain(false).show(ctx, |ui| {
-        // `.constrain(false)` alone doesn't stop `egui::Area` from clipping to `content_rect`
-        // (the safe-area-inset window) — see the drawer's own fix for this exact bug.
+        // `.constrain(false)` だけでは `egui::Area` が `content_rect` で clip するのを止められない
+        // (safe-area-inset window) — この bug に対する drawer 自体の修正を参照。
         ui.set_clip_rect(content);
         ui.multiply_opacity(e);
         ui.painter().rect_filled(content, 0.0, bg);
@@ -679,7 +679,7 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
     });
 }
 
-/// What's under the header: the video, or the cover and the panel beside it.
+/// header の下にあるもの: video、または cover とその横の panel。
 #[allow(clippy::too_many_arguments)]
 fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
     use crate::preset::{Layout, Side};
@@ -688,7 +688,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
     if let Some(video) = video {
-        // Lyrics beside the video, with the video keeping the rest of the view.
+        // video の横に lyrics。video が view の残りを保持する。
         if video_lyrics && app.np_tab == NpTab::Lyrics {
             let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
             let split = content.left() + content.width() * share;
@@ -707,10 +707,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         app.glow = None;
         app.restore_art();
     }
-    // Lyrics as a full-screen sheet over the cover (YTM-style): drawn as its own overlay
-    // below, so the cover's own layout is worked out as if Art were picked instead —
-    // otherwise `panel_motion` would still shrink/slide the cover for a side panel that
-    // this preset never shows.
+    // cover の上に full-screen sheet として表示する lyrics (YTM-style): 自前の overlay として
+    // 下に描画するため、cover 自体の layout は Art が選ばれたものとして算出する —
+    // そうしないと `panel_motion` が、この preset では決して表示されない side panel のために
+    // cover を縮小 / slide させ続けてしまう。
     let lyrics_sheet = look.now_playing.lyrics_sheet;
     let effective_tab = if lyrics_sheet && app.np_tab == NpTab::Lyrics { NpTab::Art } else { app.np_tab };
     if lyrics_sheet {
@@ -719,7 +719,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now, effective_tab);
     let ppp = ui.ctx().pixels_per_point();
     let window_w = ui.ctx().viewport_rect().width();
-    // The cover gliding between its two places (wide layouts): a gentle S-curve.
+    // 2つの位置の間を滑る cover (wide layouts): 緩やかな S-curve。
     let glide = p * p * (3.0 - 2.0 * p);
     let portrait = portrait_layout(ui.ctx(), content);
     let wide = content_wide(ui.ctx(), content);
@@ -727,14 +727,14 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
-    // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
+    // reCover: backdrop cover は左に座り、lyrics は右側を占める。
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
     let centered = portrait || (lyrics_only && !beside_cover);
     let stacked_portrait = portrait && !lyrics_only;
-    // Artwork alone: centered.
+    // Artwork のみ: 中央に配置。
     let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));
     let np = &look.now_playing;
-    // On its own with the theme's corner card, it keeps below (or above) the card.
+    // theme の corner card とともに単独で表示される場合、card の下 (または上) に留まる。
     let col_alone = match np.shows_info_card(app.fullscreen).then(|| info_card_room(np, content)).filter(|c| c.right() > col_art.left()) {
         Some(c) if np.info_card_top => Rect::from_min_max(pos2(col_art.left(), c.bottom() + 16.0), col_art.max),
         Some(c) => Rect::from_min_max(col_art.min, pos2(col_art.right(), c.top() - 16.0)),
@@ -742,13 +742,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     };
     let slide = 72.0;
     let corner_h = (content.height() * 0.24).clamp(96.0, 190.0);
-    // Where the card goes: the cover's column when there is one, else the corner of everything.
+    // card の置き場所: cover の column がある場合はそこ、なければ全体の corner。
     let mut card_at = content;
     let right = if fs_corner {
-        // A small cover at the bottom left with the title beside it, the lyrics on the right.
+        // 左下の小さな cover とその横の title、右側の lyrics。
         let share = look.now_playing.fullscreen_panel_frac.unwrap_or(0.5);
         let split = content.right() - content.width() * share;
-        // Nothing to go beside (the Art tab, no lyrics): the cover on its own, in the middle.
+        // 横に置くものがない (Art tab、lyrics なし): cover は単独で、中央に。
         if art_vis > 0.001 {
             let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
@@ -762,18 +762,18 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         }
         Rect::from_min_max(pos2(split, content.top()), content.max)
     } else if corner {
-        // A small cover in the corner, the title beside it, the lyrics over them.
+        // corner の小さな cover、その横の title、その上の lyrics。
         corner_block(app, ui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), content.max), track);
         Rect::from_min_max(content.min, pos2(content.right(), content.bottom() - corner_h - 12.0))
     } else if lyrics_only {
-        // No cover column next to the panel: the artwork fades in from the left as the panel leaves.
+        // panel の横に cover column がない: panel が退場すると artwork が左から fade in する。
         let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
         if art_vis > 0.001 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
             cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
         } else {
-            // Hidden behind the lyrics: have it loaded for when they're turned off.
+            // lyrics の背後に隠れている: それらが off になった時のために loaded にしておく。
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
         }
         let full_panel = look.now_playing.fullscreen_panel_frac.filter(|_| app.fullscreen && !portrait);
@@ -788,19 +788,19 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let side_now = egui::lerp(side_alone..=side_panel, glide);
         let px = (side_alone.max(side_panel) * ppp) as u32;
         cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)));
-        // The card goes with the cover: in the corner while it's on its own (which leaves the
-        // card room), by it once stacked. It fades between the two rather than moving, or it
-        // would cross the panel coming in.
+        // card は cover とともに動く: 単独の間は corner に (それにより card の
+        // 余地が生まれる)、stacked になったらその横に。移動ではなく両者の間で fade させる。そうしないと
+        // 入ってくる panel と交差してしまう。
         card_at = if glide < 0.5 { content } else { card_panel };
         Rect::from_min_max(pos2(content.left(), (col_panel.bottom() + 12.0).min(content.bottom())), content.max)
     } else {
-        // Cover column, on the preset's side; it glides to the center as the panel leaves.
+        // preset の側にある cover column。panel が退場すると中央へ滑る。
         let frac = match look.now_playing.panel_frac {
             Some([win, full]) => if app.fullscreen { full } else { win },
             None if layout == Layout::CoverHero => 0.5,
             None => 0.42,
         };
-        // Tabs in a strip sit over the panel, so it starts below them.
+        // strip 内の tabs は panel の上に座るため、panel はその下から始まる。
         let col_w = content.width() * frac;
         let col_panel = if cover_side == Side::Right {
             Rect::from_min_size(pos2(content.right() - col_w, content.top()), vec2(col_w, content.height()))
@@ -808,7 +808,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             Rect::from_min_size(content.min, vec2(col_w, content.height()))
         };
         let col = Rect::from_min_max(col_art.min.lerp(col_panel.min, glide), col_art.max.lerp(col_panel.max, glide));
-        // One image size for the whole glide, the bigger of its two ends.
+        // glide 全体で1つの image size。両端のうち大きい方。
         let px = (art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w)) * ppp) as u32;
         cover_column(app, ui, col, track, no_lyrics, now, px, None);
         card_at = col;
@@ -818,8 +818,8 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             Rect::from_min_max(pos2(col_panel.right() + 28.0, content.top()), content.max)
         }
     };
-    // The theme's card for the song, in a corner of the cover's place (the cover then has no
-    // title under it). It stays with the backdrop's cover too, so it's the one card through the transition.
+    // 曲に対する theme の card。cover の場所の corner に置く (その場合 cover の下には
+    // title がない)。backdrop の cover ともともに留まるため、transition を通して唯一の card である。
     let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || !lyrics_only { 1.0 } else { art_vis };
     if np.shows_info_card(app.fullscreen) && card_vis > 0.001 {
         let mut card = ui.new_child(egui::UiBuilder::new().max_rect(card_at));
@@ -838,8 +838,8 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let bottom = (rect.bottom() - bottom).max(top);
         Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), bottom))
     });
-    // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
-    // the new one fades in and rises into place from a third of the way.
+    // Lyrics、Up next、Comments の切り替え: 古いものは最初の 55% で fade out し、
+    // 新しいものは 3分の1 の地点から fade in して所定の位置へ上がってくる。
     for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Comments, "np-tab-comments")] {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
@@ -871,7 +871,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     }
 }
 
-/// While a fullbleed cover crossfades to the next: the one it's leaving, and how far along.
+/// fullbleed cover が次へ crossfade している間: 離れつつあるものと、その進行度。
 fn fullbleed_fade(ui: &Ui, id: &str, thumbs: &[crate::model::Thumb], now: f64, delay: f64, secs: f64) -> Option<(Vec<crate::model::Thumb>, f32)> {
     #[derive(Clone)]
     struct Fade {
@@ -896,7 +896,7 @@ fn fullbleed_fade(ui: &Ui, id: &str, thumbs: &[crate::model::Thumb], now: f64, d
     Some((f.old, k))
 }
 
-/// A seek bar along the bottom of full screen, with the times on it.
+/// full screen の下端に沿った seek bar。時刻表示付き。
 fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     let status = app.audio.status.clone();
     let total = status.duration().map_or(0.0, |d| d.as_secs_f32());
@@ -924,8 +924,8 @@ fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     }
 }
 
-/// Header, optional narrow extras strip, and content rects inside `area`, shared by
-/// `behind_panel` and `body`.
+/// `area` 内の header、任意の狭い extras strip、content rects。`behind_panel`
+/// と `body` で共有する。
 fn np_rects(ctx: &egui::Context, area: Rect, fullscreen: bool) -> (Rect, Option<Rect>, Rect) {
     let lift = if fullscreen { 0.0 } else { 20.0 - f32::from(super::titlebar::top_margin(20, 44.0)) };
     let header = Rect::from_min_size(area.min - vec2(0.0, lift), vec2(area.width(), 44.0));
@@ -942,8 +942,8 @@ fn np_rects(ctx: &egui::Context, area: Rect, fullscreen: bool) -> (Rect, Option<
     }
 }
 
-/// Whether the cover stacks over the panel in `content` (a portrait monitor, or a tall,
-/// narrow window). It's kept across frames so a window resized near the line doesn't flip.
+/// `content` 内で cover が panel の上に stack するかどうか (portrait monitor、または背が高く
+/// 狭い window)。frame をまたいで保持されるため、境界付近で resize しても window が flip しない。
 fn portrait_layout(ctx: &egui::Context, content: Rect) -> bool {
     let id = egui::Id::unique("np-portrait");
     let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
@@ -954,20 +954,20 @@ fn portrait_layout(ctx: &egui::Context, content: Rect) -> bool {
     now
 }
 
-/// The content's height to width from which it stacks, and below which it goes back side
-/// by side. Half of a 16:9, 16:10 or 3:2 screen stays under 1.33 however large it is (about 1.2
-/// at the usual sizes), so it stays side by side; a portrait monitor comes to about 1.7, a
-/// 3:2 tablet stood up to 1.38, a third of a 1440p screen to 1.55.
+/// content の高さと幅の比で、これ以上で stack し、これ未満で side
+/// by side に戻る。16:9、16:10、3:2 画面の半分は、どれだけ大きくても 1.33 未満に留まる (通常の
+/// サイズでは約 1.2) ため side by side のままになる。portrait monitor は約 1.7、立てた
+/// 3:2 tablet は 1.38、1440p 画面の 3分の1 は 1.55 になる。
 const PORTRAIT_RATIO: [f32; 2] = [1.35, 1.3];
 
-/// No least size: it's in points, and the smallest window (`MIN_SIZE`) this tall has room
-/// for the cover and the panel.
+/// 最小 size はなし: points 単位で、この高さの最小 window (`MIN_SIZE`) には cover と
+/// panel の余地がある。
 fn is_portrait(content: Vec2, was: bool) -> bool {
     content.y >= content.x * PORTRAIT_RATIO[usize::from(was)]
 }
 
-/// The stacked layout's cover column at the top, the artwork's side, and where the theme's
-/// card for the song goes: under the cover, or over it with `info_card_top`, at its left edge.
+/// stacked layout の上部にある cover column、artwork の一辺、そして theme の
+/// 曲用 card の置き場所: cover の下、または `info_card_top` の場合はその上で、左端に合わせる。
 fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool) -> (Rect, f32, Rect) {
     let np = &look.now_playing;
     let text_h = if !np.shows_info_card(fullscreen) && np.shows_title(fullscreen) {
@@ -979,7 +979,7 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     } else {
         0.0
     };
-    // The card has the title, so it takes the text's place (12 apart from the cover).
+    // card には title があるため、text の場所を占める (cover から 12 離す)。
     let card_h = if np.shows_info_card(fullscreen) { info_card_room(np, content).height() + np.info_card_margin + 12.0 } else { 0.0 };
     let (above, below) = if np.info_card_top { (card_h, text_h) } else { (0.0, text_h + card_h) };
     let (top_pad, column, gap) = if content.height() < 900.0 {
@@ -988,15 +988,15 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
         let column = (content.height() * 0.42 + (above + below) * 0.5).min(content.height() - min_panel);
         (top_pad, column, 12.0)
     } else {
-        // Up to about half the height, but the panel under it keeps 600 points at least: a few
-        // lines even in a theme with large lyrics, in a window only just tall enough to stack.
+        // 高さの約半分まで。ただしその下の panel は少なくとも 600 points を保持する: 大きな lyrics の theme でも数
+        // 行分は確保でき、stack できるぎりぎりの高さの window でも同様。
         let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
         let column = (content.height() * 0.48).min(content.height() - 600.0);
         (top_pad, column, 16.0)
     };
     let max_h = (column - top_pad - above - below - gap).max(100.0);
     let cs = &look.cover;
-    // The theme's limit, but not its steps by window width: here the cover has the whole width.
+    // theme の上限。ただし window 幅による steps は使わない: ここでは cover が全幅を持つ。
     let cap = (content.width() * 0.82).min(max_h).min(art_max_px(cs, fullscreen, None));
     let desired = (content.width() * 0.76).min(max_h) * cs.size.clamp(0.65, 1.3);
     let side = desired.min(cap).max(140.0_f32.min(cap));
@@ -1006,26 +1006,26 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     (col, side, card)
 }
 
-/// Room for lyrics beside something else.
+/// 他のものの横に lyrics を置くための余地。
 fn content_wide(ctx: &egui::Context, area: Rect) -> bool {
     !portrait_layout(ctx, area) && area.width() >= 860.0
 }
 
-/// Upper pixel bound imposed by the theme on the artwork size; by the window's width
-/// (`window_w`) when it has steps.
+/// theme が artwork size に課す pixel の上限。steps がある場合は window の幅
+/// (`window_w`) による。
 fn art_max_px(cs: &crate::preset::CoverStyle, fullscreen: bool, window_w: Option<f32>) -> f32 {
     let fs_max = cs.fullscreen.filter(|_| fullscreen).and_then(|f| f.max_px);
     let stepped = window_w.and_then(|w| cs.size_steps.iter().rev().find(|s| w >= s[0])).map(|s| s[1]);
     fs_max.or(stepped).or(if fullscreen && cs.fullscreen.is_some() { None } else { cs.max_px }).unwrap_or(f32::INFINITY)
 }
 
-/// Size of the artwork laid out in `col`.
+/// `col` 内に配置された artwork の size。
 fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_w: f32) -> f32 {
     let fs = cs.fullscreen.filter(|_| fullscreen).unwrap_or_default();
     let width_frac = fs.width_frac;
     let side = match fs.size_vh.or(cs.size_vh) {
-        // As much of the window's height as the theme asks: it may run past the column's
-        // top and bottom, but not its sides, or a tall window puts it under the lyrics.
+        // theme が求めるだけ window の高さを使う: column の上下を
+        // はみ出してもよいが、左右ははみ出さない。そうしないと背の高い window で lyrics の下に入ってしまう。
         Some(vh) => ((col.height() + 76.0) * vh).min(col.width()),
         None => (col.width() * 0.82 * cs.size.clamp(0.5, 1.35)).min(col.height() - 110.0).max(160.0),
     };
@@ -1040,7 +1040,7 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
     side.min(art_max_px(cs, fullscreen, Some(window_w)))
 }
 
-/// The corner layout's cover and title.
+/// corner layout の cover と title。
 fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track) {
     let look = app.look();
     let side = r.height();
@@ -1062,14 +1062,14 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     widgets::linked_text(ui, pos2(x, r.bottom() - np.artist_px - 8.0), &line, &track.artists, theme::regular(np.artist_px), theme::text_dim(), w, &mut app.actions);
 }
 
-/// The most room the theme's card takes in `content`: its text-only card is no wider or taller.
+/// theme の card が `content` 内で占める最大の余地: text-only card はこれより広くも高くもならない。
 fn info_card_room(np: &crate::preset::NowPlayingStyle, content: Rect) -> Rect {
     let size = vec2((content.width() * 0.34).clamp(220.0, 420.0), 76.0);
     let m = np.info_card_margin;
     if np.info_card_top { Rect::from_min_size(content.min + vec2(m, m), size) } else { Rect::from_min_size(pos2(content.left() + m, content.bottom() - size.y - m), size) }
 }
 
-/// The corner card with the song, over a cover that fills the view.
+/// view を満たす cover の上に置かれる、曲の corner card。
 fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let np = &app.look().now_playing;
     let r = info_card_room(np, content);
@@ -1108,47 +1108,47 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     widgets::linked_text(ui, pos2(art.right() + 12.0, r.top() + 40.0), &line, &track.artists, theme::weighted(card_artist, np.artist_px.min(14.0)), theme::text_dim(), w, &mut app.actions);
 }
 
-/// Since when the pointer has been still over full screen's cover.
+/// pointer が full screen の cover の上で静止してからの時刻。
 fn cover_still_id() -> egui::Id {
     egui::Id::unique("np-cover-still-since")
 }
 
-/// Back to showing full screen's cover player, as if the pointer had just moved.
+/// pointer がちょうど動いたかのように、full screen の cover player を再び表示する状態に戻す。
 pub(super) fn wake_cover_player(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<f64>(cover_still_id()));
 }
 
-/// Full screen's cover as the player, while the pointer's on it: the seek bar, then
-/// shuffle, previous, play, next and repeat along its bottom, and the volume up its right
-/// edge, to drag, click or scroll, mute under it. A disc keeps them inside its circle. All
-/// of it goes, the pointer with it, once the pointer has rested a moment away from them;
-/// while paused it stays. Otherwise a hairline along the bottom shows how far in the song is.
+/// pointer がその上にある間の、full screen の cover を player とする表示: seek bar、次に
+/// その下端に沿った shuffle、previous、play、next、repeat、そして右端を上がる volume
+/// (drag、click、scroll が可能で、その下に mute)。disc はそれらをその円の内側に保つ。すべては
+/// pointer とともに消える。pointer がそれらから離れてしばらく静止した時点で。paused の間は
+/// 残る。それ以外では、下端に沿った hairline が曲の進行度を示す。
 #[allow(clippy::too_many_arguments)]
 fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Rect, hit: Rect, (cr, radius): (egui::CornerRadius, f32), round: bool, on_art: bool, now: f64) {
     let ctx = ui.ctx().clone();
     let side = art.width();
     let s = (side / 520.0).clamp(0.75, 1.2);
     let (c, r) = (art.center(), side / 2.0);
-    // How far either side of the middle a line at `y` may reach: inside the disc on a round cover.
+    // `y` の行で中央から左右へどれだけ届いてよいか: round cover では disc の内側。
     let half_w = |y: f32, inset: f32| if round { (r * r - (y - c.y).powi(2)).max(0.0).sqrt() - inset } else { r - inset };
     let row_y = if round { c.y + r * 0.6 } else { art.bottom() - 44.0 * s };
     let seek_y = row_y - 50.0 * s;
     let label_y = seek_y - 16.0 * s;
     let seek_w = half_w(label_y, 30.0 * s);
     let seek_hit = Rect::from_center_size(pos2(c.x, seek_y), vec2(seek_w * 2.0, 24.0));
-    // The volume, mute under it, kept clear of the song's length over the seek bar's end.
+    // volume、その下の mute。seek bar の端の上にある曲の長さ表示を避ける。
     let (vol_x, vol_top, vol_h) = if round { (c.x + r * 0.76, c.y - r * 0.4, r * 0.6) } else { (art.right() - 32.0 * s, c.y - side * 0.26, side * 0.38) };
     let mute_at = pos2(vol_x, (vol_top + vol_h + 22.0 * s).min(label_y - 32.0 * s));
     let bar = Rect::from_min_max(pos2(vol_x - 16.0 * s, vol_top), pos2(vol_x + 16.0 * s, mute_at.y - 22.0 * s));
-    // A glyph's disc, `px` across: what `cover_glyph` answers on.
+    // glyph の disc、`px` の幅: `cover_glyph` が応答する対象。
     let disc = |px: f32| px + 22.0;
-    // Spread no wider than a disc's chord at the row.
+    // その行における disc の chord より広げない。
     let gap = (66.0 * s).min(half_w(row_y, disc(20.0 * s) / 2.0 + 4.0) / 2.0);
     let row = Rect::from_center_size(pos2(c.x, row_y), vec2(gap * 4.0, 0.0)).expand(disc(36.0 * s) / 2.0 + 4.0);
     let vol_id = ui.scope_id().with("np-cover-volume");
 
-    // Up while the pointer moves over the cover, and while it's on a control, dragging the
-    // volume, a menu's open, or nothing's playing.
+    // pointer が cover の上を動いている間、そして control の上にある間、volume を dragging
+    // している間、menu が開いている間、または何も再生していない間は表示する。
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let over = on_art && ui.rect_contains_pointer(hit);
     let on_controls = pointer.is_some_and(|p| row.contains(p) || seek_hit.expand(8.0).contains(p) || bar.expand(8.0).contains(p) || p.distance(mute_at) < disc(17.0 * s) / 2.0 + 4.0);
@@ -1163,17 +1163,17 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     };
     let busy = on_controls || dragging || egui::Popup::is_any_open(&ctx) || !app.playing();
     let quiet = !busy && now - since > 2.5;
-    // Eased in and out, the dimming and the controls together.
+    // dimming と controls がともに easing で出入りする。
     let shown = theme::anim_bool_soft(&ctx, "np-cover-player", (over || dragging) && !quiet, 0.4);
     if over && !quiet {
-        // To see the pointer has been still long enough.
+        // pointer が十分に長く静止したことを確認するため。
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     } else if over {
         ctx.set_cursor_icon(egui::CursorIcon::None);
     }
 
-    // Dimmed just enough for the white controls: on a square cover from nothing at the top to
-    // most at the row, a disc evenly.
+    // 白い controls が見える程度にだけ dimming する: square cover では上部でゼロから
+    // その行で最大に、disc では均一に。
     if shown > 0.01 {
         if round {
             ui.painter().circle_filled(c, r, theme::shade(0.22 * shown));
@@ -1181,9 +1181,9 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
             super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), 0.0, 0.42 * shown);
         }
     }
-    // Always, how far into the song it is: a hairline along the cover's bottom that rises into
-    // the seek bar as the controls come up, and settles back as they go. Not where the theme
-    // has its own along the screen's bottom.
+    // 常に、曲のどこまで進んだか: controls が上がると seek bar へと立ち上がり、
+    // 下がると戻る、cover の下端に沿った hairline。theme が画面の
+    // 下端に沿って自前のものを持つ場合は除く。
     let times = song_times(app, track);
     let morphing = shown < 0.99 && times.1 > 0.0 && app.look().now_playing.fullscreen_progress_px <= 0.0;
     if morphing {
@@ -1193,7 +1193,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         let w = egui::lerp(rest_w..=seek_w, shown);
         let thick = egui::lerp(2.0..=3.0, shown);
         let line = Rect::from_center_size(pos2(c.x, y), vec2(w * 2.0, thick));
-        // Edged in dark at rest, to stay seen on a light cover; the seek bar's own track as it rises.
+        // 静止時は暗く縁取りし、明るい cover でも見えるようにする。上がるにつれて seek bar 自体の track になる。
         ui.painter().rect_filled(line.expand(1.0), thick / 2.0 + 1.0, theme::shade(0.3 * (1.0 - shown)));
         ui.painter().rect_filled(line, thick / 2.0, theme::with_alpha(Color32::WHITE, 0.25 * shown));
         let filled = Rect::from_min_size(line.min, vec2(line.width() * times.0 / times.1, thick));
@@ -1212,14 +1212,14 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         super::Repeat::All => (icon::REPEAT, true),
         super::Repeat::One => (icon::REPEAT_1, true),
     };
-    // The seek bar over the row, the time so far and the song's length above its ends.
+    // その行の上にある seek bar、その両端の上に経過時間と曲の長さ。
     if times.1 > 0.0 {
         let font = theme::semibold(12.0 * s);
         let dim = theme::with_alpha(Color32::WHITE, 0.75);
         widgets::time_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, &super::fmt_time(times.0 as u32), font.clone(), dim);
         widgets::time_at(ui, pos2(seek_hit.right(), label_y), egui::Align2::RIGHT_CENTER, &super::fmt_end(times.0, times.1, app.time_left), font, dim);
     }
-    // Taking over from the rising hairline once it's arrived, in the same place and size.
+    // 上がってきた hairline から、同じ場所・同じ size で引き継ぐ。到着した後。
     if !morphing {
         seek_line(app, ui, seek_hit, ui.scope_id().with("np-cover-seek"), times, Color32::WHITE);
     }
@@ -1244,8 +1244,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         ui.painter().circle_filled(at(2.0) + vec2(0.0, 19.0 * s), 2.0, Color32::WHITE);
     }
 
-    // The volume: a slim bar that widens inwards under the pointer, its outer edge staying
-    // put, filled from the bottom.
+    // volume: pointer の下で内側へ広がる細い bar。外側の端は
+    // 固定され、下から満たされる。
     let vol = app.audio.volume();
     let vresp = ui.interact(bar, vol_id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     vresp.widget_info(|| egui::WidgetInfo::slider(true, vol as f64, crate::tr!("ui-volume")));
@@ -1280,8 +1280,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 }
 
-/// A white glyph on full screen's cover, a soft disc behind it under the pointer. `on`:
-/// fully white; off (as Repeat is), a little dimmer. `key` keeps its id while `name` changes.
+/// full screen の cover の上の白い glyph。pointer の下では柔らかい disc が背後にある。`on`:
+/// 完全に白。off (Repeat のような場合) は少し dimmer。`key` は `name` が変わってもその id を保持する。
 fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &str, on: bool) -> egui::Response {
     let d = px + 22.0;
     let rect = Rect::from_center_size(c, Vec2::splat(d));
@@ -1297,9 +1297,9 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
     resp
 }
 
-/// Artwork with the title and artists under it, laid out in `col`. `px`: the size to
-/// fetch the image at (fixed while the column animates). `stacked`: `(side, glide)` for
-/// the stacked portrait layout.
+/// `col` 内に配置された artwork と、その下の title と artists。`px`: image を取得する
+/// size (column の animation 中は固定)。`stacked`: stacked portrait layout 用の
+/// `(side, glide)`。
 #[allow(clippy::too_many_arguments)]
 fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>) {
     use crate::preset::Shape;
@@ -1308,13 +1308,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let np = &look.now_playing;
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().viewport_rect().width()), |(s, _)| s);
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
-    // Opening now playing, the cover grows into place.
+    // 再生中を開くと、cover が所定の位置へ成長する。
     let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open, cs.open_secs) } else { 1.0 };
     let mut opening = if cs.open_scale < 1.0 { egui::lerp(cs.open_scale..=1.0, opened) } else { 1.0 };
     let fs = cs.fullscreen.filter(|_| app.fullscreen).unwrap_or_default();
-    // Leaving full screen, it settles from a little bigger.
-    // Going full screen, it grows from a little smaller. One value both ways, read every
-    // frame: one read only on arriving would already be at its end.
+    // full screen を離れると、少し大きい状態から落ち着く。
+    // full screen へ入ると、少し小さい状態から成長する。両方向で1つの値で、毎
+    // frame 読み取る: 到着時に1回だけ読むと、すでに終端に到達している。
     let mut settling = 0.0;
     let mut settle_fade = 1.0f32;
     if let Some(f) = cs.fullscreen.filter(|f| f.enter.is_some() || f.leave.is_some()) {
@@ -1348,8 +1348,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
     if shadow_a > 0.0 {
-        // Corner radii stop at 255: a bigger disc's rounded-rectangle shadow shows as a square.
-        // A theme with an offset has said where it goes; with none, the usual drop.
+        // Corner radii は 255 で止まる: それより大きい disc の rounded-rectangle shadow は正方形として見える。
+        // offset のある theme はその置き場所を指定している。ない場合は通常の drop。
         if round && art.width() / 2.0 > 255.0 {
             widgets::disc_shadow(ui, art.center(), art.width() / 2.0, cs.shadow_blur, shadow_a.min(1.0));
         } else if cs.shadow_offset != 0.0 {
@@ -1368,12 +1368,12 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let tint = Color32::from_gray((brightness.clamp(0.1, 1.0) * 255.0) as u8);
     if round {
         if cs.shape == Shape::Record && (app.playing() || cs.spin_when_paused) {
-            // Real time since the last frame: egui's smoothed estimate makes uneven frames step.
+            // 前 frame からの実時間: egui の平滑化された推定では、不均一な frames が step 状になる。
             let last_id = egui::Id::unique("record-last-frame");
             let dt = (now - ui.ctx().data(|d| d.get_temp::<f64>(last_id)).unwrap_or(now)).clamp(0.0, 0.1);
             ui.ctx().data_mut(|d| d.insert_temp(last_id, now));
             app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / cs.spin_secs.max(4.0) as f64) % std::f64::consts::TAU;
-            // At the usual 30 fps a huge disc's edge visibly steps, and paused nothing would draw it at all.
+            // 通常の 30 fps では巨大な disc の端が目に見えて step 状になり、paused では何も描画しない。
             if !app.window_hidden {
                 super::pace::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
             }
@@ -1381,7 +1381,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
         widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
         if cs.shape == Shape::Record && cs.record_details {
-            // Vinyl: faint grooves and a spindle hole.
+            // Vinyl: かすかな grooves と spindle hole。
             let p = ui.painter();
             for i in 1..6 {
                 p.circle_stroke(art.center(), side / 2.0 * (0.42 + i as f32 * 0.1), egui::Stroke::new(1.0, theme::shade(0.18)));
@@ -1395,8 +1395,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         } else {
             widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
         }
-        // The animated cover over the still one, faded in once it's moving. Sized to the
-        // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
+        // 静止 cover の上に重ねる animated cover。動き始めたら fade in する。描画される
+        // cover に合わせた size: `px` は glide 先の最大値で、その2倍になることもある。
         let drawn = (side * ui.ctx().pixels_per_point()) as u32;
         if let Some((tex, shown)) = cover_clip(app, ui.ctx(), track, drawn, now) {
             egui::Image::from_texture(&tex).corner_radius(cr).tint(Color32::WHITE.gamma_multiply(shown)).paint_at(ui, art);
@@ -1418,13 +1418,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             ui.painter().rect_stroke(art, cr, egui::Stroke::new(cs.outline[0], theme::with_alpha(Color32::WHITE, cs.outline[1])), egui::StrokeKind::Inside);
         }
     }
-    // Below the header, whose buttons a tall cover would otherwise sit on top of; a disc only
-    // answers on the disc, not in the corners of its square.
+    // header の下。その buttons の上に背の高い cover が座らないようにする。disc は
+    // その正方形の corners ではなく、disc 上でのみ応答する。
     let hit = art.with_min_y(art.top().max(col.top()));
     let cover = named(ui.interact(hit, ui.scope_id().with(("cover-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     let on_art = !round || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.distance(art.center()) <= art.width() / 2.0);
     let cover = if on_art { cover.on_hover_cursor(egui::CursorIcon::PointingHand) } else { cover };
-    // Full screen has no player bar: the cover is the player there, its own buttons and dimming.
+    // Full screen には player bar がない: そこでは cover が player であり、自前の buttons と dimming を持つ。
     let player = app.fullscreen && art.width() >= 280.0;
     let hover = theme::anim_bool(ui.ctx(), ("cover-playback-hover", &track.id), !player && cover.hovered() && on_art, 0.16);
     if hover > 0.0 {
@@ -1443,7 +1443,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     if player {
         cover_player(app, ui, track, art, hit, (cr, radius), round, on_art, now);
     }
-    // Previous and next on the cover too, for themes that put the transport there. The bar still has them.
+    // transport をそこに置く themes のために、cover の上にも previous と next を置く。bar にも残る。
     let near_cover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| art.contains(p));
     if !player && np.cover_progress && near_cover {
         let status = app.audio.status.clone();
@@ -1498,14 +1498,14 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
-    // With the theme's card (`np_content` puts it in the corner), no title here.
+    // theme の card がある場合 (`np_content` がそれを corner に置く)、ここに title はない。
     if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
         let (title_font, artist_font) = if np.title_lyric_font {
             (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
         } else {
             (theme::weighted(np.fullscreen_title_weight.filter(|_| app.fullscreen).unwrap_or(np.title_weight), title_px), theme::weighted(np.artist_weight, artist_px))
         };
-        // A card around the block, joined to the cover.
+        // block の周りの card。cover に接続している。
         if let Some(card) = title_card {
             let box_h = title_px * 1.4 + artist_px * 1.5 + (pad * 2.0).max(22.0);
             let r = Rect::from_min_size(pos2(art.left(), if card.attached { art.bottom() } else { title_y - 11.0 }), vec2(art.width(), box_h));
@@ -1528,11 +1528,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
                 }
             }
         }
-        // Laid out in the block's alignment. The theme's own left alignment (`ytm-rs.json`'s
-        // "left-aligned karaoke lyrics" look) is for the wide layout, where the title sits
-        // beside the cover; on a narrow/iOS window there's no side-by-side column to align
-        // with, so it reads like stray leftover indentation instead — centre there regardless
-        // of the theme's own setting, same as the stock YTM mobile app does.
+        // block の alignment で配置する。theme 自体の左揃え (`ytm-rs.json` の
+        // "left-aligned karaoke lyrics" の見た目) は wide layout 用で、title は
+        // cover の横に座る。狭い / iOS window では side-by-side column がなく、それに揃える
+        // 対象がないため、残った indentation のように読めてしまう — そこでは theme 自体の
+        // 設定にかかわらず中央揃えにする。stock の YTM mobile app と同様。
         let narrow = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
         let align = if narrow { crate::preset::Align::Center } else { np.title_align };
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
@@ -1553,11 +1553,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         } else {
             widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w);
         }
-        // Each artist opens their own page (features included).
+        // 各 artist は自前の page を開く (features を含む)。
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
     }
-    // A like/dislike row and a shuffle/prev/play/next/repeat row, always shown rather than
-    // behind `cover_controls`' hover (a touch screen never hovers) or the `⋯` menu.
+    // like/dislike row と shuffle/prev/play/next/repeat row。`cover_controls` の hover の背後
+    // (touch screen では決して hover しない) や `⋯` menu の背後ではなく、常に表示する。
     let mut extra_y = title_y + title_px * 1.4 + artist_px * 1.6 + 10.0;
     if np.show_like_row {
         let liked = app.heard_liked();
@@ -1578,7 +1578,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         transport_row(app, &mut rui);
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
-        // A brief note, faded out after a few seconds.
+        // 短い note。数秒後に fade out する。
         let since = ui.ctx().memory_mut(|m| *m.data.get_temp_mut_or_insert_with(egui::Id::unique(("no-lyrics", &track.id)), || now));
         let nl = np.no_lyrics;
         let a = if nl.stays { 1.0 } else { (1.0 - ((now - since - 3.0) / theme::secs(1.0)) as f32).clamp(0.0, 1.0) };
@@ -1596,7 +1596,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             let g = widgets::galley_wrapped(ui, message, theme::regular(size), c, col.width(), 3);
             let x = if nl.rem > 2.0 { col.center().x - g.size().x / 2.0 } else { art.left() };
             ui.painter().galley(pos2(x, y), g, c);
-            // Frames only for the fade-out.
+            // fade-out のための frames のみ。
             let wait = (since + 3.0 - now).max(0.0);
             if !nl.stays {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(if wait > 0.0 { wait } else { 0.033 }));
@@ -1605,8 +1605,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
 }
 
-/// Shuffle, previous, play/pause, next, repeat: always drawn, unlike [`cover_player`]'s
-/// row (hover-only, and a touch screen never hovers).
+/// Shuffle、previous、play/pause、next、repeat: [`cover_player`] の row とは異なり常に描画する
+/// (そちらは hover-only で、touch screen では決して hover しない)。
 fn transport_row(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
@@ -1635,10 +1635,10 @@ fn transport_row(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
+/// header の中央にある Song / Video の切り替え。YouTube Music 自体の apps と同様。
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
-    // In the bottom corner, in some themes, rather than in the middle of the header.
+    // 一部の themes では header の中央ではなく、下部の corner に置く。
     let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
     let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
@@ -1666,7 +1666,7 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
         ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
     }
     let (song, video) = if look.plain {
-        // Plain words in the same places as the selected fill above.
+        // 上の selected fill と同じ場所にある plain な words。
         let word = |ui: &mut Ui, label: &str, x: f32, on: bool| {
             let r = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
             let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1687,10 +1687,10 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     }
 }
 
-/// The video as the whole view, with Up next or Comments beside it when that's open.
+/// view 全体としての video。それが開いている場合はその横に Up next または Comments。
 fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let frame = video_frame(app, ui.ctx(), track);
-    // Up next or Comments: beside the video, or under it when there's no room.
+    // Up next または Comments: video の横、または余地がない場合はその下。
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
     let side = app.np_tab == NpTab::UpNext || comments;
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
@@ -1703,8 +1703,8 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     };
     let scale = (room_w / w.max(1.0)).min((stage.height() - 64.0).max(120.0) / h.max(1.0));
     let fit = vec2(w * scale, h * scale);
-    // In the middle of what's left over, with the title under it (the 64 kept for it): a
-    // window taller than the video is wide leaves room above and below, not all below.
+    // 残りの中央に置き、その下に title を置く (そのために 64 を確保): video の幅より背の高い
+    // window では上下に余地が残り、すべてが下に寄ることはない。
     let top = stage.top() + ((stage.height() - 64.0 - fit.y) / 2.0).max(0.0);
     let picture = Rect::from_center_size(pos2(stage.center().x, top + fit.y / 2.0), fit);
     let look = app.look();
@@ -1722,14 +1722,14 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         widgets::icon_at(ui, picture.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, 37.0, theme::with_alpha(Color32::WHITE, hover));
     }
     if cover.double_clicked() {
-        // The first of the two clicks paused it, or played it: back as it was.
+        // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
         app.actions.push(Action::TogglePlay);
         app.set_video_fullscreen(ui.ctx(), true);
     } else if cover.clicked() {
         app.actions.push(Action::TogglePlay);
     }
-    // Picture in picture at the video's top right while it's pointed at, full screen at
-    // its bottom right.
+    // pointer を合わせている間は video の右上に picture in picture、右下に
+    // full screen。
     if ui.rect_contains_pointer(picture) || hover > 0.0 {
         let over = if ui.rect_contains_pointer(picture) { 1.0 } else { hover };
         let pip = pos2(picture.right() - 30.0, picture.top() + 30.0);
@@ -1771,7 +1771,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     }
 }
 
-/// A round button over the video, as bright as `shown` (the pointer's on the video).
+/// video の上の round button。`shown` の明るさで表示する (pointer が video の上にある)。
 fn corner_button(ui: &Ui, c: egui::Pos2, glyph: char, name: &str, shown: f32) -> egui::Response {
     let b = Rect::from_center_size(c, Vec2::splat(40.0));
     let resp = named(ui.interact(b, ui.scope_id().with(("video-corner", name)), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1781,25 +1781,25 @@ fn corner_button(ui: &Ui, c: egui::Pos2, glyph: char, name: &str, shown: f32) ->
     resp
 }
 
-/// Since when the pointer has been still over the full-screen video.
+/// pointer が full-screen video の上で静止してからの時刻。
 fn still_since_id() -> egui::Id {
     egui::Id::unique("video-full-still-since")
 }
 
-/// Going into the video's full screen: its controls come up at first.
+/// video の full screen へ入る: 最初はその controls が上がってくる。
 pub(super) fn wake_video_controls(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<f64>(still_since_id()));
 }
 
-/// How far into `track` it's playing, a seek being dragged counted, and its length, in seconds.
+/// `track` のどこまで再生しているか。drag 中の seek も数える。およびその長さ。秒単位。
 fn song_times(app: &App, track: &crate::model::Track) -> (f32, f32) {
     let status = app.audio.status.clone();
     let total = status.duration().map(|d| d.as_secs_f32()).or(track.duration.map(|d| d as f32)).unwrap_or(0.0);
     (app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0)), total)
 }
 
-/// A seek bar on dark, its line through the middle of `hit`, filled in `fill`, thickening
-/// with a knob and the time under the pointer above it while pointed at or dragged.
+/// 暗い背景の上の seek bar。その line は `hit` の中央を通り、`fill` で満たされ、
+/// pointer を合わせている間や drag 中は knob と pointer の下の時刻とともに太くなる。
 fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): (f32, f32), fill: Color32) -> egui::Response {
     let line_y = hit.center().y;
     let seek = ui.interact(hit, id, Sense::click_and_drag());
@@ -1829,7 +1829,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
         && let Some(p) = seek.interact_pointer_pos()
     {
         let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
-        // Dragged with the left button: a right-click held or moved a little is the menu's.
+        // 左 button で drag した場合: 右 click を保持したり少し動かしたりするのは menu のもの。
         if seek.dragged_by(egui::PointerButton::Primary) {
             app.seek_drag = Some(t);
         }
@@ -1841,19 +1841,19 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     seek
 }
 
-/// Full screen with just the video, on black, as on YouTube: the song's title and the
-/// controls come up while the pointer moves, and go, the pointer with them, once it has
-/// been still a moment away from them. A click plays or pauses, a double-click leaves.
+/// YouTube のように、黒の上に video だけの full screen: 曲の title と
+/// controls は pointer が動いている間は上がり、pointer がそれらから離れてしばらく
+/// 静止すると pointer とともに消える。click で play / pause し、double-click で離れる。
 fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model::Track, now: f64) {
     let ctx = ui.ctx().clone();
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     let frame = video_frame(app, &ctx, track);
     let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
-    // Not while typing: into the command palette, say.
+    // 入力中は除く: command palette への入力など。
     if !ctx.egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Z) && !i.modifiers.any()) {
         set_video_fill(app, !app.video_fill);
     }
-    // Filling: the picture inside its own bars, as large as covers the screen, its edges cut.
+    // Filling: 自前の bars の内側の picture を、画面を覆う大きさにし、その端を切る。
     let content = if app.video_fill { app.video_content.unwrap_or(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
     let (cw, ch) = ((w * content.width()).max(1.0), (h * content.height()).max(1.0));
     let scale = if app.video_fill { (rect.width() / cw).max(rect.height() / ch) } else { (rect.width() / cw).min(rect.height() / ch) };
@@ -1867,7 +1867,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     }
     let stage = named(ui.interact(rect, ui.scope_id().with("video-full-stage"), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     if stage.double_clicked() {
-        // The first of the two clicks paused it, or played it: back as it was.
+        // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
         app.actions.push(Action::TogglePlay);
         app.set_fullscreen(&ctx, false);
         return;
@@ -1890,7 +1890,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let quiet = !busy && now - since > 2.5;
     let shown = theme::anim_bool(&ctx, "video-full-controls", !quiet, 0.25);
     if !quiet {
-        // To see the pointer has been still long enough.
+        // pointer が十分に長く静止したことを確認するため。
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     } else if pointer.is_some() {
         ctx.set_cursor_icon(egui::CursorIcon::None);
@@ -1917,7 +1917,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let accent = app.accent_color();
     seek_line(app, ui, hit, ui.scope_id().with("video-full-seek"), (pos, total), accent);
 
-    // The buttons under it: playing and the volume on the left, the rest on the right.
+    // その下の buttons: 左に playing と volume、右に残り。
     let row = Rect::from_min_max(pos2(rect.left() + 12.0, line_y + 10.0), pos2(rect.right() - 12.0, rect.bottom() - 6.0));
     let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
     left.spacing_mut().item_spacing.x = 2.0;
@@ -1941,8 +1941,8 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     left.add_space(14.0);
     if total > 0.0 {
         let g = widgets::time_galley(&left, &super::fmt_running(pos, total, app.time_left), theme::regular(13.5), Color32::WHITE);
-        // Room for the widest it gets (all the time left), so a second click doesn't land on
-        // the video (pause).
+        // 最も広くなる場合 (残り時間すべて) の余地を確保し、2回目の click が
+        // video に落ちないようにする (pause)。
         let w = widgets::time_galley(&left, &super::fmt_running(0.0, total, true), theme::regular(13.5), Color32::WHITE).size().x;
         let (r, _) = left.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
         widgets::time_toggle(&left, r, r.min, g, [Color32::WHITE; 2], &mut app.time_left);
@@ -1961,19 +1961,19 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
         set_video_fill(app, !app.video_fill);
     }
     right.add_space(6.0);
-    // What it plays at: a video may not come as sharp as asked.
+    // 再生する画質: video は要求したほど sharp に来ないことがある。
     let playing_at = app.video.as_ref().and_then(|(_, p)| p.as_ref()).map(crate::video::Player::height).filter(|&h| h > 0);
     quality_button(app, &mut right, playing_at);
 }
 
-/// Full screen fills the screen with the video, or fits it whole. Looks for its bars afresh.
+/// Full screen は video で画面を満たすか、全体を収める。bars を新たに探す。
 fn set_video_fill(app: &mut App, on: bool) {
     app.video_fill = on;
     app.video_content = None;
     app.video_content_at = 0.0;
 }
 
-/// The video's quality, a menu of the others above it.
+/// video の quality。その上にある他の選択肢の menu。
 fn quality_button(app: &mut App, ui: &mut Ui, playing_at: Option<u32>) {
     let label = format!("{}p", playing_at.unwrap_or(app.video_quality));
     let g = widgets::galley(ui, &label, theme::semibold(13.0), Color32::WHITE, 80.0);
@@ -1991,7 +1991,7 @@ fn quality_button(app: &mut App, ui: &mut Ui, playing_at: Option<u32>) {
     });
 }
 
-/// The video qualities to pick from, in a menu. Settings › Music videos has the same.
+/// menu 内で選ぶ video qualities。Settings › Music videos にも同じものがある。
 fn quality_rows(app: &mut App, ui: &mut Ui) {
     menu_caption(ui, crate::tr!("settings-video-quality"));
     for q in super::VIDEO_QUALITIES {
@@ -2002,13 +2002,13 @@ fn quality_rows(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// While a video is on its way, or can't be shown: its own thumbnail in its place, the
-/// whole 16:9 of it, sharp once YouTube's biggest one has loaded.
+/// video が到着途中、または表示できない間: その場所に自前の thumbnail を置く。その
+/// 全体の 16:9。YouTube の最大のものが loaded されたら sharp になる。
 pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Track, radius: f32) {
     ui.painter().rect_filled(picture, radius, Color32::BLACK);
     if let Some(t) = track.thumbs.iter().max_by_key(|t| t.width) {
         let ratio = t.width as f32 / t.height.max(1) as f32;
-        // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
+        // より小さいものと同様、4:3 frame の内側の 16:9: 中央の 4分の3。
         let uv = if (1.2..1.6).contains(&ratio) { Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
         widgets::paint_remote(ui, &t.url, picture, radius, uv, Color32::WHITE);
         if let Some(big) = crate::model::ytimg_max(&t.url) {
@@ -2017,11 +2017,11 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
     }
 }
 
-/// The line being sung over the bottom of the video, in a small frosted pill.
+/// video の下部に重ねて歌われている line。小さな frosted pill 内に表示する。
 fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-    // As the lyrics panel has it: what's audible, on the listener's timing.
+    // lyrics panel と同様: 聞こえるもの、listener の timing で。
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
     let pill = |size: Vec2| {
@@ -2037,7 +2037,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
         ui.painter().galley(pill(g.size()), g, Color32::WHITE);
         return;
     }
-    // After the last line, Unison's credit, as the lyrics panel has under it.
+    // 最後の line の後、lyrics panel がその下に持つのと同様に、Unison の credit。
     let Some(c) = &lyrics.unison else { return };
     if !lyrics.lines.iter().rev().find(|l| !l.instrumental).is_some_and(|l| t >= l.end()) {
         return;
@@ -2052,7 +2052,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
         let mut tint = dim;
         if let Some(url) = url {
             let resp = ui.interact(r, ui.scope_id().with(("pill-unison", n)), Sense::click());
-            // Announced as the link it is, as the lyrics panel's are.
+            // link であることが告知される。lyrics panel のものと同様。
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
             if resp.hovered() {
                 tint = color;
@@ -2067,9 +2067,9 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     }
 }
 
-/// A new frame into a texture that's shown frame after frame. The same size, it's written
-/// into the texture's storage; `set` would have the GPU driver make that anew for every
-/// frame, which some keep the old storage of while frames in flight use it (#107, #324).
+/// frame ごとに表示される texture への新しい frame。同じ size では texture の
+/// storage に書き込まれる。`set` では GPU driver が frame ごとにそれを新たに作り、
+/// 一部は flight 中の frames が使う間、古い storage を保持する (#107、#324)。
 fn overwrite(tex: &mut egui::TextureHandle, image: egui::ColorImage) {
     if tex.size() == image.size {
         tex.set_partial([0, 0], image, egui::TextureOptions::LINEAR);
@@ -2078,7 +2078,7 @@ fn overwrite(tex: &mut egui::TextureHandle, image: egui::ColorImage) {
     }
 }
 
-/// The video's colours, eased toward the latest frame's, across all of Now playing.
+/// video の色。最新の frame の色へ easing され、Now playing 全体に及ぶ。
 fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
     let dim_bright = app.dim_bright;
     let Some(Glow { current, target, tex }) = &mut app.glow else { return };
@@ -2091,11 +2091,11 @@ fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
     let [w, h] = crate::video::GLOW_SIZE;
     let pixels = current.iter().map(|c| Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8)).collect();
     overwrite(tex, egui::ColorImage { size: [w, h], source_size: vec2(w as f32, h as f32), pixels });
-    // Bigger than the view, so its coarse edges stay out of sight.
+    // view より大きくし、その粗い端が見えないようにする。
     let full = rect.expand2(rect.size() * 0.08);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let painter = ui.painter_at(clip);
-    // Drawn at 150/255 under a quarter's shade; darker still for a bright picture.
+    // 150/255 で、quarter の shade の下に描画する。明るい picture ではさらに暗くする。
     const LEVEL: f32 = 150.0 / 255.0 * 0.75;
     let readable = if dim_bright && !current.is_empty() {
         let luma = current.iter().map(|c| (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255.0).sum::<f32>() / current.len() as f32;
@@ -2107,28 +2107,28 @@ fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
     painter.rect_filled(rect, 0.0, theme::shade(0.25));
 }
 
-/// A song's animated cover: asked for, then playing once found.
+/// 曲の animated cover: 要求され、見つかったら再生される。
 pub(super) struct CoverClip {
     pub id: String,
-    /// The cover's size the clip plays at, which picks its rendition.
+    /// clip が再生される cover の size。それが rendition を決める。
     pub px: u32,
-    /// The clip's playlist, once found.
+    /// clip の playlist。見つかった後。
     pub url: Option<String>,
     pub player: Option<crate::video::Loop>,
     frame: Option<(egui::TextureHandle, f64)>,
-    /// Another size the cover has kept since (s), to play at once it has settled.
+    /// cover がその後保持した別の size (s)。落ち着いたらすぐに再生するため。
     resized: Option<(u32, f64)>,
 }
 
 impl CoverClip {
-    /// A frame of it is up.
+    /// その frame が上がっている。
     pub fn showing(&self) -> bool {
         self.frame.is_some()
     }
 }
 
-/// The animated cover's latest frame, and how far it has faded in. Keeps the clip in step
-/// with the song.
+/// animated cover の最新 frame と、どれだけ fade in したか。clip を曲と
+/// 同期させる。
 fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, px: u32, now: f64) -> Option<(egui::TextureHandle, f32)> {
     if !app.animated_covers {
         app.drop_cover_clip(now);
@@ -2141,8 +2141,8 @@ fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, p
     let playing = app.playing();
     let http = app.backend.http();
     let c = app.cover_clip.as_mut()?;
-    // The window resized or went full screen: the clip again at the new size once it has
-    // stayed there a moment (a resize passes through many), the last frame up meanwhile.
+    // window が resize された、または full screen になった: そこにしばらく留まったら新しい size で clip を
+    // 再度出す (resize は多くの size を通過する)。その間は最後の frame を上げる。
     let off = px.max(1) as f32 / c.px as f32;
     if c.url.is_some() && !(0.8..=1.25).contains(&off) {
         match c.resized {
@@ -2161,9 +2161,9 @@ fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, p
         c.resized = None;
     }
     let player = c.player.as_mut().filter(|p| !p.failed())?;
-    // The clip is what's on screen, and a song's single and album covers can differ: its
-    // first frame sets the colours (kept for the song), crossfading from the still cover's.
-    // They stay put while it plays: each theme decides whether its background moves.
+    // clip が画面に表示されているもので、曲の single と album の covers は異なることがある: その
+    // 最初の frame が色を設定する (曲のために保持される)。静止 cover の色から crossfade する。
+    // 再生中はそのまま留まる: 各 theme が、その background が動くかどうかを決める。
     let mut recolour = false;
     if let Some(f) = player.take_due(now, playing) {
         if c.frame.is_none() {
@@ -2181,8 +2181,8 @@ fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, p
         }
     }
     let shown = c.frame.as_ref().map_or(0.0, |(_, at)| ((now - at) / theme::secs(0.32)).clamp(0.0, 1.0)) as f32;
-    // Now playing runs at 30 fps while the music plays; paused, only the first frame and
-    // its fade need drawing.
+    // 音楽の再生中、Now playing は 30 fps で動作する。paused では、最初の frame と
+    // その fade の描画だけでよい。
     if c.frame.is_none() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     } else if shown < 1.0 {
@@ -2195,8 +2195,8 @@ fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, p
     out
 }
 
-/// Play videos at most `height` tall, the one on show too: it carries on from where the
-/// song is, at the new quality, once that has loaded.
+/// 高さが最大で `height` の videos を再生する。表示中のものも同様: それが loaded されたら、
+/// 曲の現在位置から、新しい quality で続行する。
 pub(super) fn set_video_quality(app: &mut App, height: u32) {
     if app.video_quality == height {
         return;
@@ -2208,10 +2208,10 @@ pub(super) fn set_video_quality(app: &mut App, height: u32) {
     }
 }
 
-/// The video's latest frame in a texture. Keeps the player, and the glow's colours, in
-/// step with what's playing.
+/// texture 内の video の最新 frame。player と glow の色を、再生中のものと
+/// 同期させる。
 pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::model::Track) -> Option<egui::TextureHandle> {
-    // Nothing to show it on: `logic` has stopped the decoder and it stays stopped.
+    // 表示する対象がない: `logic` が decoder を止めており、止まったままになる。
     if app.window_hidden || (app.mini.busy() && !super::mini::video_active()) {
         return None;
     }
@@ -2222,18 +2222,18 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         app.glow = None;
         app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality });
     }
-    // On its way at another quality: the last picture stays up meanwhile.
+    // 別の quality で到着途中: その間、最後の picture が上がったままになる。
     let Some(player) = app.video.as_ref()?.1.as_ref() else { return app.video_frame.clone() };
     if player.failed() {
         return None;
     }
     if let Some(frame) = player.take_due() {
-        // The background following the picture, a few times a second.
+        // picture に従う background。1秒に数回。
         if app.look().background.video_backdrop && ctx.input(|i| i.time) - app.video_art_at > 0.25 {
             app.video_art_at = ctx.input(|i| i.time);
             if let (Some(bg), Some(mut art)) = (&app.bg, crate::art::from_frame(&frame.image)) {
                 let v = crate::preset::active().background.video;
-                // `from_frame` is about as soft as the art's usual six.
+                // `from_frame` は art の通常の6回とほぼ同じくらい soft。
                 crate::art::soften(&mut art, v.blur_passes.map_or(0, |n| n.saturating_sub(6)));
                 if v.auto_dim.is_some() || app.dim_bright {
                     app.art_brightness = art.brightness;
@@ -2253,8 +2253,8 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
                 }
             }
         }
-        // Where its own black bars are, for filling the screen: a few times a second, the
-        // picture widening as brighter frames show more of it.
+        // 画面を満たすために、自前の黒い bars がどこにあるか: 1秒に数回、
+        // より明るい frames がより多くを示すにつれて picture が広がる。
         let now = ctx.input(|i| i.time);
         if app.video_fill && app.video_full && now - app.video_content_at > 0.5 {
             app.video_content_at = now;
@@ -2270,16 +2270,16 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
     if app.playing() {
         super::pace::repaint_after(ctx, std::time::Duration::from_millis(16));
     } else if app.video_frame.is_none() {
-        // Paused or still loading: the first frame shows when it's here, or after a seek.
+        // Paused またはまだ loading 中: 最初の frame は、ここにある場合、または seek の後に表示される。
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     app.video_frame.clone()
 }
 
-// ------------------------------------------------------------------ lyrics
+// ------------------------------------------------------------------ 歌詞
 
 fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool) {
-    // Lent out for the frame rather than cloned (the drawing needs `app` mutably).
+    // clone ではなく frame のために貸し出す (描画には `app` が mutably に必要)。
     let Some((id, set)) = app.lyrics.take() else {
         ui.add_space(rect.height() * 0.35);
         ui.vertical_centered(|ui| {
@@ -2305,8 +2305,8 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
     app.lyrics = Some((id, set));
 }
 
-/// Romanization and translation for each line, the way the extension picks them: what
-/// the lyrics ship (Apple-style TTML) first, then Unison/Google.
+/// 各 line の Romanization と translation。extension がそれらを選ぶ方法: lyrics に
+/// 付属するもの (Apple-style TTML) を先に、次に Unison/Google。
 fn decorations<'a>(
     show_roman: bool,
     show_trans: bool,
@@ -2352,7 +2352,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let accent = app.accent_color();
     let centered = narrow;
     let playing = app.playing();
-    // Audible position: the device plays what the player hands it a buffer later.
+    // Audible position: device は、player が渡したものを buffer の分だけ遅れて再生する。
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
@@ -2379,30 +2379,30 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
     let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false };
-    // The view lives in `app`; the frame borrows `app` for decorations, so swap it out.
+    // view は `app` 内に住む。frame は decorations のために `app` を借りるため、入れ替える。
     let mut view = std::mem::take(&mut app.lyric_view);
     let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0 } } else { view.show(ui, frame) };
     app.lyric_view = view;
     if let Some(s) = out.seek {
-        // The line's time on the player's clock: `t` above, the other way round.
+        // player の clock 上の line の時刻: 上の `t` とは逆向き。
         let at = s + app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
     if out.animating && !app.window_hidden {
         if app.lyrics_full_rate {
-            // As fast as the screen shows them: vsync, or `pace::frame`, sets the rate.
+            // 画面が表示する速さで: vsync、または `pace::frame` が rate を設定する。
             app.full_rate_frame = true;
             ui.ctx().request_repaint();
         } else {
-            // Smooth, without following a fast monitor: frame rate is the main CPU and GPU cost.
+            // Smooth に、ただし fast monitor には従わない: frame rate が CPU と GPU の主な cost。
             super::pace::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
         }
     }
-    // The extension's `.autoscroll-resume-button` (YouTube Music's rem is 10 px): a frosted
-    // pill under the top edge in the lyrics font at 600, 1.75rem; padding .5rem 1rem;
-    // white 5% fill, 1px white 10% border, radius 1rem, over a 5px backdrop blur (which
-    // reads as about twice those on screen). It slides down from -3em to 2em as it fades
-    // in, and its text glows on hover.
+    // extension の `.autoscroll-resume-button` (YouTube Music の rem は 10 px): frosted な
+    // pill を上端の下に、lyrics font の 600 で、1.75rem、padding .5rem 1rem、
+    // white 5% fill、1px white 10% border、radius 1rem、5px backdrop blur の上に置く (画面上では
+    // その約2倍に読める)。fade in しながら -3em から 2em へ slide down し、
+    // hover 時にはその text が glow する。
     let shown = theme::anim_bool(ui.ctx(), "lyr-resume", out.user_scrolling, 0.2);
     if shown > 0.0 {
         let font = theme::lyric_font(&style.font, crate::preset::Weight::Semibold, style.resume_text_px.unwrap_or(17.5));
@@ -2435,7 +2435,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         if hover > 0.0
             && let Some((tex, glow_rect, uv)) = app.lyric_view.text_glow(ui.ctx(), g.clone(), at, 15.0)
         {
-            // `text-shadow: 0 0 1.5rem var(--blyrics-glow-color)`: a real blur of the letters.
+            // `text-shadow: 0 0 1.5rem var(--blyrics-glow-color)`: letters の実際の blur。
             let glow = crate::preset::paint(&style.glow_color, accent);
             p.image(tex, glow_rect, uv, theme::with_alpha(glow, hover * shown));
         }
@@ -2461,7 +2461,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
             let font = theme::lyric_font_for_exact(&font_name, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
             let color = theme::with_alpha(Color32::WHITE, 0.85);
             if crate::bidi::has_rtl(&l.text) {
-                // Wrapped in reading order, each row in display order; RTL lines start on the right.
+                // reading order で wrapped し、各 row は display order。RTL lines は右から始まる。
                 let width = ui.available_width();
                 let g = super::widgets::galley_wrapped(ui, &l.text, font, color, width, usize::MAX);
                 let (r, _) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::hover());
@@ -2480,8 +2480,8 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
     });
 }
 
-/// Unison's credit under its unsynced lyrics, as the synced view has it: "Lyrics from
-/// Unison" linked to the song there, and who submitted them linked to their page.
+/// synced view が持つのと同様、その unsynced lyrics の下にある Unison の credit: "Lyrics from
+/// Unison" はそこの曲へ link し、提出者はその page へ link する。
 fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
     let text = |t: String| egui::RichText::new(t).font(theme::regular(11.5)).color(theme::text_faint());
     ui.horizontal_wrapped(|ui| {
@@ -2495,7 +2495,7 @@ fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
     });
 }
 
-/// Sync-type colours from the extension's dock (syllable, word, line, unsynced).
+/// extension の dock からの sync-type colours (syllable、word、line、unsynced)。
 fn sync_color(k: SyncKind) -> Color32 {
     match k {
         SyncKind::Syllable => Color32::from_rgb(196, 160, 255),
@@ -2514,10 +2514,10 @@ fn sync_label(k: SyncKind) -> &'static str {
     }
 }
 
-/// Now playing's one options button, right of the chips: the song's actions, and with
-/// lyrics showing, the source picker, translation and romanization toggles, and this
-/// song's timing offset among them, so the header stays clean until you want them. A
-/// round button, or one that fits the window buttons' notch (`compact`). Whether it's open.
+/// chips の右にある、再生中の唯一の options button: 曲の actions、そして
+/// lyrics 表示中は、source picker、translation と romanization の toggles、そしてこの
+/// 曲の timing offset がその中にあり、header は必要な時まで clean に保たれる。
+/// round button、または window buttons の notch に合う button (`compact`)。開いているかどうか。
 fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics: bool, compact: bool) -> bool {
     let size = if compact { super::titlebar::NOTCH_BUTTON } else { vec2(34.0, 34.0) };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -2535,7 +2535,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         ui.painter().circle_filled(rect.center() + vec2(dx, 0.0), dot, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
     }
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        // Kept short: the song's first actions as icons, the lyrics sources behind one row.
+        // 短く保つ: 曲の最初の actions を icons として、lyrics sources は1つの row の背後に。
         widgets::menu_body(ui, 256.0);
         let liked = app.heard_liked();
         let asked = app.actions.len();
@@ -2554,7 +2554,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             quality_rows(app, ui);
             menu_divider(ui);
         }
-        // Not in a jam: pausing would pause everyone in it.
+        // jam 内では行わない: pause するとその中の全員が pause してしまう。
         if !app.jam.active() {
             sleep_row(app, ui);
             menu_divider(ui);
@@ -2564,7 +2564,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     open
 }
 
-/// The sleep timer on one row, with what's left on it; the choices open beside the menu.
+/// 1つの row 上の sleep timer。残り時間付き。選択肢は menu の横に開く。
 fn sleep_row(app: &mut App, ui: &mut Ui) {
     let minutes = |m: u64| crate::tr!("player-sleep-minutes", minutes = m);
     let left = match app.sleep {
@@ -2599,8 +2599,8 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     let Some(shown) = app.lyric_prefs.choose(&id, set) else { return };
     let n = available.len();
     let mut pick = None;
-    // One row, the source shown on it; the others open beside the menu.
-    // With only one, the row says so in its tip, so the label stays short.
+    // 1つの row。source はその上に表示される。他は menu の横に開く。
+    // 1つだけの場合、row はその tip でそう述べるため、label は短く保たれる。
     let tip = (n == 1).then(|| crate::tr!("player-only-lyrics-source"));
     submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
         widgets::menu_body(ui, 300.0);
@@ -2615,7 +2615,7 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     let tip = crate::tr!("player-translation-language", language = name.as_ref());
     switch_row(ui, &tip, &mut app.show_trans);
     switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
-    // This song's timing for the shown source: ‹ +0.0s ›
+    // 表示中 source に対するこの曲の timing: ‹ +0.0s ›
     let off = app.lyric_prefs.song_offset(&id, shown);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
@@ -2639,9 +2639,9 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// A row naming something and what it's at (`value`, after `dot` when there is one); when
-/// `opens`, an arrow, and `contents` beside the menu on hover or click. The value keeps up
-/// to half the row and the label what's left, each cut short (full text on hover) to fit.
+/// 何かの名前とその現在値 (`value`、`dot` がある場合はその後) を示す row。`opens` の
+/// 場合、arrow が付き、hover または click で menu の横に `contents` が開く。value は row の最大で
+/// 半分まで、label は残りを保持し、それぞれ短く切られる (hover で full text) ように収める。
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
@@ -2657,8 +2657,8 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
     let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
     let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
     match tip {
-        // Over the label only, so the value keeps its own tip; laid out like the app's text,
-        // so right-to-left languages read in order.
+        // label の上のみ。そのため value は自前の tip を保持する。app の text のように配置し、
+        // right-to-left languages が順序どおりに読めるようにする。
         Some(t) => {
             ui.painter().galley(label_pos, label_g, theme::text());
             let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
@@ -2684,8 +2684,8 @@ pub(super) fn menu_caption(ui: &mut Ui, text: &str) {
     ui.painter().text(pos2(r.left() + 12.0, r.center().y + 2.0), egui::Align2::LEFT_CENTER, text.to_uppercase(), theme::semibold(11.0), theme::text_faint());
 }
 
-/// A lyrics source on one line: its sync type's dot, name and sync type, with a check
-/// on the one shown.
+/// 1行の lyrics source: その sync type の dot、name、sync type。表示中のものには
+/// check が付く。
 fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let resp = named(resp, &crate::tr!("player-lyrics-source-name", name = name)).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2705,10 +2705,10 @@ fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
     resp.clicked()
 }
 
-/// The height of the menu's lyrics rows.
+/// menu の lyrics rows の高さ。
 const ROW: f32 = 32.0;
 
-/// A label with an on/off switch; the whole row toggles.
+/// on/off switch 付きの label。row 全体が toggle する。
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2725,12 +2725,12 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
     let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
-    // On a pale accent a white knob would vanish into its track (as in Settings' toggles).
+    // pale な accent では白い knob がその track に消えてしまう (Settings の toggles と同様)。
     let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
     ui.painter().circle_filled(knob, 7.0, if pale && t >= 0.5 { Color32::from_gray(24) } else { Color32::WHITE });
 }
 
-/// A small icon button (24 × 24).
+/// 小さな icon button (24 × 24)。
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, tip).on_hover_text(tip);
@@ -2744,7 +2744,7 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
     resp
 }
 
-/// A small text toggle or label (24 px tall), highlighted when `on`.
+/// 小さな text toggle または label (高さ 24 px)。`on` の時に highlighted になる。
 fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     let font = theme::semibold(12.0);
     let g = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE));
@@ -2766,8 +2766,8 @@ mod tests {
     use super::{is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
 
-    /// Now playing's content in a window of `w`×`h` points: its padding, header and the
-    /// player bar taken off. Snapped sizes leave out a 48-point taskbar.
+    /// `w`×`h` points の window 内の再生中 content: その padding、header、
+    /// player bar を差し引いたもの。Snapped sizes では 48-point の taskbar が除外される。
     fn content(w: f32, h: f32) -> Vec2 {
         vec2(w - 64.0, h - 154.0)
     }
@@ -2776,17 +2776,17 @@ mod tests {
     fn half_a_landscape_screen_stays_side_by_side() {
         for (w, h) in [
             (960.0, 1032.0),  // 1080p
-            (1280.0, 1392.0), // 1440p, and 4K at 150 %
-            (1920.0, 2112.0), // 4K at 100 %
+            (1280.0, 1392.0), // 1440p、4K 150 % 時
+            (1920.0, 2112.0), // 4K 100 % 時
             (960.0, 1152.0),  // 1920×1200
             (1280.0, 1552.0), // 2560×1600
             (1128.0, 1456.0), // 3:2, 2256×1504
-            (1920.0, 2512.0), // 3:2, 3840×2560 at 100 %
-            (1536.0, 2000.0), // 3:2, 3840×2560 at 125 %
-            (1720.0, 1392.0), // 3440×1440 ultrawide
-            (1146.0, 1392.0), // a third of it
+            (1920.0, 2512.0), // 3:2、3840×2560 100 % 時
+            (1536.0, 2000.0), // 3:2、3840×2560 125 % 時
+            (1720.0, 1392.0), // 3440×1440 ウルトラワイド
+            (1146.0, 1392.0), // その 3分の1
         ] {
-            // Even coming from a taller window.
+            // より背の高い window から来た場合でも。
             assert!(!is_portrait(content(w, h), false) && !is_portrait(content(w, h), true), "{w}×{h}");
         }
     }
@@ -2795,12 +2795,12 @@ mod tests {
     fn portrait_monitors_and_tall_windows_stack() {
         for (w, h) in [
             (1080.0, 1872.0), // 1080×1920
-            (864.0, 1488.0),  // 1080×1920 at 125 %
+            (864.0, 1488.0),  // 1080×1920 125 % 時
             (1440.0, 2512.0), // 1440×2560
             (1200.0, 1872.0), // 1200×1920
-            (960.0, 1392.0),  // a 2880×1920 tablet stood up, at 200 %
-            (960.0, 1659.0),  // 1440×2560 at 150 %
-            (853.0, 1392.0),  // a third of a 1440p screen
+            (960.0, 1392.0),  // 立てた 2880×1920 tablet、200 % 時
+            (960.0, 1659.0),  // 1440×2560 150 % 時
+            (853.0, 1392.0),  // 1440p 画面の 3分の1
         ] {
             assert!(is_portrait(content(w, h), false), "{w}×{h}");
         }
@@ -2813,7 +2813,7 @@ mod tests {
         assert!(!is_portrait(c, false));
     }
 
-    /// A frame the texture's size is written into it; another size makes it anew.
+    /// texture の size が書き込まれる frame。別の size では新たに作られる。
     #[test]
     fn a_same_size_frame_overwrites_its_texture() {
         let ctx = egui::Context::default();
@@ -2836,12 +2836,12 @@ mod tests {
 
     #[test]
     fn lyrics_panel_holds_state_while_loading_and_tracks_lyrics_availability() {
-        // Switching between two songs without lyrics stays centered while loading.
+        // lyrics のない2曲間の切り替えでは、loading 中も中央に留まる。
         assert!(!lyrics_panel_wanted(None, true, false));
         assert!(!lyrics_panel_wanted(Some(false), true, false));
-        // Once lyrics arrive, the panel opens.
+        // lyrics が到着したら、panel が開く。
         assert!(lyrics_panel_wanted(Some(true), true, false));
-        // Switching away from a song with lyrics keeps the panel open while loading, then closes.
+        // lyrics のある曲から切り替える場合、loading 中は panel を開いたままにし、その後閉じる。
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));

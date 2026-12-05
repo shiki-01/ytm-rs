@@ -1,21 +1,21 @@
-//! A theme's own icons: SVG path data, filled or stroked and drawn into a texture once per size.
+//! テーマ独自のアイコン: SVG パスデータで、塗りつぶしまたは線で描かれ、サイズごとに一度だけテクスチャに描かれます。
 
 use egui::{Color32, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 
-/// Paths as closed polygons in the path's own units.
+/// パス自体の単位で、閉じたポリゴンとしてのパスです。
 #[cfg(test)]
 fn flatten(d: &str) -> Vec<Vec<[f32; 2]>> {
     flatten_paths(d, false)
 }
 
-/// `close_ends`: a path that closes ends on its first point, for a stroke to go all the way round.
+/// `close_ends`: 最初の点で端を閉じるパスで、線が一周できるようにします。
 fn flatten_paths(d: &str, close_ends: bool) -> Vec<Vec<[f32; 2]>> {
     let mut tokens = Tokens { s: d.as_bytes(), i: 0 };
     let mut polys: Vec<Vec<[f32; 2]>> = Vec::new();
     let mut cur: Vec<[f32; 2]> = Vec::new();
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let (mut start_x, mut start_y) = (0.0f32, 0.0f32);
-    // The last control point, for S and T.
+    // S と T 用の、最後の制御点です。
     let (mut cx, mut cy) = (0.0f32, 0.0f32);
     let mut cmd = b'M';
     let mut last = b' ';
@@ -27,7 +27,7 @@ fn flatten_paths(d: &str, close_ends: bool) -> Vec<Vec<[f32; 2]>> {
         let (ox, oy) = if rel { (x, y) } else { (0.0, 0.0) };
         match cmd.to_ascii_uppercase() {
             b'Z' => {
-                // Z takes no numbers: one after it belongs to nothing, and would be read here for ever.
+                // Z は数値を取りません: その後の数値はどこにも属さず、ここで永遠に読み続けられてしまいます。
                 if next.is_none() {
                     break;
                 }
@@ -50,7 +50,7 @@ fn flatten_paths(d: &str, close_ends: bool) -> Vec<Vec<[f32; 2]>> {
                 start_x = x;
                 start_y = y;
                 cur.push([x, y]);
-                // More pairs after a move are lines.
+                // 移動の後の追加のペアは直線です。
                 cmd = if rel { b'l' } else { b'L' };
             }
             b'L' => {
@@ -137,7 +137,7 @@ impl Tokens<'_> {
             self.i += 1;
         }
     }
-    /// `Some(Some(c))` a command, `Some(None)` a number comes next (the command repeats), `None` the end.
+    /// `Some(Some(c))` はコマンド、`Some(None)` は次が数値 (コマンドの繰り返し)、`None` は終わりです。
     fn command_or_number(&mut self) -> Option<Option<u8>> {
         self.skip();
         let c = *self.s.get(self.i)?;
@@ -174,7 +174,7 @@ impl Tokens<'_> {
     }
 }
 
-/// An elliptical arc as line segments (the SVG spec's endpoint-to-centre conversion).
+/// 楕円弧を線分として表したもので、SVG 仕様の端点から中心への変換です。
 #[allow(clippy::too_many_arguments)]
 fn arc(out: &mut Vec<[f32; 2]>, from: [f32; 2], to: [f32; 2], rx: f32, ry: f32, rot: f32, large: bool, sweep: bool) {
     let (mut rx, mut ry) = (rx.abs(), ry.abs());
@@ -211,8 +211,8 @@ fn arc(out: &mut Vec<[f32; 2]>, from: [f32; 2], to: [f32; 2], rx: f32, ry: f32, 
     }
 }
 
-/// The outline of lines this wide with round ends and joins, as polygons all wound the same
-/// way, so where they overlap the non-zero rule keeps them one shape.
+/// この幅の直線のアウトラインで、丸い端と接合を持ち、すべて同じ方向に巻いたポリゴンとして表します。
+/// そのため、重なる場所では non-zero ルールにより1つの形として保持されます。
 fn stroke_outline(lines: &[Vec<[f32; 2]>], width: f32) -> Vec<Vec<[f32; 2]>> {
     const ROUND: usize = 16;
     let r = width / 2.0;
@@ -235,7 +235,7 @@ fn stroke_outline(lines: &[Vec<[f32; 2]>], width: f32) -> Vec<Vec<[f32; 2]>> {
     out
 }
 
-/// How much of each pixel the polygons cover, by the non-zero rule, on four lines a pixel.
+/// non-zero ルールによりポリゴンが各ピクセルをどれだけ覆うかで、ピクセルあたり4本の線で判定します。
 fn coverage(polys: &[Vec<[f32; 2]>], w: usize, h: usize) -> Vec<f32> {
     const LINES: usize = 4;
     let mut cover = vec![0.0f32; w * h];
@@ -272,7 +272,7 @@ fn coverage(polys: &[Vec<[f32; 2]>], w: usize, h: usize) -> Vec<f32> {
     cover
 }
 
-/// `px` wide and tall, the path fitted inside and centred.
+/// 幅と高さが `px` で、パスが内側に収まり中央に配置されます。
 fn rasterize(icon: &crate::preset::VectorIcon, px: usize) -> ColorImage {
     let [vw, vh] = icon.view;
     let [ox, oy] = icon.origin;
@@ -291,19 +291,19 @@ fn rasterize(icon: &crate::preset::VectorIcon, px: usize) -> ColorImage {
     ColorImage { size: [px, px], source_size: Vec2::splat(px as f32), pixels }
 }
 
-/// Draws the theme's own icon by this name, if it has one.
+/// この名前でテーマ独自のアイコンを描きます。存在する場合のみです。
 pub fn paint(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32) -> bool {
     let Some(icon) = crate::preset::active().app.icons.get(name) else { return false };
     paint_icon(ui, name, icon, center, size, color);
     true
 }
 
-/// Lucide's thumbs-down (ISC, the licence of the icon font the app ships, whose glyph the
-/// song menu shows): the line across its cuff, and the hand.
+/// Lucide の thumbs-down (ISC、本アプリに同梱されるアイコンフォントのライセンスで、その glyph を
+/// 曲メニューが表示します): 袖口を横切る線と、手です。
 const DISLIKE_CUFF: &str = "M17 14V2";
 const DISLIKE_HAND: &str = "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
 
-/// The thumbs-down, `filled` once the song is disliked, as the heart fills once it's liked.
+/// thumbs-down で、曲が低評価されると `filled` になり、好かれるとハートが塗りつぶされるのと同様です。
 pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     use std::sync::OnceLock;
 
@@ -318,8 +318,8 @@ pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     paint_icon(ui, "thumbs-down", outline, center, size, color);
 }
 
-/// The heart's curve, x = 16 sin³ t, y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t, in a box
-/// 34 units wide with its middle at 0, y flipped for the screen.
+/// ハートの曲線で、x = 16 sin³ t、y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t を、幅
+/// 34 単位で中央が 0 のボックスに入れ、画面用に y を反転したものです。
 fn heart_curve() -> &'static [[f32; 2]] {
     static CURVE: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
     CURVE.get_or_init(|| {
@@ -333,11 +333,11 @@ fn heart_curve() -> &'static [[f32; 2]] {
     })
 }
 
-/// How much bigger than the heart its texture is: the outline lies on the curve, and half
-/// of it would be cut off at the widest point.
+/// ハートに対してそのテクスチャがどれだけ大きいかです: アウトラインは曲線上にあり、その半分が
+/// 最も広い点で切り取られてしまいます。
 const HEART_ROOM: f32 = 1.25;
 
-/// The heart in a texture `px` wide, its inside or its outline `line` pixels wide.
+/// 幅 `px` のテクスチャ内のハートで、その内側または幅 `line` ピクセルのアウトラインです。
 fn heart_image(px: usize, filled: bool, line: f32) -> ColorImage {
     let s = px as f32 / HEART_ROOM / 34.0;
     let mut pts: Vec<[f32; 2]> = heart_curve().iter().map(|p| [p[0] * s + px as f32 / 2.0, p[1] * s + px as f32 / 2.0]).collect();
@@ -351,12 +351,12 @@ fn heart_image(px: usize, filled: bool, line: f32) -> ColorImage {
     ColorImage { size: [px, px], source_size: Vec2::splat(px as f32), pixels }
 }
 
-/// The heart, its inside or its 1.7-point outline. Drawn into a texture like the icons above:
-/// as egui lines, each of its 64 pieces was smoothed on its own and the edge came out soft (#505).
+/// ハートで、その内側または 1.7 ポイントのアウトラインです。上のアイコンのようにテクスチャに描かれます:
+/// egui の線として描くと、その64個の断片がそれぞれ個別に滑らかにされ、縁が柔らかくなってしまいました (#505)。
 pub fn heart(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     let ppp = ui.ctx().pixels_per_point();
     let side = size * HEART_ROOM;
-    // Sizes in steps of two pixels, so a growing heart doesn't make a texture every frame.
+    // 2ピクセル刻みのサイズで、大きくなるハートが毎 frame テクスチャを作らないようにします。
     let px = (((side * ppp) as usize + 1) & !1).clamp(8, 320);
     let key = egui::Id::unique(("vector-heart", filled, px, (ppp * 100.0) as u32));
     let tex = ui.ctx().data_mut(|d| d.get_temp::<TextureHandle>(key)).unwrap_or_else(|| {
@@ -364,22 +364,22 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
         ui.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
         tex
     });
-    // One texel on one screen pixel: anywhere in between, the smoothing blurs the line again.
+    // 1 texel が画面の1ピクセルです: その中間では、平滑化により線が再びぼやけます。
     let min = ((center.to_vec2() * ppp - Vec2::splat(px as f32 / 2.0)).round() / ppp).to_pos2();
     let rect = Rect::from_min_size(min, Vec2::splat(px as f32 / ppp));
     ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), color);
 }
 
-/// Lucide's pencil (ISC, like the thumbs-down above): its body, and the line across it.
+/// Lucide の鉛筆 (ISC、上の thumbs-down と同様) です: その本体と、それを横切る線です。
 const PENCIL: &str = "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zm-6.174-1.812 4 4";
 
-/// The pencil over a playlist's own cover, for editing it. The icon font's subset
-/// doesn't have it.
+/// プレイリスト自体のカバーの上に置く鉛筆で、それを編集するためのものです。アイコンフォントのサブセット
+/// には含まれていません。
 pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
     lucide(ui, PENCIL, center, size, color);
 }
 
-/// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
+/// アイコンフォントにない Lucide アイコン (ISC) で、そのパスデータによるもので、フォントと同様に線で描かれます。
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -393,7 +393,7 @@ pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32)
 
 fn paint_icon(ui: &Ui, name: &str, icon: &crate::preset::VectorIcon, center: Pos2, size: f32, color: Color32) {
     let ppp = ui.ctx().pixels_per_point();
-    // Sizes in steps of two pixels, so a growing icon doesn't make a texture every frame.
+    // 2ピクセル刻みのサイズで、大きくなるアイコンが毎 frame テクスチャを作らないようにします。
     let px = (((size * ppp) as usize + 1) & !1).clamp(8, 256);
     let key = egui::Id::unique(("vector-icon", icon.d.as_ptr() as usize, icon.d.len(), px));
     let tex = ui.ctx().data_mut(|d| d.get_temp::<TextureHandle>(key)).unwrap_or_else(|| {
@@ -406,7 +406,7 @@ fn paint_icon(ui: &Ui, name: &str, icon: &crate::preset::VectorIcon, center: Pos
     ui.painter().image(tex.id(), rect, uv, color);
 }
 
-/// The name a theme gives the icon drawn for this glyph.
+/// テーマがこの glyph 用に描かれるアイコンに付ける名前です。
 pub fn name_of(glyph: char) -> Option<&'static str> {
     use crate::theme::icon;
     Some(match glyph {
@@ -425,13 +425,13 @@ pub fn name_of(glyph: char) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// The pencil reads as its body and the line across it, all inside Lucide's 24×24.
+    /// 鉛筆は、その本体とそれを横切る線として読み取れ、すべて Lucide の 24×24 の内側に収まります。
     #[test]
     fn the_pencil_is_its_body_and_a_line() {
         let polys = flatten(PENCIL);
         assert_eq!(polys.len(), 2, "{polys:?}");
         assert!(polys.iter().flatten().all(|p| (0.0..=24.0).contains(&p[0]) && (0.0..=24.0).contains(&p[1])));
-        // The line across it, from (15, 5) to (19, 9).
+        // それを横切る線で、(15, 5) から (19, 9) までです。
         let line = &polys[1];
         assert!((line[0][0] - 15.0).abs() < 0.01 && (line[0][1] - 5.0).abs() < 0.01, "{line:?}");
         assert!((line[line.len() - 1][0] - 19.0).abs() < 0.01 && (line[line.len() - 1][1] - 9.0).abs() < 0.01, "{line:?}");
@@ -454,16 +454,16 @@ mod tests {
         let points: Vec<[f32; 2]> = flatten(DISLIKE_HAND).into_iter().flatten().collect();
         let (min_x, max_x) = points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
         let (min_y, max_y) = points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
-        // Lucide's 24-unit box with its 2-unit margin, the shape centred in it.
+        // Lucide の 24 単位のボックスに 2 単位の余白を持ち、形はその中央に配置されます。
         assert!((2.0..2.5).contains(&min_x) && (21.9..22.1).contains(&max_x), "x {min_x}..{max_x}");
         assert!((1.9..2.1).contains(&min_y) && (21.9..22.1).contains(&max_y), "y {min_y}..{max_y}");
         let cover: f32 = rasterize(&crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: DISLIKE_HAND.into(), flip: false, stroke: 0.0 }, 24).pixels.iter().map(|p| f32::from(p.a()) / 255.0).sum();
-        // A hand, not a sliver or the whole box.
+        // 手であって、細片でもボックス全体でもありません。
         assert!((150.0..300.0).contains(&cover), "covers {cover} of 576 px");
     }
 
-    /// The heart's outline fits in its texture with room to spare, and its line is solid
-    /// somewhere: a soft edge all the way round never reaches full cover (#505).
+    /// ハートのアウトラインが余裕を持ってそのテクスチャに収まり、その線がどこかで
+    /// 実線になっています: 全周が柔らかい縁では完全には覆われません (#505)。
     #[test]
     fn the_heart_outline_is_whole_and_solid() {
         for px in [18, 24, 48] {
@@ -471,7 +471,7 @@ mod tests {
             let a = |x: usize, y: usize| img.pixels[y * px + x].a();
             assert!((0..px).all(|i| a(i, 0) == 0 && a(i, px - 1) == 0 && a(0, i) == 0 && a(px - 1, i) == 0), "touches the edge at {px} px");
             assert!(img.pixels.iter().any(|p| p.a() == 255), "no solid pixel at {px} px");
-            // The middle is empty, the inside drawn separately fills it.
+            // 中央は空で、別に描かれる内側がそれを埋めます。
             assert_eq!(a(px / 2, px / 2), 0);
             assert_eq!(heart_image(px, true, 1.7).pixels[px / 2 * px + px / 2].a(), 255);
         }
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn an_opposite_winding_hole_stays_filled_only_when_it_should() {
-        // Same direction: non-zero fills the inside. Opposite: a hole.
+        // 同じ方向: non-zero で内側が塗られます。反対方向: 穴になります。
         let same = rasterize(&icon("M0 0H10V10H0ZM3 3H7V7H3Z"), 10);
         let hole = rasterize(&icon("M0 0H10V10H0ZM3 3V7H7V3Z"), 10);
         assert_eq!(same.pixels[55].a(), 255);
@@ -497,11 +497,11 @@ mod tests {
     #[test]
     fn a_stroke_draws_the_line_and_keeps_its_overlaps() {
         let img = rasterize(&crate::preset::VectorIcon { stroke: 2.0, ..icon("M2 5H8M5 2V8") }, 10);
-        // On each line, and where they cross (the windings add, they don't cancel).
+        // 各線の上と、それらが交差する場所です (巻き数が加算され、相殺されません)。
         assert_eq!(img.pixels[5 * 10 + 3].a(), 255);
         assert_eq!(img.pixels[3 * 10 + 5].a(), 255);
         assert_eq!(img.pixels[5 * 10 + 5].a(), 255);
-        // Round ends reach past the end, and the corners stay empty.
+        // 丸い端は終端を越えて届き、角は空のままです。
         assert!(img.pixels[5 * 10 + 1].a() > 100);
         assert_eq!(img.pixels[0].a(), 0);
     }
@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn a_stroke_goes_all_the_way_round_a_closed_path() {
         let img = rasterize(&crate::preset::VectorIcon { stroke: 1.0, ..icon("M2 2H8V8H2Z") }, 10);
-        // The closing side, and the inside stays empty.
+        // 閉じる側で、内側は空のままです。
         assert!(img.pixels[5 * 10 + 2].a() > 100);
         assert_eq!(img.pixels[5 * 10 + 5].a(), 0);
     }
@@ -519,7 +519,7 @@ mod tests {
         let polys = flatten("M0 5A5 5 0 0 1 10 5Z");
         let last = polys[0].last().unwrap();
         assert!((last[0] - 10.0).abs() < 0.01 && (last[1] - 5.0).abs() < 0.01);
-        // Sweeps through the top.
+        // 上部を通過します。
         assert!(polys[0].iter().any(|p| p[1] < 0.5));
     }
 }

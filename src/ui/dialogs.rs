@@ -1,4 +1,4 @@
-//! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
+//! Dialogs: 新規および編集 playlist、collaborator、確認と、それらの構成要素。
 
 use egui::{Color32, Ui};
 
@@ -74,10 +74,10 @@ impl App {
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
         };
-        // A distinct area id per dialog kind. egui keeps an area's previous size when its
-        // content shrinks, so a small dialog opened after a big one (the duplicates
-        // question after "Add to playlist") would otherwise get the stale, taller rect
-        // and draw with a large empty gap below its buttons.
+        // dialog の種類ごとに異なる area id。egui は content が縮んでも area の前回の size を保持するため、
+        // 大きな dialog の後に小さな dialog を開くと (「Add to playlist」の後の duplicates
+        // の質問など) 、古い背の高い rect が残ってしまい、
+        // button の下に大きな空白ができて描画される。
         let modal_id = egui::Id::unique((
             "playlist-dialog",
             match &dialog {
@@ -90,7 +90,7 @@ impl App {
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
-        // The same modal card as "Delete playlist?" and the update dialog.
+        // "Delete playlist?" や update dialog と同じ modal card。
         widgets::modal_extras(ctx, modal_id);
         let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
             ui.set_width(440.0_f32.min(ctx.viewport_rect().width() - 48.0));
@@ -112,8 +112,8 @@ impl App {
                         let changed = search_field(ui, query);
                         ui.add_space(6.0);
                         let mut shown = 0;
-                        // As tall as the list, up to 340: the modal's last size caps the room
-                        // the list gets, so without a floor it stays one row high after a search.
+                        // list と同じ高さで、最大 340: modal の前回の size が list に与えられる
+                        // 領域を制限するため、下限がないと検索後も 1 行の高さのままになる。
                         let mut list = egui::ScrollArea::vertical().max_height(340.0).min_scrolled_height(340.0).auto_shrink([false, true]);
                         if changed { list = list.vertical_scroll_offset(0.0); }
                         list.show(ui, |ui| {
@@ -121,8 +121,8 @@ impl App {
                                 if let Target::Playlist(id) = &card.target {
                                     if !id.starts_with("PL") || !(query.trim().is_empty() || super::find::has_words(&card.title, query)) { continue; }
                                     shown += 1;
-                                    // Keyed by playlist, so a row the list shifts under a press
-                                    // isn't clicked in its place.
+                                    // playlist を key とするため、press の下で list がずれた行が
+                                    // その位置で click されることはない。
                                     if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title)).inner {
                                         self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
                                         done = true;
@@ -210,7 +210,7 @@ impl App {
                         let body = duplicates_body(playlist_title, duplicates);
                         ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
                         ui.add_space(22.0);
-                        // Of several songs, adding just the new ones is the likely answer.
+                        // 複数の曲がある場合、新しいものだけを追加するのが妥当な答えである可能性が高い。
                         let (add, skip, cancel) = if tracks.len() > 1 {
                             let (skip, add, cancel) = dialog_buttons(ui, crate::tr!("dialog-skip-duplicates"), Some(crate::tr!("dialog-add-anyway")), true, accent);
                             (add, skip, cancel)
@@ -268,7 +268,7 @@ impl App {
         if enable {
             self.backup_stream = true;
             self.backend.set_backup_stream(true);
-            // The song waits where it stopped: reopen it there, now on the backup stream.
+            // 曲は停止した位置で待機する: backup stream で、その位置から再開する。
             if let Some(at) = self.resume_at {
                 self.play_current_at(at, false);
             }
@@ -282,8 +282,8 @@ impl App {
         }
     }
 
-    /// The Collaborate dialog's body: the two switches, the invite link and who has
-    /// joined. True once it's closed.
+    /// Collaborate dialog の本体: 2 つの switch、invite link、参加済みのユーザー。
+    /// 閉じられたら true。
     fn collaborate_dialog(&mut self, ui: &mut Ui, info: &mut Option<crate::ytm::Collaboration>, busy: &mut bool, confirm_off: &mut bool, accent: Color32) -> bool {
         use crate::ytm::CollabChange;
         let Some(c) = info.clone() else {
@@ -345,7 +345,7 @@ impl App {
                 }
             }
             ui.add_space(24.0);
-            // Each switch applies right away, so there's nothing to cancel.
+            // 各 switch は即座に適用されるため、cancel するものはない。
             if done_button(ui) {
                 return true;
             }
@@ -363,18 +363,18 @@ fn field_label(ui: &mut Ui, label: &str) {
     ui.add_space(8.0);
 }
 
-/// Pictures picked for Edit playlist so far: each gets an image URI of its own, so the
-/// one shown is never a picture picked before it.
+/// Edit playlist 用にこれまで選択された picture: それぞれ固有の image URI を持ち、
+/// 表示されるものが以前に選択された picture になることはない。
 static PICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// A button under Edit playlist's picture.
+/// Edit playlist の picture の下にある button。
 enum CoverPick {
     Change,
     Remove,
 }
 
-/// Edit playlist's picture: the cover now, the one picked to replace it, or none once
-/// it's to be removed; and the buttons to pick one or remove it.
+/// Edit playlist の picture: 現在の cover、置き換え用に選択されたもの、または削除予定の場合はなし。
+/// あわせて、選択または削除するための button。
 fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&NewCover>) -> Option<CoverPick> {
     use egui::{Sense, pos2, vec2};
     field_label(ui, crate::tr!("dialog-picture"));
@@ -384,7 +384,7 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
         Some(NewCover::Picked(uri, jpeg)) => {
             egui::Image::from_bytes(uri.clone(), egui::load::Bytes::Shared(jpeg.clone())).corner_radius(8).paint_at(ui, art);
         }
-        // YouTube Music picks its own once Save is done; until then, no picture.
+        // Save が完了すると YouTube Music が独自に選択する。それまでは picture はない。
         Some(NewCover::Removed) => widgets::paint_cover(ui, art, &[], 8.0, 1.0),
         None => widgets::paint_cover(ui, art, thumbs, 8.0, 1.0),
     }
@@ -401,8 +401,8 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
     pick
 }
 
-/// The playlist picker's search box, focused as it opens so typing narrows the list at once.
-/// Whether the query changed.
+/// playlist picker の検索 box。開くと同時に focus され、入力すると即座に list が絞り込まれる。
+/// query が変更されたかどうか。
 fn search_field(ui: &mut Ui, query: &mut String) -> bool {
     use egui::{Sense, pos2, vec2};
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
@@ -424,12 +424,12 @@ fn search_field(ui: &mut Ui, query: &mut String) -> bool {
     edit.changed()
 }
 
-/// A labelled text box on a glass fill, like the jam and transfer pages' inputs.
+/// glass fill 上の label 付き text box。jam および transfer page の input と同様。
 pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline: bool, hint: &str) -> egui::Response {
     use egui::{Sense, vec2};
     field_label(ui, label);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if multiline { 96.0 } else { 42.0 }), Sense::hover());
-    // Painted first, so the text box draws over it.
+    // 先に描画し、その上に text box が描画されるようにする。
     let bg = ui.painter().add(egui::Shape::Noop);
     let inner = rect.shrink2(vec2(14.0, if multiline { 10.0 } else { 4.0 }));
     let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER) };
@@ -445,7 +445,7 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
     resp
 }
 
-/// Private / Unlisted / Public as one segmented control; nothing picked keeps the current setting.
+/// Private / Unlisted / Public を 1 つの segmented control として表示する。何も選択しなければ現在の設定を維持する。
 fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
     use egui::{Sense, vec2};
     let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
@@ -472,8 +472,8 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
     }
 }
 
-/// Which songs `playlist` has already, by title: the first three, and how many more.
-/// None named: YouTube Music only said some are.
+/// `playlist` に既にある曲を title で示す: 最初の 3 曲と、それ以外の数。
+/// 名前がない場合: YouTube Music は一部があることだけを示した。
 pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     if duplicates.is_empty() {
         return crate::tr!("dialog-add-duplicates-some", title = playlist);
@@ -483,8 +483,8 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown)
 }
 
-/// Cancel, an optional middle pill and a primary button, right-aligned:
-/// (primary clicked, middle clicked, cancel clicked).
+/// Cancel、任意の中央 pill、primary button を右揃えで配置する:
+/// (primary が click されたか、middle が click されたか、cancel が click されたか)。
 fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
@@ -508,12 +508,12 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
     (ok, middle_clicked, cancel)
 }
 
-/// A lone right-aligned Done for a dialog whose changes apply as they're made.
+/// 変更が加えられるたびに適用される dialog 用の、右揃えの単独の Done。
 fn done_button(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
-/// A playlist (or "New playlist") row in the Add to playlist dialog.
+/// Add to playlist dialog 内の playlist (または "New playlist") の行。
 fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str) -> bool {
     use egui::{Sense, pos2, vec2};
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
@@ -534,8 +534,8 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     resp.clicked()
 }
 
-/// A question like "Delete playlist?" as a modal card, its answer in red: Some(true)
-/// yes, Some(false) cancel, None still open. `name` is the button's, for screen readers.
+/// "Delete playlist?" のような質問を modal card として表示し、答えは赤色で示す: Some(true)
+/// は yes、Some(false) は cancel、None はまだ開いている。`name` は screen reader 用の button の名前。
 fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &str) -> Option<bool> {
     let mut answer = None;
     widgets::modal_extras(ctx, egui::Id::unique("confirm-delete"));
@@ -549,7 +549,7 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
             ui.add_space(22.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                // Destructive action in red, white text.
+                // 破壊的な action は赤色、白い text で表示する。
                 let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::WHITE);
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 40.0, 38.0), egui::Sense::click());
                 let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);

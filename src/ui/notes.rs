@@ -1,6 +1,6 @@
-//! Release notes: a small renderer for GitHub release bodies (headings, paragraphs,
-//! bullets, **bold**, `code`, [links](…)), the dialog shown when an update is ready
-//! (or to read a version's notes), and the card shown after updating.
+//! リリースノート: GitHub release 本文 (見出し、段落、
+//! 箇条書き、**bold**、`code`、[links](…)) の小さな renderer、update の準備ができたときに表示される dialog と
+//! (または version のノートを読むためのもの)、および更新後に表示される card。
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, Margin, Stroke, Ui, vec2};
@@ -34,7 +34,7 @@ pub fn parse(md: &str) -> Vec<Block> {
             flush(&mut para, &mut out);
             out.push(Block::Bullet(b.trim().to_owned()));
         } else if let (true, Some(Block::Bullet(b))) = (para.is_empty(), out.last_mut()) {
-            // A wrapped bullet continues on the next line.
+            // 折り返された箇条書きは次の行に続く。
             b.push(' ');
             b.push_str(t);
         } else {
@@ -48,7 +48,7 @@ pub fn parse(md: &str) -> Vec<Block> {
     out
 }
 
-/// An inline run of text: bold or not, and the address it opens when it's a link.
+/// テキストの inline な run: bold かどうかと、link の場合に開くアドレス。
 #[derive(Debug, PartialEq)]
 struct Span {
     text: String,
@@ -56,8 +56,8 @@ struct Span {
     link: Option<String>,
 }
 
-/// A bare address in the text: `http(s)://` up to the next space, without the
-/// sentence's closing punctuation.
+/// テキスト中の裸のアドレス: 次の空白までの `http(s)://` で、文末の
+/// 句読点を含まないもの。
 fn bare_url(s: &str) -> Option<usize> {
     if !(s.starts_with("https://") || s.starts_with("http://")) {
         return None;
@@ -67,7 +67,7 @@ fn bare_url(s: &str) -> Option<usize> {
     (url.len() > "https://".len()).then_some(url.len())
 }
 
-/// Inline spans. Links keep their text and their address; code loses its backticks.
+/// Inline span 群。link はテキストとアドレスを保持し、code は backtick を失う。
 fn spans(s: &str) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     let mut push = |t: &str, bold: bool, link: Option<&str>| match out.last_mut() {
@@ -116,7 +116,7 @@ fn link_color() -> Color32 {
     if theme::light() { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(62, 166, 255) }
 }
 
-/// The laid-out text and its links, as char ranges into it.
+/// レイアウト済みテキストとその link 群を、それへの char 範囲として表したもの。
 fn job(text: &str, size: f32, color: Color32, width: f32) -> (LayoutJob, Vec<(std::ops::Range<usize>, String)>) {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
@@ -135,8 +135,8 @@ fn job(text: &str, size: f32, color: Color32, width: f32) -> (LayoutJob, Vec<(st
     (job, links)
 }
 
-/// Lays out and paints the text at `pos` inside `rect`, and makes its links
-/// clickable: a hand over one, an underline while hovered, and a click opens it.
+/// `rect` 内の `pos` にテキストをレイアウトして描画し、その link を
+/// clickable にする: 上に置くと hand、hover 中は下線、click で開く。
 fn rich_text(ui: &mut Ui, text: &str, size: f32, color: Color32, width: f32, rect: egui::Rect, pos: egui::Pos2) {
     let (job, links) = job(text, size, color, width);
     let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -144,7 +144,7 @@ fn rich_text(ui: &mut Ui, text: &str, size: f32, color: Color32, width: f32, rec
     if links.is_empty() {
         return;
     }
-    // Each link's boxes, one per row it covers.
+    // 各 link の box 群で、それが覆う行ごとに1つ。
     let mut boxes: Vec<(usize, egui::Rect)> = Vec::new();
     let mut idx = 0;
     for row in &g.rows {
@@ -174,7 +174,7 @@ fn rich_text(ui: &mut Ui, text: &str, size: f32, color: Color32, width: f32, rec
     }
 }
 
-/// The notes laid out like the release page: section headings, paragraphs, bullets.
+/// release page のようにレイアウトされたノート: section 見出し、段落、箇条書き。
 pub fn show(ui: &mut Ui, blocks: &[Block], size: f32) {
     let width = ui.available_width();
     let body = body_color();
@@ -206,8 +206,8 @@ pub fn show(ui: &mut Ui, blocks: &[Block], size: f32) {
     }
 }
 
-/// The card's short list: feature headings and bullets (first sentence), up to
-/// three, plus how many more there are. A "Fixes" heading isn't an item itself.
+/// card の短いリスト: 機能の見出しと箇条書き (最初の文) を最大
+/// 3件までと、それ以外に何件あるか。"Fixes" 見出し自体は項目ではない。
 pub fn summary(blocks: &[Block]) -> (Vec<String>, usize) {
     let mut items = Vec::new();
     for b in blocks {
@@ -226,19 +226,19 @@ pub fn summary(blocks: &[Block]) -> (Vec<String>, usize) {
     (items, more)
 }
 
-/// The notes' paragraphs and bullets.
+/// ノートの段落と箇条書き。
 fn body_color() -> Color32 {
     if theme::light() { theme::text() } else { Color32::from_gray(225) }
 }
 
-/// Lines between parts of the card.
+/// card の部分同士の間の線。
 fn rule_color() -> Color32 {
     if theme::light() { Color32::from_gray(222) } else { Color32::from_gray(44) }
 }
 
 pub(super) fn surface() -> egui::Frame {
     let look = &crate::preset::active().app;
-    // A theme's own dialog fill; see-through only when what's behind is really frosted.
+    // theme 独自の dialog の塗り; 背後が実際に frosted の場合にのみ透ける。
     let wanted = look.menu_look.dialog_alpha.unwrap_or(look.menu_look.alpha);
     let alpha = if look.glass.dialog.is_some() && crate::shader::glass_ready() { wanted } else { wanted.max(0.85) };
     let dark = crate::preset::hex(&look.menu_color).map_or(Color32::from_gray(28), |c| theme::with_alpha(c, alpha));
@@ -258,7 +258,7 @@ pub fn github_link(ui: &mut Ui) {
     ui.hyperlink_to(egui::RichText::new(crate::tr!("window-release-notes-github")).font(theme::regular(13.0)).color(link_color()), crate::update::RELEASES);
 }
 
-/// What the notes dialog shows: a downloaded update (with Restart), or a version's notes.
+/// ノート dialog が表示する内容: ダウンロード済みの update (Restart 付き)、または version のノート。
 #[derive(Clone)]
 pub struct NotesDialog {
     pub version: String,
@@ -268,15 +268,15 @@ pub struct NotesDialog {
 pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let Some(d) = app.notes_dialog.clone() else { return };
     let body = app.updater.as_ref().and_then(|u| u.notes(&d.version));
-    // For a packaged copy, which can't install it itself: the new package to download,
-    // except in a Flatpak, which Flatpak updates.
+    // 自分では install できない packaged copy 向け: ダウンロードする新しい package、
+    // ただし Flatpak の場合は除く。Flatpak は Flatpak が更新する。
     let available = app.updater.as_ref().and_then(|u| match u.state() {
         crate::update::State::Available { version, url } if d.ready && version == d.version => Some(url),
         _ => None,
     });
     let deb_url = available.clone().filter(|_| !crate::update::flatpak());
-    // Only while that version is still the one downloaded: a later check moves the
-    // state on (an Available one to Checking), and Restart would then install nothing.
+    // その version がまだダウンロード済みのものである間に限る: 後続の check が
+    // state を進め (Available なものを Checking へ)、その場合 Restart は何も install しない。
     let ready = app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { version, .. } if d.ready && version == d.version));
     let (mut close, mut restart) = (false, false);
     let accent = app.accent_color();
@@ -304,7 +304,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
             } else if d.version == crate::update::current_version() {
                 crate::tr!("window-current-version").to_owned()
             } else {
-                // An update's dialog whose state a later check has moved on.
+                // 後続の check により state が進められた update の dialog。
                 crate::tr!("window-release-available", version = d.version.as_str())
             };
             ui.label(egui::RichText::new(sub).font(theme::regular(13.5)).color(theme::text_dim()));
@@ -357,7 +357,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// "Updated to X" in the corner on the first launch of a new version.
+/// 新しい version の初回起動時に隅に表示される "Updated to X"。
 pub fn card(app: &mut App, ctx: &egui::Context) {
     let Some(version) = app.whats_new.clone() else { return };
     let Some(md) = app.updater.as_ref().and_then(|u| u.notes(&version)) else { return };
@@ -369,7 +369,7 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
     let screen = ctx.viewport_rect();
     let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height(ctx) - 20.0);
     let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
-    // A see-through dialog fill needs its frost here too.
+    // 透ける dialog の塗りにはここでも frost が必要である。
     widgets::modal_extras(ctx, egui::Id::unique("whats-new"));
     let (mut dismiss, mut all) = (false, false);
     egui::Area::new(egui::Id::unique("whats-new"))
@@ -450,8 +450,8 @@ mod tests {
         assert_eq!(spans("happy hours"), vec![sp("happy hours", false, None)]);
     }
 
-    /// A click on a link in the notes, a written one or a bare address, opens it;
-    /// a click on the text beside it doesn't.
+    /// ノート内の link (記述されたものや裸のアドレス) を click するとそれが開き、
+    /// その横のテキストを click しても開かない。
     #[test]
     fn links_in_the_notes_open_when_clicked() {
         use egui::{Event, Modifiers, PointerButton, RawInput, Rect};

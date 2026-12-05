@@ -1,4 +1,4 @@
-//! The Google and Spotify sign-in windows, and uploading songs to the account.
+//! Google と Spotify のサインイン window、およびアカウントへの曲の upload。
 
 use std::sync::atomic::Ordering;
 
@@ -7,7 +7,7 @@ use crate::backend::Req;
 use super::App;
 
 impl App {
-    /// Open the system file picker for songs to upload; it runs on its own thread.
+    /// upload する曲のためのシステム file picker を開く; 専用の thread で実行する。
     #[cfg(not(target_os = "ios"))]
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
@@ -20,15 +20,15 @@ impl App {
         });
     }
 
-    /// iOS has no desktop-style file picker crate (`rfd` doesn't support it); picking
-    /// files to upload there needs a native `UIDocumentPickerViewController`, wired up
-    /// outside this crate.
+    /// iOS には desktop 形式の file picker crate がない (`rfd` が対応していない); そこで
+    /// upload する file を選ぶには native の `UIDocumentPickerViewController` が必要で、接続は
+    /// この crate の外で行う。
     #[cfg(target_os = "ios")]
     pub(super) fn pick_uploads(&self, _ctx: &egui::Context) {}
 
-    /// Open the system file picker for a playlist's new picture; it runs on its own thread,
-    /// which also makes the picture a cover, for Edit playlist to show and send. Marked
-    /// with the playlist it's for, so it never lands in another one's dialog.
+    /// プレイリストの新しい画像のためのシステム file picker を開く; 専用の thread で実行し、
+    /// その thread が画像を cover にも変換し、Edit playlist が表示して送信できるようにする。対象の
+    /// プレイリストで印を付けるため、別のプレイリストの dialog に入ることはない。
     #[cfg(not(target_os = "ios"))]
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
@@ -41,7 +41,7 @@ impl App {
         });
     }
 
-    /// See `pick_uploads`: no desktop-style file picker on iOS.
+    /// `pick_uploads` を参照: iOS には desktop 形式の file picker がない。
     #[cfg(target_os = "ios")]
     pub(super) fn pick_cover(&self, _ctx: &egui::Context, _playlist: String) {}
 
@@ -95,5 +95,5 @@ impl App {
     }
 }
 
-/// File types YouTube Music accepts for upload.
+/// YouTube Music が upload に受け付ける file の種類。
 const UPLOAD_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wma"];

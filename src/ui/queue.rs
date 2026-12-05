@@ -1,6 +1,6 @@
-//! The play queue: its songs, the one playing, repeat, shuffle, and the songs of a
-//! playlist still coming in. Only the state: the app starts the songs these pick, prefetches,
-//! and asks for radio.
+//! 再生 queue: その曲群、再生中の曲、repeat、shuffle、および
+//! まだ到着中の playlist の曲。状態のみを扱う: app はこれらが選ぶ曲を開始し、prefetch し、
+//! radio を要求する。
 
 use crate::model::Track;
 
@@ -12,7 +12,7 @@ pub enum Repeat {
 }
 
 impl Repeat {
-    /// Where a Repeat button goes next: off, all, one, off.
+    /// Repeat button が次に遷移する先: off、all、one、off。
     pub fn next(self) -> Self {
         match self {
             Self::Off => Self::All,
@@ -22,9 +22,9 @@ impl Repeat {
     }
 }
 
-/// A playlist's load whose next pages also go to the queue (mixed into what's still to
-/// come while shuffle is on). `ran_out`: playback reached the end of what had come, and
-/// carries on when more does (or the load ends).
+/// playlist の読み込みで、その次の page も queue に入るもの (shuffle が on の間、まだ
+/// 来ていないものに混ぜられる)。`ran_out`: 再生が到着済みの末尾に達し、
+/// 続きが到着したとき (または読み込みが終わったとき) に再開する。
 #[derive(Clone)]
 pub struct QueueFill {
     pub id: String,
@@ -32,55 +32,55 @@ pub struct QueueFill {
     pub ran_out: bool,
 }
 
-/// More of a playlist joined the queue.
+/// playlist の続きが queue に加わった。
 pub struct Filled {
-    /// Playback was waiting for it: go on to the next song.
+    /// 再生がこれを待っていた: 次の曲へ進む。
     pub ran_out: bool,
-    /// The song playing was the last one before.
+    /// 再生中だった曲が、それ以前の最後の曲だった。
     pub was_at_end: bool,
 }
 
 pub struct Queue {
     pub tracks: Vec<Track>,
-    /// Songs that joined after it started (autoplay's, Play next, Add to queue): while one
-    /// plays, it isn't the album or playlist it was started from that's playing.
+    /// 開始後に加わった曲 (autoplay のもの、Play next、Add to queue): そのうちの1曲が
+    /// 再生中は、開始元だった album や playlist が再生されているのではない。
     elsewhere: std::collections::HashSet<String>,
-    /// The song playing (or paused, or loading).
+    /// 再生中の曲 (または一時停止中、または読み込み中)。
     pub index: Option<usize>,
     pub repeat: Repeat,
-    /// Shuffle is on: the songs' ids in the order they had, to go back to when it's off.
-    /// A new queue starts with it off.
+    /// Shuffle が on: off にしたときに元に戻れるよう、曲の id を元の順序で保持する。
+    /// 新しい queue は off で始まる。
     unshuffled: Option<Vec<String>>,
-    /// The queue is a playlist played while its songs were still coming in: the rest
-    /// join the queue as they arrive.
+    /// queue は、曲がまだ到着中だった playlist を再生したもの: 残りは
+    /// 到着するにつれて queue に加わる。
     pub fill: Option<QueueFill>,
-    /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
+    /// Explicit な曲は非表示: どれも加わらず、それらを含む状態で開始した queue からは除外される。
     pub hide_explicit: bool,
-    /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
+    /// shuffle が on になってから混ぜられた Smart shuffle の曲 (`mix_in` を参照)。
     mixed: std::collections::HashSet<String>,
 }
 
-/// Smart shuffle mixes one song in after every this many.
+/// Smart shuffle が何曲ごとに1曲を混ぜるか。
 const MIX_EVERY: usize = 3;
 
-/// The queue as it was before a removal or a clear, for Undo: it comes back only onto
-/// the queue that change left, untouched since.
+/// 削除や clear の前の queue の状態、Undo 用: その変更が残した queue の上にのみ戻り、
+/// 以後変更されていない場合に限る。
 pub struct Saved {
     tracks: Vec<Track>,
     elsewhere: std::collections::HashSet<String>,
     index: Option<usize>,
     fill: Option<QueueFill>,
-    /// Shuffle as it was: the order to go back to.
+    /// 当時の shuffle: 元に戻すための順序。
     unshuffled: Option<Vec<String>>,
-    /// What the change left: its songs and the one playing.
+    /// その変更が残したもの: その曲群と再生中の曲。
     left: (Vec<String>, Option<usize>),
-    /// Pages of the playlist it was filling from that came in since (and whether more
-    /// were to come): they join it as it comes back.
+    /// それ以来到着した、補充元 playlist の page (および続きがまだあるかどうか):
+    /// 復元されるときにそれに加わる。
     pages: Vec<(Vec<Track>, bool)>,
 }
 
-/// How many songs before and after the current one a saved session keeps: liked-songs
-/// queues can run to 1000+ songs.
+/// 保存された session が現在の曲の前後に保持する曲数: liked-songs の
+/// queue は 1000 曲以上になることがある。
 const SAVED_BEFORE: usize = 50;
 const SAVED_AFTER: usize = 150;
 
@@ -93,7 +93,7 @@ impl Queue {
         self.unshuffled.is_some()
     }
 
-    /// Shuffle off, leaving the songs as they are.
+    /// 曲をそのままにして shuffle を off にする。
     pub fn clear_shuffle(&mut self) {
         self.unshuffled = None;
         self.mixed.clear();
@@ -103,8 +103,8 @@ impl Queue {
         self.index.and_then(|i| self.tracks.get(i))
     }
 
-    /// The song playing joined after the queue started, rather than being what it was
-    /// started with.
+    /// 再生中の曲は queue 開始後に加わったものであり、開始の元になったものでは
+    /// ない。
     pub fn plays_elsewhere(&self) -> bool {
         self.current().is_some_and(|t| self.elsewhere.contains(&t.id))
     }
@@ -115,14 +115,14 @@ impl Queue {
         }
     }
 
-    /// The song playing is the last one.
+    /// 再生中の曲が最後の曲である。
     pub fn at_end(&self) -> bool {
         self.index.is_some_and(|i| i + 1 >= self.tracks.len())
     }
 
-    /// Play `tracks` from `start`; `fill`: a playlist still coming in, whose other songs
-    /// follow. False (and nothing changes) when there are none. With explicit songs hidden
-    /// they're left out, and an explicit `start` plays the next song that isn't.
+    /// `tracks` を `start` から再生する; `fill`: まだ到着中の playlist で、その他の曲が
+    /// 続く。曲がなければ false (何も変更しない)。explicit な曲が非表示の場合
+    /// それらは除外され、explicit な `start` はそうでない次の曲を再生する。
     pub fn replace(&mut self, mut tracks: Vec<Track>, mut start: usize, fill: Option<QueueFill>) -> bool {
         if self.hide_explicit {
             start = tracks.iter().take(start).filter(|t| !t.explicit).count();
@@ -140,8 +140,8 @@ impl Queue {
         true
     }
 
-    /// `replace`, with shuffle carrying over as repeat does: on, the song picked plays first
-    /// and the rest are shuffled behind it, as the Shuffle button would (#376).
+    /// `replace` で、repeat と同様に shuffle も引き継ぐ: on の場合、選ばれた曲が最初に再生され、
+    /// 残りはその後ろで shuffle される。Shuffle button がそうするのと同様である (#376)。
     pub fn replace_keeping_shuffle(&mut self, tracks: Vec<Track>, start: usize, fill: Option<QueueFill>) -> bool {
         let shuffled = self.shuffled();
         let played = self.replace(tracks, start, fill);
@@ -151,8 +151,8 @@ impl Queue {
         played
     }
 
-    /// Only the song playing is left, for a radio from it to follow, without it starting
-    /// over. Unlike `replace` it stays when it's an explicit one left to finish.
+    /// 再生中の曲だけを残し、そこから radio が続くようにする。再開はさせない。
+    /// `replace` と異なり、終わらせるために残された explicit な曲の場合も残る。
     pub fn keep_current(&mut self) -> Option<Track> {
         let cur = self.current()?.clone();
         self.tracks = vec![cur.clone()];
@@ -164,7 +164,7 @@ impl Queue {
         Some(cur)
     }
 
-    /// Play `tracks` shuffled, with shuffle on (see `shuffle_to_play`): false as `replace`.
+    /// `tracks` を shuffle して再生し、shuffle を on にする (`shuffle_to_play` を参照): false の扱いは `replace` と同様。
     pub fn replace_shuffled(&mut self, mut tracks: Vec<Track>, fill: Option<QueueFill>) -> bool {
         let order = tracks.iter().map(|t| t.id.clone()).collect();
         super::shuffle_to_play(&mut tracks, self);
@@ -176,9 +176,9 @@ impl Queue {
         played
     }
 
-    /// Take up a queue from elsewhere (last session, another device), at `index`, which
-    /// the caller has checked is one of `tracks`.
-    /// `unshuffled`: shuffled, the order to go back to (see `saved_order`).
+    /// 他所から (前回の session、別の device) queue を引き継ぐ。位置は `index` で、
+    /// caller が `tracks` のいずれかであることを確認済みである。
+    /// `unshuffled`: shuffle されている場合、元に戻すための順序 (`saved_order` を参照)。
     pub fn adopt(&mut self, tracks: Vec<Track>, index: usize, unshuffled: Option<Vec<String>>) {
         self.tracks = tracks;
         self.elsewhere.clear();
@@ -189,7 +189,7 @@ impl Queue {
         self.drop_explicit();
     }
 
-    /// With explicit songs hidden, take them out, all but the one playing.
+    /// explicit な曲が非表示の場合、再生中の曲以外はすべて取り除く。
     pub fn drop_explicit(&mut self) {
         if !self.hide_explicit {
             return;
@@ -207,9 +207,9 @@ impl Queue {
         self.index = index;
     }
 
-    /// Next, or the end of a song: true when there's a song to play. At the end of a
-    /// playlist still coming in, playback waits for its next songs. (Repeating one song
-    /// is the caller's: a song's end replays it rather than coming here.)
+    /// 次へ、または曲の終わり: 再生する曲があれば true。まだ到着中の playlist の
+    /// 末尾では、再生は次の曲を待つ。(1曲の repeat は caller の担当である: 曲の終わりは
+    /// ここに来るのではなく、その曲を replay する。)
     pub fn advance(&mut self) -> bool {
         let Some(i) = self.index else { return false };
         if i + 1 < self.tracks.len() {
@@ -222,12 +222,12 @@ impl Queue {
         } else {
             return false;
         }
-        // An explicit song left to finish when those were hidden goes once it has.
+        // explicit な曲が非表示にされたときに終わらせるために残された場合、終わったら取り除かれる。
         self.drop_explicit();
         !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
     }
 
-    /// Back to the song before: false at the first.
+    /// 前の曲に戻る: 先頭では false。
     pub fn back(&mut self) -> bool {
         match self.index.filter(|&i| i > 0) {
             Some(i) => {
@@ -239,7 +239,7 @@ impl Queue {
         }
     }
 
-    /// What plays after the current song, to fetch ahead.
+    /// 現在の曲の後に再生されるもの。先読み取得のため。
     pub fn upcoming(&self) -> Option<&Track> {
         let i = self.index?;
         match self.repeat {
@@ -249,22 +249,22 @@ impl Queue {
         }
     }
 
-    /// A song started: it no longer waits for a playlist's next songs.
+    /// 曲が開始した: playlist の次の曲をもう待たない。
     pub fn started(&mut self) {
         if let Some(fill) = &mut self.fill {
             fill.ran_out = false;
         }
     }
 
-    /// Shuffle on: the song playing first, then all the others shuffled, those already
-    /// played too (and what of a playlist is still coming in, as it comes). Off: the songs
-    /// back in the order they had, going on from the song playing (see `unshuffle`).
+    /// Shuffle on: 再生中の曲が最初、次に他のすべての曲が shuffle され、すでに
+    /// 再生済みの曲も含む (playlist のまだ到着中の分は、到着するにつれて)。Off: 曲を
+    /// 元の順序に戻し、再生中の曲から続ける (`unshuffle` を参照)。
     pub fn toggle_shuffle(&mut self) {
         if let Some(order) = self.unshuffled.take() {
             self.drop_mixed();
             return self.unshuffle(&order);
         }
-        // Nothing to shuffle: the next queue would turn it off anyway.
+        // shuffle するものがない: 次の queue ではいずれにせよ off になる。
         if self.tracks.is_empty() {
             return;
         }
@@ -279,21 +279,21 @@ impl Queue {
         super::shuffle(rest, done);
     }
 
-    /// Put the songs in `order` (ids, of the songs shuffle started with and those that came
-    /// in since), the song playing in its place there, so what comes after it plays next.
-    /// Songs that joined while shuffled (Play next, Add to queue, autoplay) stay beside it:
-    /// those that were to come right after it, those that played right before.
+    /// 曲を `order` (shuffle 開始時の曲とそれ以来到着した曲の id) の順に並べ、
+    /// 再生中の曲をその中の位置に置くことで、その後に来るものが次に再生される。
+    /// shuffle 中に加わった曲 (Play next、Add to queue、autoplay) はその隣に留まる:
+    /// その直後に来るはずだったもの、その直前に再生されたもの。
     fn unshuffle(&mut self, order: &[String]) {
-        // Nothing playing: the songs in their order, any that joined last.
+        // 何も再生されていない: 曲をその順序に並べ、加わったものは最後にする。
         let cur = self.index.filter(|&i| i < self.tracks.len());
-        // Each song's place in `order`, a song in it twice taking its places in turn.
+        // `order` における各曲の位置。2回現れる曲は順番にその位置を取る。
         let mut places: std::collections::HashMap<&str, std::collections::VecDeque<usize>> = Default::default();
         for (i, id) in order.iter().enumerate() {
             places.entry(id).or_default().push_back(i);
         }
         let place: Vec<Option<usize>> = self.tracks.iter().map(|t| places.get_mut(t.id.as_str()).and_then(|p| p.pop_front())).collect();
-        // Where the song playing goes: its place, or (one that joined) after the nearest
-        // song before it that has one.
+        // 再生中の曲の行き先: その位置、または (加わった曲の場合は) 前方で位置を持つ
+        // 最も近い曲の後。
         let at = match cur {
             None => (order.len(), 2),
             Some(cur) => match place[cur] {
@@ -306,7 +306,7 @@ impl Queue {
             None if at.1 != 1 => at,
             None => (at.0, if Some(i) < cur { 0 } else { 2 }),
         };
-        // Stable: songs with one key keep the order they had.
+        // 安定ソート: 同じ key の曲は元の順序を保つ。
         let mut new: Vec<usize> = (0..self.tracks.len()).collect();
         new.sort_by_key(|&i| key(i));
         self.index = cur.and_then(|cur| new.iter().position(|&i| i == cur));
@@ -314,7 +314,7 @@ impl Queue {
         self.tracks = new.into_iter().map(|i| std::mem::take(&mut old[i])).collect();
     }
 
-    /// Play `t` after the current song: true when nothing was playing, so it starts now.
+    /// 現在の曲の後に `t` を再生する: 何も再生されていなければ true で、今すぐ開始する。
     pub fn play_next(&mut self, t: Track) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.tracks.len());
         self.note_added(&t.id);
@@ -326,7 +326,7 @@ impl Queue {
         true
     }
 
-    /// Add `t` at the end: true when nothing was playing, so it starts now.
+    /// 末尾に `t` を追加する: 何も再生されていなければ true で、今すぐ開始する。
     pub fn enqueue(&mut self, t: Track) -> bool {
         self.note_added(&t.id);
         self.tracks.push(t);
@@ -337,7 +337,7 @@ impl Queue {
         true
     }
 
-    /// Take song `i` out, unless it's the one playing: the queue before, for Undo.
+    /// 曲 `i` を取り除く。ただし再生中の曲は除く: 変更前の queue、Undo 用。
     pub fn remove(&mut self, i: usize) -> Option<Saved> {
         if i >= self.tracks.len() || Some(i) == self.index {
             return None;
@@ -350,9 +350,9 @@ impl Queue {
         Some(self.left(before))
     }
 
-    /// Everything but the song playing goes, the songs played before it too, and a
-    /// playlist still coming in stops joining: the queue before, for Undo. `None` when
-    /// there's nothing to take out.
+    /// 再生中の曲以外のすべてが取り除かれ、その前に再生された曲も含み、
+    /// まだ到着中の playlist は加わるのを止める: 変更前の queue、Undo 用。取り除くものが
+    /// なければ `None`。
     pub fn clear(&mut self) -> Option<Saved> {
         let keep = self.current().cloned();
         if self.tracks.len() <= usize::from(keep.is_some()) && self.fill.is_none() {
@@ -365,10 +365,10 @@ impl Queue {
         Some(self.left(before))
     }
 
-    /// The queue as it was before a change, if nothing has changed it since: `None`
-    /// (and nothing changes) otherwise. True when playback was waiting at the end for more
-    /// and now has a next song to go on to.
-    /// `playing_it`: what's playing is the playlist it was filling from.
+    /// 変更前の queue。ただしそれ以来何も変更されていない場合に限る: `None`
+    /// (何も変更しない) はそれ以外の場合。再生が末尾で続きを待っていて、
+    /// 今は次へ進む曲がある場合は true。
+    /// `playing_it`: 再生されているのは、補充元だった playlist である。
     pub fn restore(&mut self, s: Saved, playing_it: impl Fn(&str) -> bool) -> Option<bool> {
         if self.fingerprint() != s.left {
             return None;
@@ -390,9 +390,9 @@ impl Queue {
         Some(!self.at_end())
     }
 
-    /// [`Self::fill_from`], with `saved` (the queue before a change, for Undo) getting
-    /// the page too when it was filling from that load. Joining this queue then isn't a
-    /// change that keeps it from coming back.
+    /// [`Self::fill_from`] で、`saved` (変更前の queue、Undo 用) も、その読み込みから補充中だった場合は
+    /// その page を受け取る。その場合、この queue への参加は
+    /// 復元を妨げる変更にはならない。
     pub fn fill_saved(&mut self, saved: Option<&mut Saved>, id: &str, load: u64, tracks: Vec<Track>, more: bool, playing_it: bool) -> Option<Filled> {
         let Some(s) = saved.filter(|s| s.fill.as_ref().is_some_and(|f| f.id == id && f.load == load)) else {
             return self.fill_from(id, load, tracks, more, playing_it);
@@ -419,10 +419,10 @@ impl Queue {
         (self.tracks.iter().map(|t| t.id.clone()).collect(), self.index)
     }
 
-    /// Move song `from` to the gap `gap` between songs (0 is above the first), both counted
-    /// before the move, as YouTube Music's own queue does: a song already played can come
-    /// back after the one playing, and one to come can go before it. The song playing goes
-    /// on playing wherever it ends up. False when it wouldn't change anything.
+    /// 曲 `from` を曲の間の gap `gap` (0 は最初の曲の上) へ移動する。どちらも
+    /// 移動前に数え、YouTube Music 自身の queue と同様とする: 再生済みの曲が
+    /// 再生中の曲の後に戻ることも、来る予定の曲がその前に行くこともある。再生中の曲は
+    /// 最終的にどこにあっても再生され続ける。何も変わらなければ false。
     pub fn move_track(&mut self, from: usize, gap: usize) -> bool {
         if from >= self.tracks.len() || gap > self.tracks.len() || gap == from || gap == from + 1 {
             return false;
@@ -439,8 +439,8 @@ impl Queue {
         true
     }
 
-    /// Put `t`, dragged in from another list, at the gap `gap` between songs (0 is above the
-    /// first). The song playing goes on playing.
+    /// 別の list から drag された `t` を、曲の間の gap `gap` (0 は
+    /// 最初の曲の上) に置く。再生中の曲は再生され続ける。
     pub fn insert_at(&mut self, gap: usize, t: Track) {
         let gap = gap.min(self.tracks.len());
         self.note_added(&t.id);
@@ -452,9 +452,9 @@ impl Queue {
         }
     }
 
-    /// Smart shuffle: `tracks` (a radio's) mixed into what's still to come while shuffled,
-    /// one after every `MIX_EVERY` songs past the next one (it may be loading already),
-    /// without songs already queued. They go again with shuffle (see `drop_mixed`).
+    /// Smart shuffle: `tracks` (radio のもの) を shuffle 中にまだ来ていないものへ混ぜる。
+    /// 次の曲の後 (すでに読み込み中の場合がある) から `MIX_EVERY` 曲ごとに1曲、
+    /// すでに queue にある曲は除く。それらは shuffle とともに再び取り除かれる (`drop_mixed` を参照)。
     pub fn mix_in(&mut self, tracks: Vec<Track>) {
         let Some(i) = self.index.filter(|_| self.unshuffled.is_some()) else { return };
         let mut have: std::collections::HashSet<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
@@ -471,12 +471,12 @@ impl Queue {
         }
     }
 
-    /// Whether Smart shuffle mixed this song in.
+    /// Smart shuffle がこの曲を混ぜたかどうか。
     pub fn is_mixed(&self, id: &str) -> bool {
         self.mixed.contains(id)
     }
 
-    /// Smart shuffle's songs still to come go (shuffle went off, or Smart shuffle did).
+    /// まだ来ていない Smart shuffle の曲を取り除く (shuffle が off になった、または Smart shuffle が off になった場合)。
     pub fn drop_mixed(&mut self) {
         let Some(cur) = self.index else { return };
         let mixed = std::mem::take(&mut self.mixed);
@@ -487,8 +487,8 @@ impl Queue {
         });
     }
 
-    /// Radio songs for `seed` join the end, without the seed or songs already queued.
-    /// Returns whether the song playing was the last one.
+    /// `seed` 用の radio の曲が末尾に加わる。seed 自体とすでに queue にある曲は除く。
+    /// 再生中の曲が最後だったかどうかを返す。
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
         let have: std::collections::HashSet<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
         let was_at_end = self.at_end();
@@ -498,10 +498,10 @@ impl Queue {
         was_at_end
     }
 
-    /// The next page of the playlist the queue fills from (`id`, `load`) joins it; `more`:
-    /// pages still follow. `playing_it`: the queue still plays that playlist. `None` when
-    /// the page doesn't apply (though the last one still ends the fill); an empty last
-    /// page that does still says whether playback was waiting for it.
+    /// queue の補充元 playlist (`id`、`load`) の次の page が加わる; `more`:
+    /// まだ page が続く。`playing_it`: queue はまだその playlist を再生している。page が
+    /// 適用されなければ `None` (ただし最後の page は補充を終了する); 適用される空の最後の
+    /// page の場合は、再生がそれを待っていたかどうかを示す。
     pub fn fill_from(&mut self, id: &str, load: u64, tracks: Vec<Track>, more: bool, playing_it: bool) -> Option<Filled> {
         let fill = self.fill.as_mut().filter(|f| f.id == id && f.load == load)?;
         let ran_out = std::mem::take(&mut fill.ran_out);
@@ -512,8 +512,8 @@ impl Queue {
             return None;
         }
         let hide = self.hide_explicit;
-        // A song Smart shuffle mixed in is the playlist's own after all: its copy from here
-        // stays, and the mixed-in one, if still to come, goes.
+        // Smart shuffle で混ぜられた曲が、結局 playlist 自身の曲だった場合: ここからの copy が
+        // 残り、混ぜられた方は、まだ来ていない場合は取り除かれる。
         for t in tracks.iter().filter(|t| !(hide && t.explicit)) {
             if self.mixed.remove(&t.id) {
                 self.elsewhere.remove(&t.id);
@@ -529,7 +529,7 @@ impl Queue {
         }
         self.tracks.extend(tracks.into_iter().filter(|t| !(hide && t.explicit)));
         if self.unshuffled.is_some() {
-            // Mixed into what's still to come, past the next song (it may be loading already).
+            // まだ来ていないものへ混ぜる。次の曲より後 (すでに読み込み中の場合がある)。
             let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).min(self.tracks.len());
             let (done, rest) = self.tracks.split_at_mut(from);
             super::shuffle(rest, done);
@@ -537,14 +537,14 @@ impl Queue {
         Some(Filled { ran_out, was_at_end })
     }
 
-    /// Every song in the queue, in its order and each once: what Save queue puts in a
-    /// playlist. Play next and Add to queue can queue a song again, and it'd go in twice.
+    /// queue 内のすべての曲を、その順序で各1回ずつ: Save queue が playlist に入れるもの。
+    /// Play next と Add to queue は曲を再び queue に入れることができ、二重に入ってしまう。
     pub fn songs_once(&self) -> Vec<Track> {
         let mut seen = std::collections::HashSet::new();
         self.tracks.iter().filter(|t| seen.insert(t.id.as_str())).cloned().collect()
     }
 
-    /// The part of the queue a saved session keeps, and the current song's place in it.
+    /// 保存された session が保持する queue の部分と、その中での現在の曲の位置。
     pub fn saved(&self) -> Option<(&[Track], usize)> {
         let i = self.index?;
         let from = i.saturating_sub(SAVED_BEFORE);
@@ -552,21 +552,21 @@ impl Queue {
         Some((&self.tracks[from..to], i - from))
     }
 
-    /// Shuffled, the order to go back to of the songs a saved session keeps (`saved`).
+    /// shuffle されている場合、保存された session が保持する曲について元に戻すための順序 (`saved`)。
     pub fn saved_order(&self) -> Option<Vec<String>> {
         let (kept, _) = self.saved()?;
         let ids: std::collections::HashSet<&str> = kept.iter().map(|t| t.id.as_str()).collect();
         Some(self.unshuffled.as_ref()?.iter().filter(|id| ids.contains(id.as_str())).cloned().collect())
     }
 
-    /// Of the songs a saved session keeps, those Smart shuffle mixed in, so they're still
-    /// its after a restart: shuffle going off takes them out again.
+    /// 保存された session が保持する曲のうち、Smart shuffle で混ぜられたもの。これにより再起動後も
+    /// それらがその曲として残る: shuffle を off にすると再び取り除かれる。
     pub fn saved_mixed(&self) -> Vec<String> {
         let Some((kept, _)) = self.saved() else { return Vec::new() };
         kept.iter().filter(|t| self.mixed.contains(&t.id)).map(|t| t.id.clone()).collect()
     }
 
-    /// A restored session's Smart shuffle songs (`saved_mixed`), while it's still shuffled.
+    /// 復元された session の Smart shuffle の曲 (`saved_mixed`)。まだ shuffle されている間。
     pub fn restore_mixed(&mut self, ids: Vec<String>) {
         if self.shuffled() {
             self.mixed = ids.into_iter().filter(|id| self.tracks.iter().any(|t| t.id == *id)).collect();
@@ -592,7 +592,7 @@ mod tests {
             q.index = Some(i);
             assert_eq!(q.plays_elsewhere(), elsewhere, "{}", ids[i]);
         }
-        // Back to a song of its own, and a new queue forgets them.
+        // 自身の曲に戻り、新しい queue はそれらを忘れる。
         assert!(q.back() && q.back());
         assert!(!q.plays_elsewhere());
         q.replace(vec![track("radio")], 0, None);
@@ -603,13 +603,13 @@ mod tests {
     fn smart_shuffle_mixes_one_in_every_three_and_takes_them_out_with_shuffle() {
         let mut q = Queue::new(Repeat::Off);
         let songs: Vec<Track> = ["a", "b", "c", "d", "e", "f", "g", "h"].map(track).into();
-        // Not shuffled: nothing joins.
+        // shuffle されていない: 何も加わらない。
         q.replace(songs.clone(), 0, None);
         q.mix_in(vec![track("r1")]);
         assert_eq!(q.tracks.len(), 8);
         q.replace_shuffled(songs, None);
         let before: Vec<String> = q.tracks.iter().map(|t| t.id.clone()).collect();
-        // Songs already queued don't come again, and none goes past the end.
+        // すでに queue にある曲は再び来ず、どれも末尾を超えない。
         q.mix_in(vec![track("r1"), track(&before[3]), track("r1"), track("r2"), track("r3")]);
         let mixed: Vec<usize> = q.tracks.iter().enumerate().filter(|(_, t)| t.id.starts_with('r')).map(|(i, _)| i).collect();
         assert_eq!(mixed, [4, 8], "{:?}", ids(&q));
@@ -617,7 +617,7 @@ mod tests {
         assert!(q.advance() && q.advance());
         let playing = q.current().unwrap().id.clone();
         q.toggle_shuffle();
-        // Off: the ones still to come go, the song playing stays playing.
+        // Off: まだ来ていないものは取り除かれ、再生中の曲は再生され続ける。
         assert_eq!(q.current().unwrap().id, playing);
         assert!(!q.tracks.iter().any(|t| t.id.starts_with('r')), "{:?}", ids(&q));
         assert_eq!(q.tracks.len(), 8);
@@ -630,7 +630,7 @@ mod tests {
         q.replace_shuffled(songs, None);
         q.mix_in(vec![track("r1")]);
         assert!(q.tracks.iter().any(|t| t.id == "r1"));
-        // An album with that song in it, played in order: it's the album's own now.
+        // その曲を含む album を順序どおり再生する: 今は album 自身の曲である。
         q.replace(vec![track("x"), track("r1"), track("y")], 0, None);
         q.drop_mixed();
         assert_eq!(ids(&q), ["x", "r1", "y"]);
@@ -640,11 +640,11 @@ mod tests {
     fn shuffle_carries_over_to_a_song_picked_from_a_list() {
         let list: Vec<Track> = ["a", "b", "c", "d", "e", "f"].map(track).into();
         let mut q = Queue::new(Repeat::Off);
-        // Off: the list in its order, from the song picked.
+        // Off: list をその順序で、選ばれた曲から。
         assert!(q.replace_keeping_shuffle(list.clone(), 3, None));
         assert!(!q.shuffled());
         assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(3)));
-        // On: still on, the song picked first and the whole list behind it.
+        // On: on のまま、選ばれた曲が最初で、list 全体がその後ろに来る。
         q.toggle_shuffle();
         assert!(q.replace_keeping_shuffle(list.clone(), 3, None));
         assert!(q.shuffled());
@@ -652,10 +652,10 @@ mod tests {
         let mut all = ids(&q);
         all.sort();
         assert_eq!(all, ["a", "b", "c", "d", "e", "f"]);
-        // Turning it off puts the list back in order, going on from the song playing.
+        // off にすると list が順序に戻り、再生中の曲から続く。
         q.toggle_shuffle();
         assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(3)));
-        // A plain replace (a radio) still turns it off.
+        // 通常の replace (radio) ではやはり off になる。
         q.toggle_shuffle();
         q.replace(vec![track("r")], 0, None);
         assert!(!q.shuffled());
@@ -667,7 +667,7 @@ mod tests {
         let mut q = Queue::new(Repeat::Off);
         q.replace_shuffled(songs, filling("PL1", 1));
         q.mix_in(vec![track("p9")]);
-        // The playlist's next page has it: the mixed-in copy still to come goes.
+        // playlist の次の page にそれがある: まだ来ていない混ぜられた copy は取り除かれる。
         q.fill_from("PL1", 1, vec![track("p9"), track("i")], false, true);
         assert_eq!(q.tracks.iter().filter(|t| t.id == "p9").count(), 1, "{:?}", ids(&q));
         q.toggle_shuffle();
@@ -689,18 +689,18 @@ mod tests {
         let e = |id: &str| Track { explicit: true, ..track(id) };
         let mut q = Queue::new(Repeat::Off);
         q.hide_explicit = true;
-        // Started at an explicit song: the next clean one plays, or else the last.
+        // explicit な曲から開始: 次のそうでない曲が再生される。そうでなければ最後の曲。
         assert!(q.replace(vec![e("a"), track("b"), e("c"), track("d"), e("f")], 2, None));
         assert_eq!((ids(&q), q.current().unwrap().id.as_str()), (vec!["b", "d"], "d"));
         assert!(q.replace(vec![track("b"), e("c")], 1, None));
         assert_eq!(q.current().unwrap().id, "b");
         assert!(!q.replace(vec![e("c")], 0, None));
-        // Radio and a playlist's next pages leave them out too.
+        // Radio と playlist の次の page でもそれらは除外される。
         q.add_radio("b", vec![e("r1"), track("r2")]);
         q.fill = filling("PL1", 1);
         q.fill_from("PL1", 1, vec![e("p1"), track("p2")], false, true);
         assert_eq!(ids(&q), ["b", "r2", "p2"]);
-        // Turned on with some queued: all go but the one playing.
+        // いくつか queue にある状態で on にした: 再生中の曲以外はすべて取り除かれる。
         let mut q = queue(&["a", "b", "c", "d"], 2, Repeat::Off);
         for i in [0, 2, 3] {
             q.tracks[i].explicit = true;
@@ -710,7 +710,7 @@ mod tests {
         q.hide_explicit = true;
         q.drop_explicit();
         assert_eq!((ids(&q), q.index), (vec!["b", "c"], Some(1)));
-        // It goes once playback moves on, and Repeat All doesn't come back to it.
+        // 再生が進むと取り除かれ、Repeat All でもそれには戻らない。
         q.repeat = Repeat::All;
         assert!(q.advance());
         assert_eq!((ids(&q), q.index), (vec!["b"], Some(0)));
@@ -753,13 +753,13 @@ mod tests {
     #[test]
     fn songs_to_come_move_between_others() {
         let mut q = queue(&["a", "b", "c", "d", "e"], 1, Repeat::Off);
-        // Down: the gap above "e", counted before the move.
+        // 下へ: 移動前に数えた、「e」の上の gap。
         assert!(q.move_track(2, 4));
         assert_eq!(ids(&q), ["a", "b", "d", "c", "e"]);
-        // Up: right after the song playing.
+        // 上へ: 再生中の曲の直後。
         assert!(q.move_track(4, 2));
         assert_eq!(ids(&q), ["a", "b", "e", "d", "c"]);
-        // To the very end.
+        // 最後の末尾へ。
         assert!(q.move_track(2, 5));
         assert_eq!(ids(&q), ["a", "b", "d", "c", "e"]);
         assert_eq!(q.index, Some(1));
@@ -767,23 +767,23 @@ mod tests {
 
     #[test]
     fn songs_played_and_to_come_move_round_the_song_playing() {
-        // A song already played comes back right after the one playing.
+        // 再生済みの曲が再生中の曲の直後に戻る。
         let mut q = queue(&["a", "b", "c", "d"], 2, Repeat::Off);
         assert!(q.move_track(0, 3));
         assert_eq!(ids(&q), ["b", "c", "a", "d"]);
         assert_eq!(q.current().unwrap().id, "c");
-        // One to come goes before it, among those played.
+        // 来る予定の曲がその前に行き、再生済みの曲の間に入る。
         assert!(q.move_track(3, 0));
         assert_eq!(ids(&q), ["d", "b", "c", "a"]);
         assert_eq!(q.current().unwrap().id, "c");
-        // The song playing itself, down and back up: it goes on playing.
+        // 再生中の曲自体を下へ移動して戻す: 再生され続ける。
         assert!(q.move_track(2, 4));
         assert_eq!(ids(&q), ["d", "b", "a", "c"]);
         assert_eq!(q.current().unwrap().id, "c");
         assert!(q.move_track(3, 0));
         assert_eq!(ids(&q), ["c", "d", "b", "a"]);
         assert_eq!(q.index, Some(0));
-        // Where it already is, and out of range.
+        // すでにそこにある位置、および範囲外。
         let before = ids(&q).join("");
         assert!(!q.move_track(2, 2));
         assert!(!q.move_track(2, 3));
@@ -795,15 +795,15 @@ mod tests {
     #[test]
     fn a_song_dragged_in_goes_where_it_was_let_go() {
         let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
-        // Above the song playing, which goes on playing.
+        // 再生中の曲の上。再生中の曲は再生され続ける。
         q.insert_at(0, track("x"));
         assert_eq!(ids(&q), ["x", "a", "b", "c"]);
         assert_eq!(q.current().unwrap().id, "b");
-        // Right after it: it plays next.
+        // その直後: 次に再生される。
         q.insert_at(3, track("y"));
         assert_eq!(ids(&q), ["x", "a", "b", "y", "c"]);
         assert_eq!(q.upcoming().unwrap().id, "y");
-        // Past the end goes at the end.
+        // 末尾を超えた場合は末尾に置かれる。
         q.insert_at(99, track("z"));
         assert_eq!(ids(&q).last(), Some(&"z"));
         assert_eq!(q.current().unwrap().id, "b");
@@ -822,20 +822,20 @@ mod tests {
         let mut q = queue(&["a", "b"], 0, Repeat::Off);
         assert!(q.advance());
         assert_eq!(q.index, Some(1));
-        // At the end: stays there, unless repeating all.
+        // 末尾: そこに留まる。ただしすべてを repeat する場合を除く。
         assert!(!q.advance());
         assert_eq!(q.index, Some(1));
         q.repeat = Repeat::All;
         assert!(q.advance());
         assert_eq!(q.index, Some(0));
-        // Next moves on even when repeating one song (the song's own end replays it).
+        // 1曲を repeat している場合でも Next は進む (曲自体の終わりはそれを replay する)。
         q.repeat = Repeat::One;
         assert!(q.advance());
         assert_eq!(q.index, Some(1));
         assert!(q.back());
         assert!(!q.back());
         assert_eq!(q.index, Some(0));
-        // Nothing queued: nothing to do.
+        // queue に何もない: 何もしない。
         assert!(!Queue::new(Repeat::All).advance());
     }
 
@@ -858,7 +858,7 @@ mod tests {
         assert!(!q.replace(vec![], 0, None));
         assert_eq!(ids(&q), ["a"]);
         assert_eq!(q.fill.as_ref().unwrap().id, "PL1");
-        // A start past the end plays the last song.
+        // 末尾を超えた開始位置では最後の曲が再生される。
         assert!(q.replace(vec![track("x"), track("y")], 9, None));
         assert_eq!(q.current().unwrap().id, "y");
     }
@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn songs_added_by_hand() {
         let mut q = Queue::new(Repeat::Off);
-        // Into an empty queue: it starts.
+        // 空の queue へ: 開始する。
         assert!(q.enqueue(track("a")));
         assert_eq!(q.index, Some(0));
         assert!(!q.enqueue(track("c")));
@@ -876,7 +876,7 @@ mod tests {
         assert!(empty.play_next(track("x")));
         assert_eq!(empty.current().unwrap().id, "x");
 
-        // Taking one out keeps the song playing where it is; the one playing stays.
+        // 1曲を取り除いても再生中の曲はその位置に留まる; 再生中の曲自体は残る。
         q.index = Some(2);
         assert!(q.remove(0).is_some());
         assert_eq!(ids(&q), ["b", "c"]);
@@ -888,14 +888,14 @@ mod tests {
 
     #[test]
     fn undoing_a_removal_brings_back_the_queue_as_it_was() {
-        // A song played before the current one: the current one moves up a place.
+        // 現在の曲より前に再生された曲: 現在の曲が1つ上に移動する。
         let mut q = queue(&["a", "b", "c", "d"], 2, Repeat::Off);
         q.enqueue(track("e"));
         let saved = q.remove(0).unwrap();
         assert_eq!((ids(&q), q.index), (vec!["b", "c", "d", "e"], Some(1)));
         assert!(q.restore(saved, |_| true).is_some());
         assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e"], Some(2)));
-        // "e" still counts as added, not as what the queue was started from.
+        // "e" は依然として追加されたものとして数えられ、queue の開始元ではない。
         q.index = Some(4);
         assert!(q.plays_elsewhere());
     }
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d"], Some(1)));
         let fill = q.fill.as_ref().unwrap();
         assert_eq!((fill.id.as_str(), fill.load), ("PL1", 7));
-        // With nothing playing, all of it goes.
+        // 何も再生されていない場合、そのすべてが取り除かれる。
         q.index = None;
         q.clear().unwrap();
         assert!(q.tracks.is_empty() && q.index.is_none());
@@ -920,7 +920,7 @@ mod tests {
 
     #[test]
     fn pages_that_come_in_while_an_undo_waits_join_the_queue_it_brings_back() {
-        // Cleared: the page goes nowhere now, and joins the queue back from Undo.
+        // clear された: page は今はどこにも行かず、Undo で戻る queue に加わる。
         let mut q = queue(&["a", "b"], 0, Repeat::Off);
         q.fill = filling("PL1", 7);
         let mut saved = q.clear().unwrap();
@@ -929,7 +929,7 @@ mod tests {
         assert!(q.restore(saved, |_| true).is_some());
         assert_eq!(ids(&q), ["a", "b", "c"]);
         assert!(q.fill.is_some(), "more is to come");
-        // Taken out of: the page joins now, and isn't a change that stops the Undo.
+        // 取り除かれた状態から: page は今加わり、Undo を妨げる変更にはならない。
         let mut saved = q.remove(1).unwrap();
         q.fill_saved(Some(&mut saved), "PL1", 7, vec![track("d")], false, true).unwrap();
         assert_eq!(ids(&q), ["a", "c", "d"]);
@@ -940,15 +940,15 @@ mod tests {
 
     #[test]
     fn playback_waiting_at_the_end_still_waits_or_goes_on_after_an_undo() {
-        // The song after it taken out, then playback reached the end and waits: Undo brings
-        // that song back to go on to.
+        // その後の曲が取り除かれ、その後再生が末尾に達して待つ: Undo で
+        // その曲が戻り、次へ進める。
         let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
         q.fill = filling("PL1", 7);
         let saved = q.remove(2).unwrap();
         assert!(!q.advance());
         assert_eq!(q.restore(saved, |_| true), Some(true));
         assert_eq!(ids(&q), ["a", "b", "c"]);
-        // An earlier song taken out: still at the end, so it waits on for the next page.
+        // 前の曲が取り除かれた: 依然として末尾にあるため、次の page を待ち続ける。
         let mut q = queue(&["a", "b", "c"], 2, Repeat::Off);
         q.fill = filling("PL1", 7);
         let saved = q.remove(0).unwrap();
@@ -966,7 +966,7 @@ mod tests {
         q.toggle_shuffle();
         let shuffled = ids(&q).iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let saved = q.clear().unwrap();
-        // Off and on again with only the song playing left: the same songs, still undoable.
+        // 再生中の曲だけが残った状態で off にして再び on にする: 同じ曲群で、依然として Undo 可能。
         q.toggle_shuffle();
         q.toggle_shuffle();
         assert!(q.restore(saved, |_| true).is_some());
@@ -983,7 +983,7 @@ mod tests {
         q.enqueue(track("x"));
         assert!(q.restore(saved, |_| true).is_none());
         assert_eq!(ids(&q), ["a", "b", "x"]);
-        // Playback moving on counts too: the song playing would be another.
+        // 再生が進むことも数えられる: 再生中の曲が別の曲になるため。
         let saved = q.clear().unwrap();
         q.enqueue(track("y"));
         q.advance();
@@ -1007,12 +1007,12 @@ mod tests {
         assert_eq!(q.keep_current().unwrap().id, "b");
         assert_eq!((ids(&q), q.index), (vec!["b"], Some(0)));
         assert!(q.fill.is_none() && !q.shuffled());
-        // Its radio follows it, and a later one adds only what's new.
+        // その radio がそれに続き、後の radio は新しいものだけを追加する。
         assert!(q.add_radio("b", vec![track("b"), track("x"), track("y")]));
         assert_eq!(ids(&q), ["b", "x", "y"]);
         assert_eq!(q.current().unwrap().id, "b");
 
-        // An explicit song left to finish once those were hidden stays too.
+        // explicit な曲が非表示にされたときに終わらせるために残された場合も残る。
         let mut q = queue(&["a", "e"], 1, Repeat::Off);
         q.tracks[1].explicit = true;
         q.hide_explicit = true;
@@ -1025,14 +1025,14 @@ mod tests {
     fn a_playlist_still_coming_in_fills_the_queue() {
         let mut q = Queue::new(Repeat::Off);
         q.replace(vec![track("a"), track("b")], 0, filling("PL1", 3));
-        // Another playlist's page, or another load's, doesn't join.
+        // 別の playlist の page、または別の読み込みの page は加わらない。
         assert!(q.fill_from("PL2", 3, vec![track("x")], true, true).is_none());
         assert!(q.fill_from("PL1", 2, vec![track("x")], true, true).is_none());
         let f = q.fill_from("PL1", 3, vec![track("c")], true, true).unwrap();
         assert!(!f.ran_out && !f.was_at_end);
         assert_eq!(ids(&q), ["a", "b", "c"]);
 
-        // Playback reached the end before the next page: it waits, then carries on.
+        // 次の page の前に再生が末尾に達した: 待機し、その後再開する。
         q.index = Some(2);
         assert!(!q.advance());
         assert!(q.fill.as_ref().unwrap().ran_out);
@@ -1047,10 +1047,10 @@ mod tests {
     fn waiting_for_a_playlist_comes_before_repeating_it() {
         let mut q = Queue::new(Repeat::All);
         q.replace(vec![track("a"), track("b")], 1, filling("PL1", 1));
-        // At the end of what came: it waits rather than starting over.
+        // 到着したものの末尾: 最初からやり直すのではなく待つ。
         assert!(!q.advance());
         assert_eq!(q.index, Some(1));
-        // The load ends with nothing more: playback goes on, and now starts over.
+        // 続きなしで読み込みが終わる: 再生が続き、今は最初からやり直す。
         let f = q.fill_from("PL1", 1, vec![], false, true).unwrap();
         assert!(f.ran_out && f.was_at_end);
         assert!(q.fill.is_none());
@@ -1062,13 +1062,13 @@ mod tests {
     fn filling_stops_when_something_else_plays() {
         let mut q = Queue::new(Repeat::Off);
         q.replace(vec![track("a")], 0, filling("PL1", 1));
-        // The queue plays something else now: the page doesn't join, and the last one ends the fill.
+        // queue が今は別のものを再生している: page は加わらず、最後のものが補充を終わらせる。
         assert!(q.fill_from("PL1", 1, vec![track("b")], true, false).is_none());
         assert!(q.fill.is_some());
         assert!(q.fill_from("PL1", 1, vec![track("c")], false, false).is_none());
         assert!(q.fill.is_none());
         assert_eq!(ids(&q), ["a"]);
-        // A song starting means it no longer waits.
+        // 曲が開始することは、もう待たないことを意味する。
         q.replace(vec![track("a")], 0, filling("PL1", 2));
         q.advance();
         q.started();
@@ -1086,15 +1086,15 @@ mod tests {
         let mut q = queue(&refs, 5, Repeat::Off);
         q.toggle_shuffle();
         assert!(q.shuffled());
-        // The song playing first, then all the others, those played too.
+        // 再生中の曲が最初、次に他のすべての曲。再生済みのものも含む。
         assert_eq!((ids(&q)[0], q.index), ("5", Some(0)));
         let mut rest: Vec<&str> = ids(&q)[1..].to_vec();
         let others: Vec<&str> = refs.iter().copied().filter(|&s| s != "5").collect();
-        // 39 songs coming back in their order by chance is too unlikely to happen.
+        // 39曲が偶然に元の順序で戻ることは、起こる可能性が低すぎる。
         assert_ne!(rest, others);
         rest.sort_by_key(|s| s.parse::<u32>().unwrap());
         assert_eq!(rest, others);
-        // A few shuffled songs later, off goes on from the song playing in its own place.
+        // shuffle された曲を数曲進めた後、off は再生中の曲自身の位置から続く。
         q.advance();
         q.advance();
         let playing = q.current().unwrap().id.clone();
@@ -1102,17 +1102,17 @@ mod tests {
         assert!(!q.shuffled());
         assert_eq!(ids(&q), refs);
         assert_eq!(q.current().unwrap().id, playing);
-        // With nothing playing, all of it shuffles and comes back.
+        // 何も再生されていない場合、すべてが shuffle され、元に戻る。
         q.index = None;
         q.toggle_shuffle();
         assert_ne!(ids(&q), refs);
         q.toggle_shuffle();
         assert_eq!((ids(&q), q.index), (refs.clone(), None));
-        // An empty queue has nothing to shuffle.
+        // 空の queue には shuffle するものがない。
         let mut empty = Queue::new(Repeat::Off);
         empty.toggle_shuffle();
         assert!(!empty.shuffled());
-        // A new queue starts with it off.
+        // 新しい queue は off で始まる。
         q.toggle_shuffle();
         q.replace(vec![track("a")], 0, None);
         assert!(!q.shuffled());
@@ -1122,7 +1122,7 @@ mod tests {
     fn songs_added_while_shuffled_stay_beside_the_song_playing() {
         let mut q = queue(&["a", "b", "c", "d", "e"], 0, Repeat::Off);
         q.toggle_shuffle();
-        // "x" played between two of the shuffled songs, "y" is up next, "z" last.
+        // "x" は shuffle された2曲の間で再生され、"y" が次、"z" が最後。
         let at = q.index.unwrap() + 1;
         q.tracks.insert(at, track("x"));
         q.advance();
@@ -1138,7 +1138,7 @@ mod tests {
         assert_eq!(order[i + 1..i + 3], ["y", "z"]);
         let theirs: Vec<&str> = order.iter().copied().filter(|s| !["x", "y", "z"].contains(s)).collect();
         assert_eq!(theirs, ["a", "b", "c", "d", "e"]);
-        // A song that joined, playing: after the nearest one before it that didn't.
+        // 加わった曲が再生中: 前方でそうでなかった最も近い曲の後。
         let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
         q.toggle_shuffle();
         let before = q.tracks[2].id.clone();
@@ -1159,7 +1159,7 @@ mod tests {
         assert!(q.replace_shuffled(refs[..10].iter().map(|s| track(s)).collect(), filling("PL1", 1)));
         q.advance();
         q.advance();
-        // The song after the current one stays: it may be loading already.
+        // 現在の曲の次の曲は留まる: すでに読み込み中の場合がある。
         let first: Vec<String> = ids(&q)[..4].iter().map(|s| s.to_string()).collect();
         let more: Vec<Track> = (10..40).map(|i| track(&i.to_string())).collect();
         q.fill_from("PL1", 1, more, true, true).unwrap();
@@ -1170,7 +1170,7 @@ mod tests {
         assert_eq!(all, refs);
         q.toggle_shuffle();
         assert_eq!(ids(&q), refs);
-        // Pages after it's off join in order.
+        // off になった後の page は順序どおり加わる。
         q.fill_from("PL1", 1, vec![track("40")], false, true).unwrap();
         assert_eq!(ids(&q).last(), Some(&"40"));
     }
@@ -1197,7 +1197,7 @@ mod tests {
         q.toggle_shuffle();
         let (saved, i) = q.saved().unwrap();
         let order = q.saved_order().unwrap();
-        // Only the songs it keeps, in the order they had.
+        // 保持する曲のみを、元の順序で。
         let mut kept: Vec<&str> = saved.iter().map(|t| t.id.as_str()).collect();
         kept.sort_by_key(|s| s.parse::<u32>().unwrap());
         assert_eq!(order, kept);
@@ -1224,7 +1224,7 @@ mod tests {
         back.adopt(saved.to_vec(), i, order);
         back.restore_mixed(mixed);
         assert!(back.is_mixed("r1"));
-        // Shuffle off: they go, rather than all landing after the song playing.
+        // Shuffle off: 再生中の曲の後にすべてが来るのではなく、それらは取り除かれる。
         back.toggle_shuffle();
         assert!(!back.tracks.iter().any(|t| t.id.starts_with('r')), "{:?}", ids(&back));
         assert_eq!(back.tracks.len(), 8);

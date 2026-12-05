@@ -1,6 +1,6 @@
-//! Find in a song list: the box above a list, narrowing it to the songs that match, and
-//! the order it's sorted in. Rows keep their numbers in the whole list, for selecting and
-//! removing. Explicit songs, when hidden, are left out here too.
+//! リスト内の検索: リストの上にあるボックスで、一致する曲だけに絞り込み、
+//! 並び替えの順序も扱います。行はリスト全体での番号を保持し、選択や
+//! 削除に使われます。非表示に設定された explicit な曲もここで除外されます。
 
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
@@ -13,45 +13,45 @@ use super::{LibTab, Page};
 use crate::model::{Card, Track};
 use crate::theme::{self, icon};
 
-/// Lists shorter than this are easy enough to look through: no box.
+/// これより短いリストは見渡すのが容易なため、ボックスは出しません。
 const MIN_SONGS: usize = 12;
 pub const BOX_W: f32 = 260.0;
 const BOX_H: f32 = 38.0;
-/// How many lists' sorts are remembered; the ones sorted longest ago are forgotten first.
+/// 並び替えを記憶するリストの数です。最も昔に並び替えたものから忘れられます。
 const KEEP_SORTS: usize = 100;
 
-/// The order a list is shown in. `Default` is the list's own: a playlist's, or most
-/// recent first in History, Liked songs, Downloads and the Library grids.
+/// リストの表示順序です。`Default` はリスト自体の順序で、プレイリストのもの、または
+/// History、Liked songs、Downloads、Library のグリッドでは新しい順です。
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Sort {
     #[default]
     Default,
-    /// A to Z.
+    /// A から Z の順です。
     Title,
-    /// Z to A (the Library grids).
+    /// Z から A の順です (Library のグリッド)。
     TitleDesc,
     Artist,
     Album,
-    /// Shortest first.
+    /// 短い順です。
     Duration,
-    /// The list's own order turned around: oldest first, where it comes newest first.
+    /// リスト自体の順序を逆にしたもので、新しい順の場所では古い順になります。
     Reversed,
 }
 
-/// What's being looked for, in one list at a time: another list starts empty. Sorts
-/// are each list's own, and remembered.
+/// 探している内容で、一度に1つのリストだけが対象です: 別のリストは空から始まります。並び替えは
+/// 各リストごとのもので、記憶されます。
 #[derive(Default)]
 pub struct ListFind {
     page: Option<Page>,
     query: String,
     pub hide_explicit: bool,
-    /// Each list's sort but the default, by [`list_id`]; the most recently sorted first.
+    /// デフォルト以外の各リストの並び替えで、[`list_id`] ごとです。最近並び替えたものが先頭です。
     pub sorts: Vec<(String, Sort)>,
-    /// A list whose sort waits until all of it is in.
+    /// すべてが揃うまで並び替えを保留するリストです。
     held: Option<Page>,
-    /// The last answer: looking through thousands of songs every frame shows.
+    /// 前回の答えです: 数千曲を毎 frame 探すと表示に影響します。
     memo: RefCell<Option<Memo>>,
-    /// The Library grid's last order, the same way: its sort, its cards and their order.
+    /// Library グリッドの前回の順序も同様です: その並び替え、そのカードとその順序です。
     card_memo: RefCell<Option<(Sort, ListKey, Vec<usize>)>>,
 }
 
@@ -63,8 +63,8 @@ struct Memo {
     rows: Vec<usize>,
 }
 
-/// Which songs, in which order: where they're kept, how many, and their ids (a row moved
-/// in place keeps the first two, and rows go by number).
+/// どの曲を、どの順序で: 保管場所、その数、その id です (その場で移動した行は
+/// 最初の2つを保持し、行は番号で識別されます)。
 type ListKey = (usize, usize, u64);
 
 fn list_key(tracks: &[Track]) -> ListKey {
@@ -76,8 +76,8 @@ fn list_key(tracks: &[Track]) -> ListKey {
 }
 
 impl ListFind {
-    /// The rows of `tracks` to show on `page`, in the order shown; `None` when it's
-    /// neither narrowed nor sorted.
+    /// `page` に表示する `tracks` の行を、表示順で返します。絞り込みも並び替えも
+    /// されていない場合は `None` です。
     pub fn rows(&self, page: &Page, tracks: &[Track]) -> Option<Vec<usize>> {
         let asked = if self.page.as_ref() == Some(page) { self.query.as_str() } else { "" };
         let sort = self.sort(page);
@@ -97,8 +97,8 @@ impl ListFind {
         Some(rows)
     }
 
-    /// All of `tracks` in the order `page` sorts them, for its Play button; `None` when
-    /// it isn't sorted.
+    /// `page` が並び替える順序での `tracks` すべてで、その Play ボタン用です。並び替え
+    /// されていない場合は `None` です。
     pub fn sorted(&self, page: &Page, tracks: &[Track]) -> Option<Vec<usize>> {
         let sort = self.sort(page);
         (sort != Sort::Default).then(|| {
@@ -108,17 +108,17 @@ impl ListFind {
         })
     }
 
-    /// Something is looked for in `page`'s list.
+    /// `page` のリストで何かが探されているかどうかです。
     pub fn searching(&self, page: &Page) -> bool {
         self.page.as_ref() == Some(page) && !self.query.trim().is_empty()
     }
 
-    /// `page`'s list is shown in another order than its own.
+    /// `page` のリストが自前の順序とは別の順序で表示されているかどうかです。
     pub fn reordered(&self, page: &Page) -> bool {
         self.sort(page) != Sort::Default
     }
 
-    /// How `page`'s list is sorted.
+    /// `page` のリストがどのように並び替えられているかです。
     pub fn sort(&self, page: &Page) -> Sort {
         if self.held.as_ref() == Some(page) {
             return Sort::Default;
@@ -126,7 +126,7 @@ impl ListFind {
         list_id(page).and_then(|id| self.sorts.iter().find(|(k, _)| *k == id)).map_or(Sort::Default, |(_, s)| *s)
     }
 
-    /// Sort `page`'s list, remembered for next time.
+    /// `page` のリストを並び替え、次回のために記憶します。
     pub fn set_sort(&mut self, page: &Page, sort: Sort) {
         let Some(id) = list_id(page) else { return };
         self.sorts.retain(|(k, _)| *k != id);
@@ -136,8 +136,8 @@ impl ListFind {
         }
     }
 
-    /// `held`: `page`'s list is still coming in, so it keeps its own order for now (and
-    /// plays as it arrives).
+    /// `held`: `page` のリストはまだ取得中なため、当面は自前の順序を保持します (そして
+    /// 到着した順に再生されます)。
     pub fn hold(&mut self, page: &Page, held: bool) {
         if held {
             self.held = Some(page.clone());
@@ -146,12 +146,12 @@ impl ListFind {
         }
     }
 
-    /// `page`'s list is held in its own order for now.
+    /// `page` のリストが当面自前の順序で保持されているかどうかです。
     pub fn holding(&self, page: &Page) -> bool {
         self.held.as_ref() == Some(page)
     }
 
-    /// The Library grid on `page` in its sorted order, as indices into `cards`.
+    /// `page` の Library グリッドを並び替えた順序で、`cards` へのインデックスとして返します。
     pub fn cards(&self, page: &Page, cards: &[Card]) -> Vec<usize> {
         let mut rows: Vec<usize> = (0..cards.len()).collect();
         let sort = self.sort(page);
@@ -175,8 +175,8 @@ impl ListFind {
         rows
     }
 
-    /// The box, for a list of `tracks`, with how many match inside it: true when what's
-    /// looked for changed.
+    /// `tracks` のリスト用のボックスで、中に一致件数を含みます: 探している内容が
+    /// 変わった場合は true です。
     pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
         let total = tracks.iter().filter(|t| !(self.hide_explicit && t.explicit)).count();
         if self.page.as_ref() != Some(page) {
@@ -201,7 +201,7 @@ impl ListFind {
             let at = pos2(end - g.size().x, rect.center().y - g.size().y / 2.0);
             ui.painter().galley(at, g, theme::text_faint());
         }
-        // In a child, so what comes after the box (the Sort button) isn't drawn over it.
+        // 子要素の中に置くことで、ボックスの後に来るもの (Sort ボタン) がその上に描かれません。
         let edit = ui.new_child(egui::UiBuilder::new().id_salt("find-field").max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center))).add(
             egui::TextEdit::singleline(&mut self.query)
                 .hint_text(egui::RichText::new(crate::tr!("ui-find-list")).color(theme::text_faint()))
@@ -232,8 +232,8 @@ impl ListFind {
     }
 }
 
-/// Where a list's sort is remembered: a playlist by its id (Liked Music is "LM"), a
-/// Library tab by its name. Albums keep their track order and aren't sorted.
+/// リストの並び替えを記憶する場所です: プレイリストはその id で (Liked Music は "LM")、
+/// Library タブはその名前で識別します。アルバムはトラック順を保持し、並び替えされません。
 fn list_id(page: &Page) -> Option<String> {
     let tab = match page {
         Page::Playlist(id) => return Some(id.clone()),
@@ -250,8 +250,8 @@ fn list_id(page: &Page) -> Option<String> {
     Some(tab.to_owned())
 }
 
-/// Put `rows` of `tracks` in `sort`'s order. Each song's key is made once, and songs
-/// alike keep the list's own order. Songs without an artist, album or length go last.
+/// `tracks` の `rows` を `sort` の順序に並べます。各曲のキーは一度だけ作られ、同等の曲は
+/// リスト自体の順序を保持します。アーティスト、アルバム、長さがない曲は最後になります。
 fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
     match sort {
         Sort::Default => {}
@@ -270,15 +270,15 @@ fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
     }
 }
 
-/// Lowercase without accents, so "Été" sorts among the e's.
+/// アクセントを取り除いた小文字で、"Été" が e の仲間に並びます。
 fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     use unicode_normalization::char::is_combining_mark;
     s.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
 
-/// The rows a Shift-click picks: from `from` to `to` in the order on screen (`shown`, or
-/// the whole list when that's `None`). Just `to` when `from` isn't on show.
+/// Shift クリックで選択される行です: 画面上の順序 (`shown`、それが `None` の場合は
+/// リスト全体) で `from` から `to` までです。`from` が表示されていない場合は `to` だけです。
 pub fn run(shown: Option<&[usize]>, from: usize, to: usize) -> Vec<usize> {
     let Some(s) = shown else { return (from.min(to)..=from.max(to)).collect() };
     match (s.iter().position(|&r| r == from), s.iter().position(|&r| r == to)) {
@@ -287,14 +287,14 @@ pub fn run(shown: Option<&[usize]>, from: usize, to: usize) -> Vec<usize> {
     }
 }
 
-/// Whether every word of `query` is somewhere in `text`, case and accents aside. An empty
-/// query matches everything.
+/// `query` のすべての単語が `text` のどこかにあるかどうかで、大文字小文字とアクセントは問いません。空の
+/// クエリはすべてに一致します。
 pub(super) fn has_words(text: &str, query: &str) -> bool {
     let text = fold(text);
     fold(query).split_whitespace().all(|w| text.contains(w))
 }
 
-/// Every word (folded) is somewhere in the song's title, artists or album, accents aside.
+/// すべての単語 (折りたたみ済み) が曲のタイトル、アーティスト、アルバムのどこかにあるかどうかで、アクセントは問いません。
 fn matches(t: &Track, words: &[&str]) -> bool {
     let title = fold(&t.title);
     let artists: Vec<String> = t.artists.iter().map(|a| fold(&a.name)).collect();
@@ -307,7 +307,7 @@ mod tests {
     use super::{KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run};
     use crate::model::{Card, Link, Target};
 
-    /// The playlist picker's search: each word anywhere in the name, case and accents aside.
+    /// プレイリスト選択画面の検索です: 各単語が名前のどこかにあり、大文字小文字とアクセントは問いません。
     #[test]
     fn a_playlist_is_found_by_any_of_its_words() {
         assert!(has_words("Chill Évening Mix", ""));
@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(f.rows(&page, &tracks), Some(vec![0, 1, 3]));
         f.query = "daft".into();
         assert_eq!(f.rows(&page, &tracks), Some(vec![0]));
-        // Another list's search doesn't apply, but hiding still does.
+        // 別のリストの検索は適用されませんが、非表示は適用されます。
         assert_eq!(f.rows(&Page::Playlist("b".into()), &tracks), Some(vec![0, 1, 3]));
         assert_eq!(f.rows(&page, &songs()[..2]), Some(vec![0]));
     }
@@ -391,18 +391,18 @@ mod tests {
         for (t, secs) in tracks.iter_mut().zip([300, 200, 320, 180]) {
             t.duration = Some(secs);
         }
-        // Accents don't count: "ÉTÉ" is among the e's, before "Levitating".
+        // アクセントは数えません: "ÉTÉ" は e の仲間で、"Levitating" より前です。
         assert_eq!(sorted(Sort::Title, "", &tracks), Some(vec![0, 3, 1, 2]));
         assert_eq!(sorted(Sort::TitleDesc, "", &tracks), Some(vec![2, 1, 3, 0]));
-        // One artist's songs by title.
+        // 1人のアーティストの曲をタイトル順にします。
         assert_eq!(sorted(Sort::Artist, "", &tracks), Some(vec![3, 0, 2, 1]));
         assert_eq!(sorted(Sort::Album, "", &tracks), Some(vec![3, 2, 1, 0]));
         assert_eq!(sorted(Sort::Duration, "", &tracks), Some(vec![3, 1, 0, 2]));
         assert_eq!(sorted(Sort::Default, "", &tracks), None);
         assert_eq!(sorted(Sort::Reversed, "", &tracks), Some(vec![3, 2, 1, 0]));
-        // Found songs turn around too.
+        // 見つかった曲も逆順になります。
         assert_eq!(sorted(Sort::Reversed, "daft", &tracks), Some(vec![2, 0]));
-        // Nor in what's looked for.
+        // 探している内容の中でも同様です。
         assert_eq!(sorted(Sort::Default, "ete", &tracks), Some(vec![3]));
     }
 
@@ -428,10 +428,10 @@ mod tests {
         f.set_sort(&a, Sort::Title);
         f.set_sort(&b, Sort::Duration);
         assert_eq!((f.sort(&a), f.sort(&b)), (Sort::Title, Sort::Duration));
-        // Albums keep their track order.
+        // アルバムはトラック順を保持します。
         f.set_sort(&Page::Album("c".into()), Sort::Title);
         assert_eq!(f.sort(&Page::Album("c".into())), Sort::Default);
-        // Back to the default is forgotten, and only so many are remembered.
+        // デフォルトに戻すと忘れられ、記憶されるのはこの数までです。
         f.set_sort(&a, Sort::Default);
         assert_eq!(f.sorts.len(), 1);
         for i in 0..KEEP_SORTS {
@@ -464,13 +464,13 @@ mod tests {
 
     #[test]
     fn a_shift_click_picks_the_rows_between_on_screen() {
-        // In the list's own order: the numbers between.
+        // リスト自体の順序では、その間の番号です。
         assert_eq!(run(None, 4, 1), vec![1, 2, 3, 4]);
-        // Sorted: the rows between as they're shown, not the numbers between.
+        // 並び替え時: 間の番号ではなく、表示されているとおりの間の行です。
         let shown = [5, 0, 3, 1, 4];
         assert_eq!(run(Some(&shown), 0, 4), vec![0, 3, 1, 4]);
         assert_eq!(run(Some(&shown), 1, 5), vec![5, 0, 3, 1]);
-        // From a row no longer on show: just the one clicked.
+        // 表示されなくなった行からは、クリックした1つだけです。
         assert_eq!(run(Some(&shown), 2, 3), vec![3]);
     }
 
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(f.cards(&page, &cards), vec![2, 0, 1]);
         f.set_sort(&page, Sort::TitleDesc);
         assert_eq!(f.cards(&page, &cards), vec![1, 0, 2]);
-        // A renamed playlist isn't left in its old place.
+        // 名前を変更したプレイリストが古い場所に残ることはありません。
         cards[1].title = "Aardvark".into();
         assert_eq!(f.cards(&page, &cards), vec![0, 2, 1]);
     }

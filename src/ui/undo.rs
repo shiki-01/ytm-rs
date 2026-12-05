@@ -1,8 +1,8 @@
-//! Undo for what has no button to take it back: songs out of the queue, the queue
-//! cleared, songs out of your playlist, a like taken away, a playlist deleted. The toast
-//! saying so has the Undo (Ctrl+Z too, while it shows). YouTube Music is only told once
-//! the toast goes, the next one comes or the app closes: until then it's all here, and
-//! Undo just puts it back as it was.
+//! 戻す button がない操作のための Undo。queue からの曲の削除、queue
+//! のクリア、playlist からの曲の削除、like の取り消し、playlist の削除が対象である。これらを知らせる toast
+//! には Undo があり (表示中は Ctrl+Z も有効)、YouTube Music へは toast が消えるか、次の toast が出るか、app が閉じる
+//! ときに初めて伝えられる。それまではすべてここに保持され、
+//! Undo は元の状態に戻すだけである。
 
 use crate::backend::{Req, UnlikeVersions};
 use crate::model::{Card, Target, Track};
@@ -12,16 +12,16 @@ use super::{App, LibTab, Page, queue};
 
 pub enum Undo {
     Queue(queue::Saved),
-    /// The exact uploads being unrated, their prior liked state and rows, and the request.
+    /// 評価を取り消す対象の正確な uploads、それ以前の liked 状態と rows、request。
     Unlike { targets: Vec<String>, liked: Vec<String>, was: Unliked, send: Box<Req> },
-    /// Rows taken out of a playlist.
+    /// playlist から取り除かれた rows。
     Removal { id: String, rows: Vec<Taken> },
-    /// A playlist deleted, and its card with its place in the library.
+    /// 削除された playlist と、library 内の位置を含むその card。
     Delete { id: String, card: Option<(usize, Card)> },
 }
 
 impl Undo {
-    /// What tells YouTube Music, now that it stands.
+    /// 確定した時点で YouTube Music へ伝える内容。
     fn into_req(self) -> Option<Req> {
         match self {
             Undo::Queue(_) => None,
@@ -32,7 +32,7 @@ impl Undo {
     }
 }
 
-/// Rows taken out, as YouTube Music is told of them.
+/// 取り除かれた rows を、YouTube Music へ伝える形式にしたもの。
 fn items(rows: &[Taken]) -> Vec<(String, String)> {
     rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
 }
@@ -53,19 +53,19 @@ impl App {
         undo.into_req()
     }
 
-    /// The toast's Undo is gone (or about to be): what it could take back stands, and
-    /// YouTube Music is told.
+    /// toast の Undo が消えた (または消えようとしている)。取り消せた内容は確定し、
+    /// YouTube Music へ伝えられる。
     pub(super) fn settle(&mut self) {
         let Some(req) = self.take_undo_request() else { return };
-        // Hidden through loads until YouTube Music lists them gone: it's only told now.
+        // YouTube Music が削除済みとして一覧表示するまでは load の間も隠す。今初めて伝えるためである。
         if let Req::RemoveFromPlaylist { playlist_id, items } = &req {
             self.lists.edits.remove(playlist_id, items);
         }
         self.backend.request(req);
     }
 
-    /// The same, waited for: the app closing, or signing out or switching channel,
-    /// can't leave it to go after.
+    /// 同様の処理を待機して行う。app の終了、sign out、channel の切り替えでは、
+    /// 後回しにはできないためである。
     pub(super) fn settle_now(&mut self) {
         if self.undo.is_some() {
             self.toast = None;
@@ -75,8 +75,8 @@ impl App {
         }
     }
 
-    /// Likes of `tracks` taken away here at once, and from YouTube Music (by `send`) once
-    /// the Undo is gone.
+    /// `tracks` の likes をここでは直ちに取り消し、Undo が消えた時点で (`send` により) YouTube Music からも
+    /// 取り消す。
     pub(super) fn unlike_soon(&mut self, tracks: Vec<Track>, send: Req) {
         let mut targets: Vec<_> = tracks.iter().map(|t| t.id.clone()).collect();
         if let Req::LikeMany { versions, .. } = &send {
@@ -115,20 +115,20 @@ impl App {
         }
     }
 
-    /// Clicking the same heart again before its removal was sent cancels the undoable edit.
+    /// 送信前に同じ heart を再び click すると、Undo 可能な編集を取り消す。
     pub(super) fn unliking_soon(&self, id: &str) -> bool {
         self.pending_unlikes().iter().any(|target| target == id)
     }
 
-    /// Songs about to be rated anew while an unlike waits for its Undo. That unlike doesn't
-    /// go for them (sent after, it would take the new rating away), but it still goes, now,
-    /// for the rest of what it was taking away: those stay unliked.
+    /// unlike が Undo 待ちの間に再び評価されようとしている曲。その unlike は
+    /// それらの曲には適用しない (後で送信すると新しい評価を取り消してしまう) が、残りの取り消し対象については
+    /// 今すぐ送信する。それらは unliked のままになる。
     pub(super) fn rating(&mut self, rated: impl Fn(&str) -> bool) {
         if !self.pending_unlikes().iter().any(|id| rated(id)) {
             return;
         }
         let Some(Undo::Unlike { targets, .. }) = self.undo.take() else { return };
-        // Its toast's Undo has nothing left to take back.
+        // その toast の Undo で取り消せるものは何も残っていない。
         self.toast = None;
         let (keep, rest): (Vec<_>, Vec<_>) = targets.into_iter().partition(|id| rated(id));
         if rest.is_empty() {
@@ -139,8 +139,8 @@ impl App {
         self.backend.request(Req::LikeMany { video_ids: rest, like: false, versions });
     }
 
-    /// Gone from here at once, and from YouTube Music once the Undo is: it can't bring
-    /// a deleted playlist back.
+    /// ここでは直ちに削除し、Undo が消えた時点で YouTube Music からも削除する。削除された playlist は
+    /// 元に戻せない。
     pub(super) fn delete_soon(&mut self, id: String) {
         let card = self.playlist_cards().and_then(|cards| {
             let i = cards.iter().position(|c| matches!(&c.target, Target::Playlist(p) if *p == id))?;
@@ -150,7 +150,7 @@ impl App {
         self.toast_undo(crate::tr!("status-playlist-deleted"), Undo::Delete { id, card });
     }
 
-    /// Off a deleted playlist's page, and Back and Forward skip it.
+    /// 削除された playlist の page から離れ、Back と Forward では skip する。
     pub(super) fn leave_playlist(&mut self, id: &str) {
         let gone = Page::Playlist(id.to_owned());
         if self.page == gone {
@@ -162,8 +162,8 @@ impl App {
         self.forward.dedup();
     }
 
-    /// Taking songs out of playlist `id` failed: they come back with a reload, but not
-    /// ones still waiting for their Undo.
+    /// playlist `id` からの曲の削除に失敗した。reload で戻るが、
+    /// Undo 待ちのものは戻らない。
     pub(super) fn removal_failed(&mut self, id: &str) {
         self.lists.edits.removal_failed(id);
         if let Some(Undo::Removal { id: p, rows }) = &self.undo && p == id {
@@ -171,14 +171,14 @@ impl App {
         }
     }
 
-    /// Settled before playlist `id` changes order: rows put back go by the rows near them.
+    /// playlist `id` の順序が変わる前に確定させる。戻された rows は近くの rows を基準に配置される。
     pub(super) fn settle_removal(&mut self, id: &str) {
         if matches!(&self.undo, Some(Undo::Removal { id: p, .. }) if p == id) {
             self.settle();
         }
     }
 
-    /// Playlist `id` waits to be deleted: a library load still listing it leaves it out.
+    /// playlist `id` は削除待ちである。まだそれを含む library load では除外する。
     pub(super) fn deleting_soon(&self, id: &str) -> bool {
         matches!(&self.undo, Some(Undo::Delete { id: d, .. }) if d == id)
     }
@@ -192,7 +192,7 @@ impl App {
                 let Some(go_on) = self.queue.restore(saved, |id| matches!(source, Some(Target::Playlist(p)) if p == id)) else {
                     return self.toast(crate::tr!("status-queue-changed"));
                 };
-                // Its load ended or gave way to another meanwhile: nothing more comes.
+                // その load が終了したか、別の load に替わった。そのため、これ以上は何も来ない。
                 let live = self.queue.fill.as_ref().is_some_and(|f| self.receiving(&f.id) && self.opened(&f.id).is_some_and(|o| o.load == f.load));
                 if !live {
                     self.queue.fill = None;
@@ -220,19 +220,19 @@ impl App {
                 self.toast = None;
                 match (self.playlist_cards(), card) {
                     (Some(cards), Some((i, card))) => cards.insert(i.min(cards.len()), card),
-                    // Not among the cards shown: it comes back with the library.
+                    // 表示されている cards の中にない。library とともに戻る。
                     _ => self.request_library(),
                 }
             }
         }
     }
 
-    /// The playlists the sidebar and Library show: the library's, or last launch's.
+    /// sidebar と Library が表示する playlists。library のもの、または前回起動時のもの。
     fn playlist_cards(&mut self) -> Option<&mut Vec<Card>> {
         self.library.as_mut().map(|l| &mut l.playlists).or(self.sidebar_cache.as_mut())
     }
 
-    /// Rows came back into `list`: its count, and picks (by row number) on its page.
+    /// rows が `list` に戻った。その count と、その page 上の picks (row 番号による) を更新する。
     fn after_put_back(&mut self, list: &str) {
         self.sync_card_count(list);
         if self.page_list() == Some(list) {

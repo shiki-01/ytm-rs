@@ -1,4 +1,4 @@
-//! Settings › Keyboard shortcuts: the system-wide ones, and running them.
+//! 設定 › Keyboard shortcuts: システム全体のものと、その実行です。
 
 use std::path::Path;
 
@@ -10,11 +10,11 @@ use crate::theme;
 
 use super::{App, integrations, notes, pages, widgets};
 
-/// A combination being picked for `cmd`.
+/// `cmd` のために選ばれている組み合わせです。
 struct Capture {
     cmd: Cmd,
     error: Option<String>,
-    /// Ctrl, Alt or the system key is down, so a key may be on its way.
+    /// Ctrl、Alt、またはシステムキーが押されているため、キーが入力途中の可能性があります。
     armed: bool,
 }
 
@@ -22,7 +22,7 @@ pub(super) struct State {
     bindings: Bindings,
     started: bool,
     wayland: bool,
-    /// `None` until started, and where shortcuts can't work.
+    /// 開始されるまでは `None` で、ショートカットが機能しない場所でもあります。
     active: Option<GlobalHotkeys>,
     capture: Option<Capture>,
 }
@@ -32,17 +32,17 @@ impl State {
         Self { bindings: Bindings::load(data_dir), started: false, wayland: false, active: None, capture: None }
     }
 
-    /// Picking a combination: the player's own keys leave it alone.
+    /// 組み合わせの選択中: プレイヤー自身のキーはこれに干渉しません。
     pub(super) fn capturing(&self) -> bool {
         self.capture.is_some()
     }
 }
 
-/// Runs every frame, the hidden ones included.
+/// 非表示のものを含め、毎 frame 実行されます。
 pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
-    // Waits for the first frame: it takes the window to know if this is Wayland, where
-    // the X11 grab would "succeed" and only ever fire over other X11 windows. That goes
-    // for an X11 window of ours in a Wayland session too (Close to tray opens one).
+    // 最初の frame を待ちます: Wayland かどうかを知るには window が必要で、そこでは
+    // X11 grab が「成功」しても他の X11 window 上でしか発火しません。Wayland セッション内の
+    // 自前の X11 window にも同じことが当てはまります (Close to tray はそれを開きます)。
     if !std::mem::replace(&mut app.hotkeys.started, true) {
         app.hotkeys.wayland = integrations::is_wayland(frame) || crate::wayland_session();
         if !app.hotkeys.wayland {
@@ -56,13 +56,13 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
             }
         }
     }
-    // Ctrl + = would zoom instead of being picked. Otherwise, as ever.
+    // Ctrl + = は選択されずにズームしてしまいます。それ以外は従来どおりです。
     let capturing = app.hotkeys.capturing();
     ctx.options_mut(|o| o.zoom_with_keyboard = !capturing);
     let Some(keys) = &app.hotkeys.active else { return };
     for cmd in keys.pressed() {
         match cmd {
-            // These go to the host in a jam, as the buttons do.
+            // これらはボタンと同様に、jam では host へ送られます。
             Cmd::TogglePlay => app.toggle(),
             Cmd::Next => app.next(),
             Cmd::Prev => app.prev(),
@@ -80,7 +80,7 @@ fn register(app: &mut App) {
     }
 }
 
-/// Saves `combo` and puts it to work at once.
+/// `combo` を保存し、直ちに有効にします。
 fn set(app: &mut App, cmd: Cmd, combo: String) {
     app.hotkeys.bindings.set(cmd, combo);
     if let Err(e) = app.hotkeys.bindings.save(app.backend.data_dir()) {
@@ -96,17 +96,17 @@ fn cancel(app: &mut App) {
     register(app);
 }
 
-/// The dialog that takes the new combination.
+/// 新しい組み合わせを受け付ける dialog です。
 pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(capture) = &app.hotkeys.capture else { return };
     let cmd = capture.cmd;
-    // Gone to another app: its shortcuts shouldn't stay off behind this dialog.
+    // 別のアプリへ移動した場合: この dialog の背後でそのショートカットが無効のままになってはいけません。
     if ctx.input(|i| i.viewport().focused == Some(false)) {
         return cancel(app);
     }
     let (events, held) = ctx.input(|i| (i.events.clone(), i.modifiers));
-    // The system hands a combination another app holds straight to that app, so all
-    // that shows here is the modifiers going down and coming up with nothing between.
+    // システムは、別のアプリが保持する組み合わせをそのアプリへ直接渡すため、ここに
+    // 表示されるのは修飾キーが押されて離されるだけで、その間に何もありません。
     if let Some(capture) = &mut app.hotkeys.capture {
         let down = safe_to_grab(mods_of(held));
         if down != capture.armed {
@@ -123,7 +123,7 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
         if key == egui::Key::Escape {
             return cancel(app);
         }
-        // With Shift, the key can read as what it types there (`!`, not 1).
+        // Shift を使うと、キーはそこで入力される文字として読み取られる場合があります (`!` であって 1 ではありません)。
         let Some(code) = key_code(key).or(physical_key.and_then(key_code)) else { continue };
         let mods = mods_of(modifiers);
         let hotkey = HotKey::new(Some(mods), code);
@@ -166,7 +166,7 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The section above the in-window shortcuts.
+/// ウィンドウ内ショートカットの上にあるセクションです。
 pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
     pages::settings_section(ui, crate::tr!("extra-system-shortcuts"), None, Some(crate::tr!("extra-system-shortcuts-desc")), |ui| {
         if app.hotkeys.wayland || app.hotkeys.active.is_none() {
@@ -192,7 +192,7 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
             let refused = app.hotkeys.active.as_ref().is_some_and(|k| k.failed(cmd));
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
             let mid = rect.center().y;
-            // Reset goes under the name, so the keys and Change hold still when it appears.
+            // Reset は名前の下に置かれるため、それが現れてもキーと Change は動きません。
             let customized = app.hotkeys.bindings.get(cmd) != defaults.get(cmd);
             let label_y = if refused || customized { mid - 9.0 } else { mid };
             ui.painter().text(pos2(rect.left(), label_y), Align2::LEFT_CENTER, cmd.label(), theme::regular(14.0), theme::text());
@@ -228,7 +228,7 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
             set(app, cmd, defaults.get(cmd).to_owned());
         }
         if let Some(cmd) = change {
-            // Let go first: pressing a combination still held would never reach the window.
+            // 先に離します: 押したままの組み合わせを押しても window には決して届きません。
             if let Some(keys) = &mut app.hotkeys.active {
                 keys.unregister_all();
             }
@@ -242,7 +242,7 @@ fn mods_of(m: egui::Modifiers) -> Modifiers {
     out.set(Modifiers::CONTROL, m.ctrl);
     out.set(Modifiers::ALT, m.alt);
     out.set(Modifiers::SHIFT, m.shift);
-    // egui only reports this key on macOS.
+    // egui がこのキーを報告するのは macOS のみです。
     out.set(Modifiers::META, m.mac_cmd);
     out
 }
@@ -252,7 +252,7 @@ fn held_names(m: egui::Modifiers) -> String {
     names.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join(" + ")
 }
 
-/// The keys a media shortcut makes sense on.
+/// メディアショートカットが意味を持つキーです。
 fn key_code(key: egui::Key) -> Option<Code> {
     use egui::Key;
     Some(match key {

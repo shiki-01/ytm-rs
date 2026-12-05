@@ -1,32 +1,32 @@
-//! A finger swiping up the player bar opens Now playing, and swiping down it (or Now
-//! playing itself) closes it, as on phones. Only touches count: a mouse or trackpad never
-//! sends them, so dragging with one does what it always did. A swipe that something there
-//! took for itself (the seek line, the volume, the lyrics) is that thing's, not a swipe.
+//! player bar を指で上に swipe すると Now playing が開き、下に swipe すると (Now
+//! playing 自体も) 閉じる。スマートフォンと同じ動作である。対象は touch のみで、mouse や trackpad は
+//! これらを送らないため、それらで drag しても従来どおりの動作になる。そこにある何かが自分のものとして
+//! 取り込んだ swipe (seek line、volume、lyrics) は、その何かのものであり、swipe ではない。
 
 use egui::{Event, Pos2, Rect, TouchPhase};
 
 use super::{Action, App};
 
-/// How far a finger goes up or down for a swipe, points.
+/// swipe とみなすために指が上下に移動する距離。単位は point。
 const DISTANCE: f32 = 40.0;
-/// How much more up or down than sideways it goes, so a sideways drag isn't one.
+/// 横方向より上下方向にどれだけ多く移動するか。これにより横方向の drag を swipe とみなさない。
 const STEEP: f32 = 1.5;
-/// How long a swipe takes at most, seconds: a finger resting on the bar and moving
-/// later isn't one.
+/// swipe にかかる時間の上限。単位は秒。bar に指を置いたまま後で動かした場合は
+/// swipe ではない。
 const LONGEST: f64 = 1.0;
 
-/// A finger on the bar, between frames.
+/// bar 上の指。frame 間で保持する。
 #[derive(Clone, Copy, Default)]
 struct Swipe {
-    /// Where and when it touched down on the bar.
+    /// bar に touch down した位置と時刻。
     start: Option<(Pos2, f64)>,
-    /// Something on the bar took the drag (the seek line, the volume).
+    /// bar 上の何かが drag を取り込んだ (seek line、volume)。
     taken: bool,
 }
 
 impl Swipe {
-    /// This frame's touches over `bar`, at `now`, with `dragging` whether something is
-    /// being dragged: `Some(true)` for a swipe up, `Some(false)` for one down.
+    /// この frame の `bar` 上の touch。`now` は現在時刻、`dragging` は何かが drag 中かを示す。
+    /// 戻り値は、上への swipe なら `Some(true)`、下への swipe なら `Some(false)`。
     fn feed(&mut self, events: &[Event], bar: Rect, now: f64, dragging: bool) -> Option<bool> {
         if self.start.is_some() && dragging {
             self.taken = true;
@@ -51,8 +51,8 @@ impl Swipe {
                 TouchPhase::Cancel => self.start = None,
             }
         }
-        // Something takes a drag on the frame the finger lands (the lyrics' scroll does),
-        // and a quick flick has let go by the next.
+        // 指が着いた frame で何かが drag を取り込むことがあり (lyrics の scroll がそうする)、
+        // 素早い flick では次の frame までに離れている。
         if self.start.is_some() && dragging {
             self.taken = true;
         }
@@ -60,15 +60,15 @@ impl Swipe {
     }
 }
 
-/// Swipes over `area` this frame: one up opens Now playing, one down closes it. `key`
-/// keeps each area's finger apart. A drag something there took for itself isn't a swipe,
-/// except one taken by `under`, what only swallows input beneath (Now playing's sheet).
+/// この frame の `area` 上の swipe。上への swipe で Now playing が開き、下への swipe で閉じる。`key` は
+/// area ごとに指を区別するために使う。そこにある何かが自分のものとして取り込んだ drag は swipe ではない。
+/// ただし `under` に取り込まれた場合は除く。これは下にある入力を飲み込むだけのもの (Now playing の sheet) である。
 pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, under: Option<egui::Id>) {
     let id = egui::Id::unique(("swipe", key));
     let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
     let dragging = ctx.dragged_id().is_some_and(|d| Some(d) != under);
     if !events.iter().any(|e| matches!(e, Event::Touch { .. })) && ctx.data(|d| d.get_temp::<Swipe>(id)).is_none_or(|s| s.start.is_none()) {
-        // No finger on the area: nothing to do (and nothing for a mouse, ever).
+        // area 上に指がない。何もしない (mouse に対しても常に何もしない)。
         return;
     }
     let mut swipe: Swipe = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
@@ -92,7 +92,7 @@ mod tests {
         Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: pos2(x, y), force: None }
     }
 
-    /// A finger from (x, y) by (dx, dy) over `secs`, nothing else dragged.
+    /// (x, y) から (dx, dy) だけ移動した指。`secs` は所要時間。他に何も drag されていない。
     fn swipe(s: &mut Swipe, (x, y): (f32, f32), (dx, dy): (f32, f32), secs: f64) -> Option<bool> {
         let mut out = s.feed(&[touch(TouchPhase::Start, x, y)], BAR, 0.0, false);
         out = out.or(s.feed(&[touch(TouchPhase::Move, x + dx / 2.0, y + dy / 2.0)], BAR, secs / 2.0, false));
@@ -119,7 +119,7 @@ mod tests {
     fn only_from_the_bar() {
         let mut s = Swipe::default();
         assert_eq!(swipe(&mut s, (300.0, 300.0), (0.0, -100.0), 0.2), None);
-        // Ending off the bar is fine: a swipe up leaves it.
+        // bar の外で終わってもよい。上への swipe では bar を離れるためである。
         assert_eq!(swipe(&mut s, (300.0, 560.0), (0.0, -150.0), 0.2), Some(true));
     }
 
@@ -129,15 +129,15 @@ mod tests {
         s.feed(&[touch(TouchPhase::Start, 300.0, 505.0)], BAR, 0.0, false);
         s.feed(&[touch(TouchPhase::Move, 300.0, 470.0)], BAR, 0.1, true);
         assert_eq!(s.feed(&[touch(TouchPhase::End, 300.0, 420.0)], BAR, 0.2, false), None);
-        // The next one is a swipe again.
+        // 次は再び swipe になる。
         assert_eq!(swipe(&mut s, (300.0, 540.0), (0.0, -80.0), 0.2), Some(true));
     }
 
     #[test]
     fn a_flick_something_took_as_the_finger_landed_is_theirs() {
         let mut s = Swipe::default();
-        // The lyrics' scroll takes the drag on the frame the finger lands; it's let go
-        // by the next, when the finger already has.
+        // lyrics の scroll は、指が着いた frame で drag を取り込む。指が既に離れた
+        // 次の frame までには、scroll も離れている。
         s.feed(&[touch(TouchPhase::Start, 300.0, 520.0)], BAR, 0.0, true);
         assert_eq!(s.feed(&[touch(TouchPhase::End, 300.0, 600.0)], BAR, 0.05, false), None);
         assert_eq!(swipe(&mut s, (300.0, 520.0), (0.0, 80.0), 0.2), Some(false));

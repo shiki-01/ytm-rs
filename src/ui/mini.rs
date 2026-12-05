@@ -1,19 +1,19 @@
-//! The mini player: the same window, shrunk to a strip with the song, the transport and a
-//! seek line, kept above other windows unless unpinned. Ctrl+M or the player bar's
-//! button switches; the strip's expand button (or a double-click on it) switches back.
+//! mini player: 同じ window を細長く縮め、曲、transport、seek line を置き、
+//! pin を外さない限り他の window の上に保持する。Ctrl+M または player bar の
+//! button で切り替え、strip の expand button (またはその double-click) で戻す。
 //!
-//! Each mode keeps its own place: the full window goes back to exactly where it was
-//! (maximized again if it was), and the strip reopens where it was last moved. Places
-//! are kept in physical pixels with the monitor's scale, so they survive moving between
-//! monitors with different scaling. Launching always opens the full window: closed in
-//! the mini player, the app saves the full window's place for next time.
+//! 各 mode はそれぞれの場所を保持する: full window は正確に元の場所へ戻り
+//! (最大化されていた場合は再び最大化され)、strip は最後に移動した場所で再び開く。場所は
+//! monitor の scale とともに物理 pixel で保持されるため、scaling の異なる monitor 間を
+//! 移動しても保持される。起動時は常に full window を開く: mini player で閉じた場合、
+//! app は次回のために full window の場所を保存する。
 //!
-//! On Windows the app draws the strip's window buttons itself (see `titlebar`). Elsewhere
-//! the system's frame stays, with its own close button, so the strip leaves its out.
-//! Keeping on top is up to the window manager (Wayland has no way to ask).
+//! Windows では app が strip の window button を自ら描く (`titlebar` 参照)。それ以外では
+//! system の frame が残り、独自の close button を持つため、strip はそれを描かない。
+//! 最前面に保つかどうかは window manager 次第である (Wayland には要求する方法がない)。
 //!
-//! The card's top row has a lyrics button: its body then shows only the line being sung,
-//! with the same word-by-word look as Now playing. The cover is the card's play/pause.
+//! card の最上段には lyrics button がある: その場合 body には歌唱中の行だけが表示され、
+//! Now playing と同じ単語ごとの見た目になる。cover は card の play/pause である。
 
 use std::time::Duration;
 
@@ -24,57 +24,57 @@ use super::widgets::{self, icon_at, named, paint_cover, text_at};
 use super::{Action, App, fmt_time, titlebar};
 use crate::theme::{self, icon};
 
-// Decisions that are easy to change.
+// 変更しやすい判断事項。
 
-/// The strip when first opened. It's as tall as its contents; the width goes from
-/// `MIN_W` to `MAX_W` by its sides.
+/// 初めて開いたときの strip。内容の高さに合わせ、幅は両側により
+/// `MIN_W` から `MAX_W` の範囲になる。
 pub const SIZE: Vec2 = vec2(400.0, 112.0);
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
-/// Kept above other windows until unpinned.
+/// pin を外すまで他の window の上に保持する。
 const PINNED_BY_DEFAULT: bool = true;
-/// What the strip's × does.
+/// strip の × が行うこと。
 const CLOSE: CloseButton = CloseButton::LikeFullWindow;
-/// From the work area's corner, the first time.
+/// 初回は work area の隅から。
 const MARGIN: f32 = 16.0;
 const RATING_ICON_SIZE: f32 = 17.0;
-/// Unison's credit shows at least this long before a song's end (or its crossfade), even
-/// when the last line is timed to the very end.
+/// Unison の credit は、最後の行が最後まで timing されていても、曲の終わり (または crossfade) の
+/// 少なくともこの時間前には表示される。
 const CREDIT_SECS: f64 = 6.0;
-/// The open pill's button that grows it into a card with more of the song: only where the
-/// window can be clipped to a shape (Windows). Elsewhere a window big enough for the card
-/// would take the clicks meant for what's around the pill.
+/// 開いた pill を、より多くの曲情報を含む card へ拡大する button: window を shape に
+/// clip できる場所 (Windows) でのみ有効。それ以外では card に十分な大きさの window が
+/// pill の周囲に対する click を奪ってしまう。
 const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
 const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
-/// As wide as the open pill, so it only grows up or down.
+/// 開いた pill と同じ幅であるため、上下にのみ拡大する。
 const CARD_SIZE: Vec2 = vec2(PILL_OPEN, 252.0);
 const CARD_RADIUS: f32 = 22.0;
-/// The card header's height: where its lyrics begin while the top bar shows, and how far
-/// the bar slides to leave the card.
+/// card header の高さ: 上部 bar 表示中に lyrics が始まる位置であり、bar が card から
+/// 離れる際に slide する距離でもある。
 const HEADER_H: f32 = 46.0;
-/// The pill's window: always big enough for the open pill, which is only painted as far
-/// as it has grown, so hovering never has to resize a window. Just the pill's, so what
-/// Windows snaps (and shows it snapping) is the pill.
+/// pill の window: 常に開いた pill に十分な大きさで、pill は拡大した分だけ描かれるため、
+/// hover で window の resize が必要になることはない。pill だけのものであるため、
+/// Windows が snap する (そして snap 中と表示する) のは pill である。
 const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0);
-/// The window while the card shows, or is on its way.
+/// card 表示中、または表示への遷移中の window。
 const CARD_WINDOW: Vec2 = vec2(PILL_WINDOW.x, CARD_SIZE.y + 2.0);
-/// How far the window moves up for a card opening upwards, in points.
+/// 上向きに開く card のために window が上に移動する距離 (point)。
 const CARD_TRAVEL: f32 = CARD_SIZE.y - PILL_HEIGHT;
-/// Picture in picture: the mini player for a video, when first opened, and as small and
-/// as big as it goes. In between it takes the video's shape (#104).
+/// Picture in picture: video 用の mini player で、初めて開いたときの大きさと、最小および
+/// 最大の大きさ。その間は video の shape になる (#104)。
 const VIDEO_SIZE: Vec2 = vec2(480.0, 270.0);
 const VIDEO_MIN: Vec2 = vec2(240.0, 135.0);
 const VIDEO_MAX: Vec2 = vec2(1280.0, 720.0);
 
-/// How long the window keeps one size before it's put in the video's shape: a resize
-/// the app can't follow (Wayland's, done by the desktop) is over by then. Windows keeps
-/// the shape as it's dragged instead, as mpv does.
+/// window が1つの size を保ってから video の shape にするまでの時間: app が追従できない
+/// resize (desktop が行う Wayland のもの) はその頃には終わっている。Windows は代わりに
+/// drag 中も shape を保持し、mpv もそうする。
 const SNAP_AFTER: f64 = 0.3;
 
-/// The size in the video's shape (`ratio`, width over height) and within `min` and `max`,
-/// keeping the width, or with `by_height` the height.
+/// video の shape (`ratio`、高さに対する幅) 内で、`min` と `max` の範囲内の size で、
+/// 幅を保持するか、`by_height` の場合は高さを保持する。
 fn in_shape(ratio: f32, size: Vec2, by_height: bool, min: Vec2, max: Vec2) -> Vec2 {
     let lo = min.x.max(min.y * ratio);
     let hi = max.x.min(max.y * ratio).max(lo);
@@ -82,36 +82,36 @@ fn in_shape(ratio: f32, size: Vec2, by_height: bool, min: Vec2, max: Vec2) -> Ve
     vec2(w, w / ratio)
 }
 
-/// Whether a resize from `from` to `to` was mostly of the height, so that's the side to keep.
+/// `from` から `to` への resize が主に高さによるものか。その場合、保持すべきはその側である。
 fn height_led(from: Vec2, to: Vec2) -> bool {
     (to.y - from.y).abs() / from.y.max(1.0) > (to.x - from.x).abs() / from.x.max(1.0)
 }
 
-/// The window is being dragged or resized (Windows' own loop for it): not the moment
-/// to change its size. Only Windows says.
+/// window が drag または resize されている (それに対する Windows 独自の loop): size を
+/// 変更するタイミングではない。Windows のみが伝える。
 static MOVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) fn moving() -> bool {
     MOVING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Picture in picture's shape for Windows, which keeps it while the edges are dragged:
-/// the video's width over height, and the size limits, in physical pixels.
+/// Windows 用の picture in picture の shape で、edge の drag 中も保持される:
+/// video の高さに対する幅と、size の制限を物理 pixel で表したもの。
 #[cfg(windows)]
 static SHAPE: std::sync::Mutex<Option<(f32, Vec2, Vec2)>> = std::sync::Mutex::new(None);
 
-/// The mini player is up and kept on top. Windows' Show desktop minimizes even windows
-/// kept on top, so the window takes itself back then; only the user's own minimize counts.
+/// mini player が表示され、最前面に保持されている。Windows の Show desktop は最前面に保持された
+/// window でも最小化するため、その際 window は自ら戻る; ユーザー自身の最小化のみが対象になる。
 static ON_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Keep the window above others or not, and say so to the window's own handling.
+/// window を他のものの上に保つかどうかを、window 自身の処理にも伝える。
 fn set_level(ctx: &egui::Context, on_top: bool) {
     ON_TOP.store(on_top, std::sync::atomic::Ordering::Relaxed);
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
 }
 
-/// Keeps picture in picture in the video's shape while it's resized (Windows; elsewhere it
-/// takes the shape once the resize is over), and a kept-on-top mini player on top.
+/// picture in picture の resize 中も video の shape を保持し (Windows; それ以外では
+/// resize 終了後に shape になる)、最前面に保持された mini player を最前面に保つ。
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void) {
     #[cfg(windows)]
@@ -132,22 +132,22 @@ mod shape {
     };
     use windows::core::w;
 
-    /// The user minimized the window (its taskbar button, Win+Down, the window menu), which
-    /// Windows asks for first. Show desktop doesn't.
+    /// ユーザーが window を最小化した (taskbar button、Win+Down、window menu) もので、
+    /// Windows が最初に要求する。Show desktop はそうではない。
     static ASKED: AtomicBool = AtomicBool::new(false);
 
-    /// Posted to bring the window back (after Show desktop, or onto the top again) once
-    /// Windows is done with what it's doing to it.
+    /// Windows が window に対する処理を終えた後に、window を戻すために post される
+    /// (Show desktop の後、または再び最前面にしたとき)。
     fn restore_msg() -> u32 {
         static MSG: OnceLock<u32> = OnceLock::new();
-        // SAFETY: a constant, NUL-terminated name.
+        // SAFETY: 定数で、NUL 終端された名前である。
         *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("ytm-rs mini player restore")) })
     }
 
     pub fn init(hwnd: *mut std::ffi::c_void) {
         restore_msg();
-        // SAFETY: the app's own window, on the thread that made it; the subclass lives as
-        // long as the window.
+        // SAFETY: app 自身の window で、それを作成した thread 上にある; subclass は
+        // window が存続する限り存続する。
         if !unsafe { SetWindowSubclass(HWND(hwnd), Some(proc), 3, 0) }.as_bool() {
             log::warn!("picture in picture: couldn't subclass the window");
         }
@@ -159,26 +159,26 @@ mod shape {
             WM_ENTERSIZEMOVE => super::MOVING.store(true, Ordering::Relaxed),
             WM_EXITSIZEMOVE => super::MOVING.store(false, Ordering::Relaxed),
             WM_SYSCOMMAND if wparam.0 as u32 & 0xFFF0 == SC_MINIMIZE => ASKED.store(true, Ordering::Relaxed),
-            // Minimized without being asked: Show desktop (or minimize all). Back, without
-            // taking the keyboard from what the user went to.
+            // 要求されずに最小化された: Show desktop (または全て最小化)。ユーザーが移動した先から
+            // keyboard を奪わずに戻る。
             WM_SIZE if wparam.0 as u32 == SIZE_MINIMIZED => {
                 if !ASKED.swap(false, Ordering::Relaxed) && on_top {
                     log::info!("mini player: minimized by the system while kept on top, showing it again");
-                    // SAFETY: the app's own window.
+                    // SAFETY: app 自身の window である。
                     let _ = unsafe { PostMessageW(Some(hwnd), restore_msg(), WPARAM(0), LPARAM(0)) };
                 }
             }
             WM_SIZE => ASKED.store(false, Ordering::Relaxed),
-            // Taken off the top by something else (the app's own unpin clears `ON_TOP` first):
-            // back on top once Windows is done with this change.
+            // 他のものによって最前面から外された (app 自身の unpin は先に `ON_TOP` を clear する):
+            // Windows がこの変更を終えたら再び最前面に戻る。
             WM_WINDOWPOSCHANGED if on_top && !topmost(hwnd) => {
                 log::info!("mini player: taken off the top while kept there, putting it back");
-                // SAFETY: the app's own window.
+                // SAFETY: app 自身の window である。
                 let _ = unsafe { PostMessageW(Some(hwnd), restore_msg(), WPARAM(0), LPARAM(0)) };
             }
             _ if msg == restore_msg() => {
                 if on_top {
-                    // SAFETY: the app's own window, on its thread.
+                    // SAFETY: app 自身の window で、その thread 上にある。
                     unsafe {
                         if IsIconic(hwnd).as_bool() {
                             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -192,26 +192,26 @@ mod shape {
             }
             _ => {}
         }
-        // SAFETY: the window's own message, passed on as it came.
+        // SAFETY: window 自身の message で、受け取ったまま渡される。
         let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
         let shape = *super::SHAPE.lock().unwrap();
         let Some((ratio, min, max)) = shape.filter(|_| msg == WM_SIZING) else { return result };
         let (mut outer, mut inner) = (RECT::default(), RECT::default());
-        // SAFETY: the app's own window; the rectangles are ours.
+        // SAFETY: app 自身の window である; rectangle は自前のものである。
         if unsafe { GetWindowRect(hwnd, &mut outer).is_err() || GetClientRect(hwnd, &mut inner).is_err() } {
             return result;
         }
-        // The frame around the inside, which the dragged rectangle includes.
+        // 内側の周囲の frame で、drag される rectangle に含まれる。
         let fx = (outer.right - outer.left) - (inner.right - inner.left);
         let fy = (outer.bottom - outer.top) - (inner.bottom - inner.top);
-        // SAFETY: for WM_SIZING, lparam points at the window's proposed rectangle.
+        // SAFETY: WM_SIZING の場合、lparam は window の提案された rectangle を指す。
         let r = unsafe { &mut *(lparam.0 as *mut RECT) };
         let edge = wparam.0 as u32;
         let size = egui::vec2((r.right - r.left - fx) as f32, (r.bottom - r.top - fy) as f32);
-        // Like mpv: the top or bottom edge sets the height, any other the width.
+        // mpv と同様: 上端または下端が height を決め、それ以外は width を決める。
         let fit = super::in_shape(ratio, size, edge == WMSZ_TOP || edge == WMSZ_BOTTOM, min, max);
         let (w, h) = (fit.x.round() as i32 + fx, fit.y.round() as i32 + fy);
-        // The edges across from the one dragged stay put.
+        // drag された edge の反対側の edge はそのまま保持される。
         if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
             r.left = r.right - w;
         } else {
@@ -226,30 +226,30 @@ mod shape {
     }
 
     fn topmost(hwnd: HWND) -> bool {
-        // SAFETY: a plain query on the app's own window.
+        // SAFETY: app 自身の window に対する単純な query である。
         let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
         ex as u32 & WS_EX_TOPMOST.0 != 0
     }
 }
 
-/// The mini player is the video (picture in picture): a video was on show when it opened.
+/// mini player が video (picture in picture) である: 開いたときに video が表示されていた。
 static VIDEO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The mini player up, or last up, is the video.
+/// 表示中、または最後に表示されていた mini player が video である。
 pub fn video_active() -> bool {
     VIDEO.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The pill is this mini player: not when it's the video.
+/// pill がこの mini player である: video の場合はそうではない。
 fn pill_now() -> bool {
     pill_active() && !video_active()
 }
 
 static PILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-/// The experimental pill was asked for, instead of the strip. Saved beside the settings:
-/// it's needed before the window opens. Without a saved choice the strip is used, so the
-/// pill stays opt-in for existing and fresh profiles alike.
+/// strip の代わりに experimental な pill が要求された。settings の隣に保存される:
+/// window が開く前に必要である。保存された選択がない場合は strip が使われるため、
+/// pill は既存 profile と新規 profile の両方で opt-in のままになる。
 pub fn pill_saved(data_dir: &std::path::Path) -> bool {
     std::fs::read_to_string(data_dir.join("mini_style")).is_ok_and(|s| s.trim() == "pill")
 }
@@ -258,48 +258,48 @@ pub fn save_pill(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
     std::fs::write(data_dir.join("mini_style"), if on { "pill" } else { "strip" })
 }
 
-/// Settle this run's style, before the window opens. Returns whether the window has to be
-/// see-through, which only OpenGL's can be.
+/// window が開く前に、この実行の style を確定する。window を透明にする必要があるかを返し、
+/// それができるのは OpenGL のものだけである。
 pub fn init_pill(data_dir: &std::path::Path, renderer: crate::renderer::Renderer) -> bool {
     let on = renderer == crate::renderer::Renderer::OpenGl && pill_saved(data_dir);
     let _ = PILL.set(on);
     on
 }
 
-/// This run's mini player is the pill.
+/// この実行の mini player は pill である。
 pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
 }
 
-/// The pill `width` wide in the window `r`, set against its right edge so it grows to the
-/// left and stays in the corner it's placed in. `low`: at the window's bottom, which a card
-/// opening upwards has lifted.
+/// window `r` 内の幅 `width` の pill で、右 edge に合わせて配置されるため左へ拡大し、
+/// 配置された隅に留まる。`low`: window の下部にあり、上向きに開く card が
+/// 持ち上げたものである。
 fn pill_rect(r: Rect, width: f32, low: bool) -> Rect {
     let top = if low { r.bottom() - 1.0 - PILL_HEIGHT } else { r.top() + 1.0 };
     Rect::from_min_size(pos2(r.right() - 1.0 - width, top), vec2(width, PILL_HEIGHT))
 }
 
-/// The card in the window `r` (the card's window).
+/// window `r` 内の card (card の window)。
 fn card_rect(r: Rect) -> Rect {
     Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, r.top() + 1.0), CARD_SIZE)
 }
 
-/// The window's shape around `rect` (points from the window's corner) with corners of
-/// `radius`: left, top, right, bottom and corner diameter in pixels. A point past the
-/// edge keeps it smooth.
+/// `rect` の周囲の window の shape (window の隅からの point) で、`radius` の隅を持つ:
+/// 左、上、右、下と隅の直径を pixel で表す。edge を越えた point は
+/// 滑らかさを保つ。
 fn region(rect: Rect, radius: f32, ppp: f32) -> (i32, i32, i32, i32, i32) {
     let r = rect.expand(1.0);
     let d = ((radius + 1.0) * 2.0 * ppp).ceil() as i32;
     ((r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32, (r.bottom() * ppp).ceil() as i32, d)
 }
 
-/// How far (whole pixels, so up and back down end where they began) the window moves up
-/// for a card opening upwards.
+/// 上向きに開く card のために window が上に移動する距離 (整数 pixel であるため、
+/// 上がってから下がっても開始した場所に戻る)。
 fn travel(ppp: f32) -> f32 {
     (CARD_TRAVEL * ppp).round()
 }
 
-/// Where the mini player's place is saved: each style its own, as their sizes differ.
+/// mini player の場所が保存される場所: size が異なるため style ごとに別々である。
 fn place_key() -> &'static str {
     if video_active() {
         VIDEO_KEY
@@ -312,7 +312,7 @@ fn place_key() -> &'static str {
 
 const VIDEO_KEY: &str = "mini_video_window";
 
-/// The mini player's size when first opened.
+/// 初めて開いたときの mini player の size。
 fn mini_size() -> Vec2 {
     if video_active() {
         VIDEO_SIZE
@@ -336,14 +336,14 @@ fn width_limits() -> (f32, f32) {
 #[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq)]
 enum CloseButton {
-    /// What the full window's × does: quit, or hide to the tray with "Close to tray".
+    /// full window の × が行うこと: 終了するか、"Close to tray" で tray に隠す。
     LikeFullWindow,
-    /// Back to the full window (the expand button's job too).
+    /// full window に戻る (expand button の役割でもある)。
     Expand,
 }
 
-/// Where a window was: its outer corner in physical pixels, its inner size in points,
-/// and the monitor's scale and the app's zoom then (points are that big).
+/// window があった場所: 物理 pixel での外側の隅、point での内側の size、
+/// そして当時の monitor の scale と app の zoom (point はその大きさになる)。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub x: f32,
@@ -360,8 +360,8 @@ fn unzoomed() -> f32 {
 }
 
 impl Place {
-    /// The window's place now, once the platform has said. Wayland never tells apps
-    /// where their windows are (nor lets them move them): there only the size counts.
+    /// platform が伝えた後の、現在の window の場所。Wayland は app に window の場所を
+    /// 教えることは決してなく (移動もさせない): そこでは size のみが対象になる。
     fn current(ctx: &egui::Context) -> Option<Place> {
         let ppp = ctx.pixels_per_point();
         let size = ctx.viewport_rect().size();
@@ -377,18 +377,18 @@ impl Place {
         vec2(self.w, self.h)
     }
 
-    /// Its size in points at the app's zoom now (it may have changed since).
+    /// 現在の app の zoom での point 単位の size (その後変更されている可能性がある)。
     fn size_at(&self, zoom: f32) -> Vec2 {
         self.size() * (self.zoom / zoom)
     }
 
-    /// The outer rectangle in physical pixels, given the frame around the inside (points).
+    /// 内側の周囲の frame (point) が与えられた場合の、物理 pixel での外側 rectangle。
     fn rect_px(&self, frame: Vec2) -> Rect {
         Rect::from_min_size(pos2(self.x, self.y), (self.size() + frame) * self.scale * self.zoom)
     }
 
-    /// eframe's saved-window format, so a launch after closing in the mini player opens
-    /// the full window where it was.
+    /// eframe の保存済み window format であるため、mini player で閉じた後に起動すると
+    /// full window があった場所で開く。
     fn eframe_window(&self, maximized: bool) -> String {
         format!(
             "(normal_geometry:(outer_position_pixels:Some((x:{:?},y:{:?})),scale_factor:{:?},inner_size_points:(x:{:?},y:{:?})),fullscreen:false,maximized:{maximized})",
@@ -397,9 +397,9 @@ impl Place {
     }
 }
 
-/// The strip's first place: the bottom right of `area` (physical pixels), clear of its
-/// edges, for a window with `frame` (points) around its inside. A point is `scale`
-/// times `zoom` pixels.
+/// strip の最初の場所: `area` (物理 pixel) の右下で、その edge から離れ、
+/// 内側の周囲に `frame` (point) を持つ window 用。1 point は `scale`
+/// 掛ける `zoom` pixel である。
 fn corner_place(area: Rect, frame: Vec2, scale: f32, zoom: f32) -> Place {
     let size = mini_size();
     let outer = (size + frame) * scale * zoom;
@@ -408,42 +408,42 @@ fn corner_place(area: Rect, frame: Vec2, scale: f32, zoom: f32) -> Place {
     Place { x: p.x.round(), y: p.y.round(), w: size.x, h: size.y, scale, zoom }
 }
 
-/// A window `size` (points) in the middle of `area` (physical pixels), kept inside it.
+/// `area` (物理 pixel) の中央にある window `size` (point) で、その内側に保持される。
 fn centered(area: Rect, size: Vec2, frame: Vec2, scale: f32, zoom: f32) -> Place {
     let outer = (size + frame) * scale * zoom;
     let p = (area.center() - outer / 2.0).max(area.min);
     Place { x: p.x.round(), y: p.y.round(), w: size.x, h: size.y, scale, zoom }
 }
 
-/// What the app can ask about the monitors (the system's; made up in tests).
+/// app が monitor について尋ねられること (system のもの; test では作り物)。
 #[derive(Clone, Copy)]
 struct Screens {
-    /// Whether some of a rectangle (physical pixels) is on a connected monitor.
+    /// rectangle (物理 pixel) の一部が接続された monitor 上にあるか。
     on_a_monitor: fn(Rect) -> bool,
-    /// The window's monitor less the taskbar, in physical pixels.
+    /// taskbar を除いた window の monitor で、物理 pixel 単位。
     work_area: fn() -> Option<Rect>,
 }
 
 const SYSTEM: Screens = Screens { on_a_monitor: crate::fullscreen::on_a_monitor, work_area: crate::fullscreen::work_area };
 
-/// A remembered strip size, within the limits (they may have changed since).
+/// 覚えられた strip の size で、制限の範囲内 (その後変更されている可能性がある)。
 fn clamp_size(p: Place) -> Place {
     let (min, max) = width_limits();
-    // The video's is any height in its limits; the others have one.
+    // video のものは制限内の任意の高さ; 他のものは1つである。
     let h = if video_active() { p.h.clamp(VIDEO_MIN.y, VIDEO_MAX.y) } else { mini_size().y };
     Place { w: p.w.clamp(min, max), h, ..p }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
-    /// Waiting for a maximized full window to come down, so its normal place is known.
+    /// 最大化された full window が下りてきて、その通常の場所が分かるのを待っている。
     Unmaximize,
-    /// Move and resize now.
+    /// 今すぐ移動と resize を行う。
     Resize,
-    /// Moved onto a monitor with another scale: size it once the window has that scale.
+    /// 別の scale の monitor へ移動した: window がその scale になったら size を決める。
     Rescale(Place),
-    /// Waiting for the window to reach its new size (None: to be maximized) before the
-    /// new layout shows.
+    /// 新しい layout が表示される前に、window が新しい size に達するのを待っている
+    /// (None: 最大化される)。
     Settle(Option<Vec2>),
 }
 
@@ -451,100 +451,100 @@ struct Switch {
     to_mini: bool,
     step: Step,
     since: f64,
-    /// The window's size when it began.
+    /// 開始時点の window の size。
     from: Vec2,
 }
 
-/// What to draw this frame.
+/// この frame に描くもの。
 #[derive(Clone, Copy, PartialEq)]
 pub enum Layout {
     Full,
     Mini,
-    /// Just the background: mid-switch, the window no longer fits the old layout and
-    /// doesn't have the new one's size yet.
+    /// 背景のみ: 切り替え途中では、window は古い layout に合わなくなり、
+    /// 新しい layout の size にまだなっていない。
     Blank,
 }
 
 pub struct Mini {
-    /// The strip is showing.
+    /// strip が表示されている。
     on: bool,
     pub pinned: bool,
-    /// The card's lyrics button is on: its body is the lyrics.
+    /// card の lyrics button が on: その body は lyrics である。
     lyrics: bool,
-    /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
+    /// lyrics mode では、card の上部 bar と player control は指されるまで隠れる。
     pub lyrics_autohide: bool,
-    /// The card shows the song's cover art, dimmed, as its background.
+    /// card は曲の cover art を暗くして背景として表示する。
     pub cover_bg: bool,
-    /// The collapsed pill keeps its hover width while lyrics are showing.
+    /// 折りたたまれた pill は lyrics 表示中も hover 時の幅を保持する。
     pub pill_extended: bool,
-    /// How blurred the card's cover background is, 0–10 (0: sharp).
+    /// card の cover 背景がどれだけぼかされているか、0–10 (0: 鮮明)。
     pub cover_blur: f32,
-    /// How visible the card's cover background is, in percent.
+    /// card の cover 背景がどれだけ見えるか、percent 単位。
     pub cover_opacity: f32,
-    /// The blurred cover texture currently made for the card's background.
+    /// card の背景用に現在作られている、ぼかされた cover texture。
     cover_tex: Option<(String, egui::TextureHandle)>,
-    /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
+    /// 折りたたまれた pill の lyric view: Lucid の見た目で、pill の小さい size である。
     pill_lyric_view: super::karaoke::View,
-    /// The frame key that pill view was laid out for.
+    /// その pill view が layout された frame key。
     pill_lyric_key: u64,
-    /// The full lyrics the pill shows, credits cleared, for that song and source.
+    /// pill が表示する完全な lyrics で、credit は除かれ、その曲と source 用である。
     pill_lyric_lines: Option<crate::lyrics::Lyrics>,
-    /// The line being sung's block height, for the pill's one-line window.
+    /// 歌唱中の行の block の高さで、pill の1行 window 用である。
     pill_lyric_h: f32,
-    /// The pill has the line being sung to show right now.
+    /// pill には今表示すべき歌唱中の行がある。
     pill_lyric_live: bool,
-    /// The card's lyrics view, kept apart from Now playing's.
+    /// card の lyrics view で、Now playing のものとは別に保持される。
     lyric_view: super::karaoke::View,
-    /// The frame key that view was laid out for, so another song starts afresh.
+    /// その view が layout された frame key で、別の曲では新たに始まる。
     lyric_key: u64,
-    /// The full lyrics the card shows, credits cleared, for that song and source.
+    /// card が表示する完全な lyrics で、credit は除かれ、その曲と source 用である。
     lyric_lines: Option<crate::lyrics::Lyrics>,
-    /// The line being sung's block height, for the card's one-line window.
+    /// 歌唱中の行の block の高さで、card の1行 window 用である。
     lyric_h: f32,
-    /// When the right-edge volume hint last showed (app time, s).
+    /// 右 edge の volume hint が最後に表示されたとき (app time、s)。
     volume_at: f64,
-    /// When the card last had the pointer: its chrome shows while it does, and a moment
-    /// after it leaves (app time, s).
+    /// card が最後に pointer を持ったとき: その間 chrome が表示され、離れた後もしばらく
+    /// 表示される (app time、s)。
     chrome_at: f64,
-    /// The strip's (or the pill's) last place.
+    /// strip (または pill) の最後の場所。
     place: Option<Place>,
-    /// Picture in picture's.
+    /// picture in picture のもの。
     video_place: Option<Place>,
-    /// The full window's, from before it shrank, and whether it was maximized.
+    /// 縮む前の full window のもので、最大化されていたかどうか。
     full: Option<(Place, bool)>,
     was_maximized: bool,
     switch: Option<Switch>,
-    /// A switch asked for, started once the window is ready.
+    /// 要求された切り替えで、window の準備ができたら開始される。
     wanted: Option<bool>,
-    /// When the current layout appeared, for its fade-in.
+    /// 現在の layout が現れたときで、その fade-in 用である。
     shown_at: f64,
-    /// The scale the size limits were last sent at: winit keeps them in pixels.
+    /// size limit が最後に送信された scale: winit はそれらを pixel で保持する。
     limits_scale: Option<f32>,
     screens: Screens,
-    /// The full window's normal place after coming back maximized, until it's restored down.
+    /// 最大化から戻った後の full window の通常の場所で、元に戻されるまで保持される。
     restored_max: Option<Place>,
-    /// The shape the window was last clipped to, for the pill.
+    /// pill 用に window が最後に clip された shape。
     shape: Option<(i32, i32, i32, i32, i32)>,
-    /// The pill has grown into its card.
+    /// pill が card へ拡大した。
     card: bool,
-    /// The card opens upwards from the pill; else downwards. Chosen as it opens.
+    /// card は pill から上向きに開く; それ以外は下向き。開くときに選択される。
     up: bool,
-    /// The window is the card's size (asked for, at least), from opening until it's shut.
+    /// window は card の size である (少なくとも要求された)、開いてから閉じるまで。
     tall: bool,
-    /// The window has moved up for a card opening upwards: the pill is at its bottom.
+    /// 上向きに開く card のために window が上に移動した: pill はその下部にある。
     lifted: bool,
-    /// The window has reached the card's size since it was asked for (it may lose it).
+    /// 要求されて以来 window が card の size に達した (失う可能性がある)。
     grown: bool,
-    /// When the card was last asked for, so the second click of a double-click on More
-    /// can't land on what has grown under the pointer.
+    /// card が最後に要求されたときで、More への double-click の2回目の click が
+    /// pointer の下で拡大したものに当たらないようにする。
     card_at: f64,
-    /// The shown video's width over height, while picture in picture has one.
+    /// 表示された video の高さに対する幅で、picture in picture にある間保持される。
     pub video_shape: Option<f32>,
-    /// Picture in picture's last size in the video's shape, to tell which side a resize changed.
+    /// video の shape での picture in picture の最後の size で、resize がどちらの側を変更したかを知るため。
     shaped: Option<Vec2>,
-    /// The window's size, and since when it's had it.
+    /// window の size と、それを持ち始めてからの時間。
     sized: Option<(Vec2, f64)>,
-    /// A size the video's shape was asked for from, so a desktop that says no isn't asked again.
+    /// video の shape が要求された元の size で、拒否した desktop に再び要求しないため。
     asked_from: Option<Vec2>,
 }
 
@@ -572,8 +572,8 @@ impl Mini {
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
             place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
-                // A pill saved narrower (before it had the card's button) keeps its right
-                // edge, so one in the corner doesn't reopen partly off the screen.
+                // より狭く保存された pill (card の button を持つ前) はその右 edge を保持するため、
+                // 隅にあるものが画面から部分的に外れて再び開くことはない。
                 let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
                 clamp_size(Place { x, ..p })
             }),
@@ -604,9 +604,9 @@ impl Mini {
         self.cover_tex = None;
     }
 
-    /// Picture in picture takes the video's shape: Windows keeps it while an edge is
-    /// dragged, and any other resize gets it once it's over (keeping the side changed),
-    /// as does a video of another shape coming on.
+    /// picture in picture は video の shape になる: Windows は edge が drag されている間も保持し、
+    /// 他の resize は終了後にその shape になり (変更された側を保持し)、
+    /// 別の shape の video が現れた場合も同様である。
     fn keep_shape(&mut self, ctx: &egui::Context, now: f64, still: bool) {
         let ratio = self.video_shape.filter(|_| still && self.showing() && video_active() && self.switch.is_none());
         #[cfg(windows)]
@@ -636,8 +636,8 @@ impl Mini {
         if self.asked_from.is_some_and(|a| (a - size).length() < 0.5) {
             return;
         }
-        // Still being dragged: not yet. (The app may not see the button let go after a
-        // resize the system did, so the pointer can't say.)
+        // まだ drag 中である: まだ行わない。(system が行った resize の後では app が button が
+        // 離されたことを見られない可能性があるため、pointer では判断できない。)
         if MOVING.load(std::sync::atomic::Ordering::Relaxed) {
             self.sized = Some((size, now));
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -655,9 +655,9 @@ impl Mini {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(target));
     }
 
-    /// Clip the window to the pill (or its card) at `rect`.
+    /// window を `rect` で pill (またはその card) に clip する。
     fn shape_to(&mut self, ctx: &egui::Context, rect: Rect, radius: f32) {
-        // On the way back, the pill still draws until the window starts changing size.
+        // 戻る途中では、window の size が変わり始めるまで pill は描かれ続ける。
         if self.switch.is_some() {
             return;
         }
@@ -668,9 +668,9 @@ impl Mini {
         }
     }
 
-    /// Grow the pill into its card, or back. Opening, the window grows down to the card's
-    /// size (the pill stays at its top); the card opens upwards unless only below has room,
-    /// for which [`Mini::lift`] moves the window up once it's grown.
+    /// pill を card へ拡大する、または戻す。開く際、window は card の size まで下へ拡大し
+    /// (pill はその上部に留まる); card は下にだけ余地がある場合を除き上向きに開き、
+    /// その場合は拡大後に [`Mini::lift`] が window を上へ移動する。
     fn set_card(&mut self, ctx: &egui::Context, on: bool) {
         self.card = on;
         if on {
@@ -685,8 +685,8 @@ impl Mini {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(CARD_WINDOW));
     }
 
-    /// Whether the card would open upwards from the pill's window where it is now: unless
-    /// only below has room.
+    /// 現在の場所にある pill の window から card が上向きに開くかどうか: 下にだけ
+    /// 余地がある場合を除く。
     fn opens_up(&self, ctx: &egui::Context) -> bool {
         let outer = ctx.input(|i| i.viewport().outer_rect);
         let (Some(outer), Some(area)) = (outer, (self.screens.work_area)()) else { return self.up };
@@ -697,8 +697,8 @@ impl Mini {
         fits_up || !fits_down
     }
 
-    /// Move the window up for the card (the pill now at its bottom), or back down, keeping
-    /// the pill where it is on screen.
+    /// card のために window を上へ移動する (pill は今その下部にある)、または下へ戻し、
+    /// pill を画面上の同じ場所に保持する。
     fn lift(&mut self, ctx: &egui::Context, up: bool) {
         let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
         self.lifted = up;
@@ -707,7 +707,7 @@ impl Mini {
         crate::fullscreen::move_window((outer.min.x * ppp).round() as i32, (outer.min.y * ppp + travel).round() as i32);
     }
 
-    /// Back to the pill's size, once the card has shrunk away.
+    /// card が縮んだ後、pill の size に戻る。
     fn shrink(&mut self, ctx: &egui::Context) {
         if self.lifted {
             self.lift(ctx, false);
@@ -717,7 +717,7 @@ impl Mini {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(PILL_WINDOW));
     }
 
-    /// Where the pill is, for its window at `p`: lower down while the card has lifted it.
+    /// `p` での pill の場所で、その window 用: card が持ち上げている間はより下になる。
     fn pill_place(&self, p: Place, ppp: f32) -> Place {
         let y = if self.lifted { p.y + travel(ppp) } else { p.y };
         clamp_size(Place { y, ..p })
@@ -739,12 +739,12 @@ impl Mini {
         }
     }
 
-    /// Ask for the strip (true) or the full window; started by [`Mini::take_request`].
+    /// strip (true) または full window を要求する; [`Mini::take_request`] により開始される。
     pub fn request(&mut self, on: bool) {
         self.wanted = Some(on);
     }
 
-    /// The switch to start now, if any (not while one runs).
+    /// 今開始すべき切り替えがあればそれ (実行中はなし)。
     pub fn take_request(&mut self) -> Option<bool> {
         if self.switch.is_some() {
             return None;
@@ -752,34 +752,34 @@ impl Mini {
         self.wanted.take()
     }
 
-    /// Where it's headed once queued switches are done: what Ctrl+M flips.
+    /// queue された切り替えが完了した後の行き先: Ctrl+M が反転させるもの。
     pub fn target(&self) -> bool {
         self.wanted.unwrap_or_else(|| self.active())
     }
 
-    /// The strip is showing or on its way.
+    /// strip が表示されている、または表示へ向かっている。
     pub fn active(&self) -> bool {
         self.switch.as_ref().map_or(self.on, |s| s.to_mini)
     }
 
-    /// The strip is showing, or the window is switching either way: the full window's
-    /// pages and now playing aren't up.
+    /// strip が表示されている、または window がどちらかへ切り替え中である: full window の
+    /// page と now playing は表示されていない。
     pub fn busy(&self) -> bool {
         self.on || self.switch.is_some()
     }
 
-    /// The strip is showing (not mid-switch).
+    /// strip が表示されている (切り替え途中ではない)。
     pub fn showing(&self) -> bool {
         self.on && self.switch.is_none()
     }
 
-    /// The pill is up, on the way back included (it's drawn until the window starts
-    /// changing size): the window around it is see-through.
+    /// pill が表示されている (戻る途中も含む。window の size が変わり始めるまで描かれる):
+    /// その周囲の window は透明である。
     pub fn pill_showing(&self) -> bool {
         pill_now() && self.on
     }
 
-    /// This mini player's last place.
+    /// この mini player の最後の場所。
     fn place(&self) -> Option<Place> {
         if video_active() { self.video_place } else { self.place }
     }
@@ -792,7 +792,7 @@ impl Mini {
         }
     }
 
-    /// The old layout stays until the window starts changing size.
+    /// 古い layout は window の size が変わり始めるまで保持される。
     pub fn layout(&self, ctx: &egui::Context) -> Layout {
         match &self.switch {
             Some(sw) if (ctx.viewport_rect().size() - sw.from).length() > 1.0 => Layout::Blank,
@@ -801,9 +801,9 @@ impl Mini {
         }
     }
 
-    /// The full window's place in eframe's format, while eframe's own would be wrong: with
-    /// the strip up or on its way back (eframe's is the strip's), and while the full window
-    /// is still maximized after it (eframe took the strip's as its normal size).
+    /// eframe 自身のものが誤りになる間、eframe の format での full window の場所: strip が
+    /// 表示中または戻る途中 (eframe のものは strip のもの)、およびその後も full window が
+    /// まだ最大化されている間 (eframe は strip のものを通常 size とした)。
     pub fn full_window(&self) -> Option<String> {
         if self.active() || self.switch.is_some() {
             return self.full.map(|(p, max)| p.eframe_window(max));
@@ -811,8 +811,8 @@ impl Mini {
         self.restored_max.map(|p| p.eframe_window(true))
     }
 
-    /// The new layout fades in from `base` (the background's own colour): drawn over
-    /// everything, since pages and popups paint on layers of their own.
+    /// 新しい layout は `base` (背景自体の色) から fade in する: page と popup は独自の layer に
+    /// 描くため、全ての上に描かれる。
     pub fn fade_in(&self, ctx: &egui::Context, now: f64, base: Color32) {
         if theme::anim_off() {
             return;
@@ -826,8 +826,8 @@ impl Mini {
         ctx.layer_painter(layer).rect_filled(ctx.viewport_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
     }
 
-    /// Switch to the strip or back. The full window leaves full screen first (the caller's).
-    /// `video`: going to the mini player with a video on show, which it then plays.
+    /// strip へ切り替える、または戻す。full window は先に full screen を離れる (呼び出し側の処理)。
+    /// `video`: 表示中の video とともに mini player へ移行し、その後それを再生する。
     pub fn toggle(&mut self, ctx: &egui::Context, now: f64, video: bool) {
         if self.switch.is_some() {
             return;
@@ -836,7 +836,7 @@ impl Mini {
         if to_mini {
             VIDEO.store(video, std::sync::atomic::Ordering::Relaxed);
         }
-        // The window's title follows (`App::sync_title`).
+        // window の title は追従する (`App::sync_title`)。
         let mut step = Step::Resize;
         self.card = false;
         if to_mini {
@@ -857,10 +857,10 @@ impl Mini {
         }
     }
 
-    /// Once a frame: drive a switch, note the strip's place, keep the size limits right.
+    /// frame ごとに1回: 切り替えを駆動し、strip の場所を記録し、size limit を正しく保つ。
     pub fn tick(&mut self, ctx: &egui::Context, now: f64) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
-        // winit keeps the limits in pixels: again after a move to another scale or a zoom.
+        // winit は limit を pixel で保持する: 別の scale への移動や zoom の後に再び設定する。
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
             self.limits(ctx, self.on);
         }
@@ -868,11 +868,11 @@ impl Mini {
             self.restored_max = None;
         }
         let (minimized, maximized) = ctx.input(|i| (i.viewport().minimized == Some(true), i.viewport().maximized == Some(true)));
-        // Win+Up or a drag onto the screen's top edge: the strip has one height.
+        // Win+Up または画面の上 edge への drag: strip は1つの高さを持つ。
         if self.showing() && maximized && !minimized {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         }
-        // Minimized, the platform says no place (and the strip's isn't one maximized).
+        // 最小化された場合、platform は場所を伝えず (strip のものは最大化されたものではない)。
         if self.showing()
             && !minimized
             && !maximized
@@ -889,7 +889,7 @@ impl Mini {
         let next = match sw.step {
             Step::Unmaximize => {
                 let down = ctx.input(|i| i.viewport().maximized != Some(true));
-                // Its normal place, at once: closing before the next step still saves it.
+                // 通常の場所を直ちに: 次の step の前に閉じても保存される。
                 if down {
                     self.full = Place::current(ctx).map(|p| (p, true));
                 }
@@ -926,22 +926,22 @@ impl Mini {
         }
     }
 
-    /// Whether a place is (at least partly) on a connected monitor. Test runs live off-screen.
+    /// 場所が接続された monitor 上に (少なくとも部分的に) あるか。Test run は画面外に存在する。
     fn visible(&self, p: Place, frame: Vec2) -> bool {
-        // Its top middle, where it can be grabbed: a sliver on screen isn't enough.
+        // 掴める場所である上部中央: 画面上の細片では不十分である。
         let r = p.rect_px(frame);
         let grip = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0 * p.scale), vec2(r.width().min(120.0 * p.scale), 16.0 * p.scale));
         std::env::var_os("YTM_BACKGROUND").is_some() || (self.screens.on_a_monitor)(grip)
     }
 
-    /// Move and size the window for the new mode; the step to wait in after.
+    /// 新しい mode のために window を移動し size を決める; その後に待つ step。
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
         let now_place = Place::current(ctx);
         let frame = ctx.input(|i| {
             let vp = i.viewport();
             vp.outer_rect.zip(vp.inner_rect).map_or(Vec2::ZERO, |(o, i)| o.size() - i.size())
         });
-        // The pill has no frame of its own, on any system.
+        // pill はどの system でも独自の frame を持たない。
         let frame = if to_mini && pill_now() { Vec2::ZERO } else { frame };
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
@@ -951,7 +951,7 @@ impl Mini {
         if to_mini {
             self.full = now_place.map(|p| (p, self.was_maximized));
             let target = match (self.place(), now_place) {
-                // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
+                // Test run は画面外の現在の場所に留まる; YTM_MINI_W は他の幅を試す。
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
                     let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
                     clamp_size(Place { w, h: mini_size().y, ..here })
@@ -959,7 +959,7 @@ impl Mini {
                 (Some(p), _) if self.visible(p, frame) => p,
                 (_, here) => {
                     let scale = here.map_or(1.0, |h| h.scale);
-                    // Not Windows: the bottom right of the full window, where the player bar was.
+                    // Windows 以外: player bar があった full window の右下。
                     let area = (self.screens.work_area)()
                         .or_else(|| here.map(|h| h.rect_px(frame)))
                         .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
@@ -975,17 +975,17 @@ impl Mini {
             }
             (self.tall, self.lifted, self.grown) = (false, false, false);
             set_level(ctx, false);
-            // Kept until the window has settled: a save meanwhile still writes it.
+            // window が落ち着くまで保持される: その間の save でも書き込まれる。
             match self.full {
                 Some((p, max)) if self.visible(p, frame) => self.go(ctx, p, max, false),
-                // Its monitor is gone: its size, in the middle of the strip's monitor.
+                // その monitor はなくなった: その size で、strip の monitor の中央に置く。
                 full => {
                     let zoom = ctx.zoom_factor();
                     let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
                     let max = full.is_some_and(|(_, max)| max);
                     match ((self.screens.work_area)(), now_place) {
                         (Some(area), Some(here)) => {
-                            // Its new place is the one to save (and restore down to).
+                            // その新しい場所が保存 (および復元) すべきものである。
                             let target = centered(area, size, frame, here.scale, zoom);
                             self.full = Some((target, max));
                             self.go(ctx, target, max, false)
@@ -1001,15 +1001,15 @@ impl Mini {
         }
     }
 
-    /// Move first, then the limits (changing them can resize the window at once, which
-    /// could carry it onto another monitor before the move), then the size.
+    /// 先に移動し、次に limit (それらを変更すると直ちに window が resize され、
+    /// 移動前に別の monitor へ運ばれる可能性がある)、次に size を設定する。
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
         let ppp = ctx.pixels_per_point();
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target.x, target.y) / ppp));
         self.limits(ctx, mini);
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
-            // Points mean another size there: wait for the move to land.
+            // point はそこでは別の size を意味する: 移動が完了するのを待つ。
             return Step::Rescale(target);
         }
         let size = target.size_at(ctx.zoom_factor());
@@ -1021,8 +1021,8 @@ impl Mini {
         Step::Settle(Some(size))
     }
 
-    /// The window's size limits for a mode. Shrinking sets them first, so the full
-    /// window's minimum doesn't hold the strip up.
+    /// mode 用の window の size limit。縮小時は先にそれらを設定するため、full
+    /// window の最小値が strip を妨げない。
     fn limits(&mut self, ctx: &egui::Context, mini: bool) {
         if mini && video_active() {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
@@ -1039,12 +1039,12 @@ impl Mini {
     }
 }
 
-/// The strip: cover, title and artists, rating and playback controls, a seek
-/// line along the bottom, and pin / full window / close at the top right.
+/// strip: cover、title と artist、評価と再生 control、下部に沿った seek
+/// line、そして右上の pin / full window / close。
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.viewport_rect();
-    // Its background moves the window; a double-click goes back to the full window.
+    // その背景は window を移動する; double-click で full window に戻る。
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
     }
@@ -1061,7 +1061,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
 
-    // Title and artists.
+    // title と artist。
     let x0 = art.right() + 12.0;
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
@@ -1076,17 +1076,17 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     }
     text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
 
-    // Top right: pin, full window, close. They show while the pointer is on the strip (or
-    // one of them has the keyboard), over a backdrop, so the title has the whole width.
+    // 右上: pin、full window、close。pointer が strip 上にある間 (または
+    // その1つが keyboard を持っている間) backdrop の上に表示されるため、title は全幅を使える。
     let scope = ui.scope_id();
-    // By a key, not the label: the pin's changes, and its focus has to stay.
+    // label ではなく key による: pin のものは変わり、その focus は保持されなければならない。
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
     let count = if titlebar::custom() { 3.0 } else { 2.0 };
     let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
-    // Opaque, so the title under it fades out instead of showing through.
+    // 不透明であるため、その下の title は透けて見えるのではなく fade out する。
     let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
     ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
     let mut bx = r.right() - 6.0;
@@ -1107,10 +1107,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         if resp.has_focus() {
             ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
         }
-        // Not while still hidden: a quick click there was meant for the strip.
+        // まだ隠れている間は行わない: そこへの素早い click は strip 向けだった。
         resp.clicked() && (reveal > 0.5 || resp.has_focus())
     };
-    // The system's frame has its own close button.
+    // system の frame は独自の close button を持つ。
     if titlebar::custom() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
         close_window(app, &ctx);
     }
@@ -1122,7 +1122,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         app.mini.set_pinned(&ctx, !pinned);
     }
 
-    // One group, centred under the text: like, dislike, previous, play, next, volume.
+    // text の下に中央揃えされた1つの group: like、dislike、previous、play、next、volume。
     let cy = art.bottom() - 17.0;
     let show_dislike = app.rating_settings.player_button;
     let gap = if show_dislike { 36.0 } else { 44.0 };
@@ -1152,7 +1152,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     if let Some(t) = &track {
-        // What's heard, like Now playing's menu: a song version standing in for the music video.
+        // 聞こえているもの、Now playing の menu と同様: music video の代わりとなる曲 version。
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
         let lpos = pos2(cx - gap * if show_dislike { 3.0 } else { 2.0 }, cy);
@@ -1178,7 +1178,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
 
-    // Volume: click to mute, scroll to change.
+    // Volume: click で mute、scroll で変更。
     let vol = app.audio.volume();
     let vpos = pos2(cx + 2.0 * gap, cy);
     let vresp = ui.interact(Rect::from_center_size(vpos, Vec2::splat(32.0)), ui.scope_id().with("mini-vol"), Sense::click());
@@ -1201,7 +1201,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     seek_line(app, ui, r, track.as_ref());
 }
 
-/// What's on the play button, `k` times the strip's size: play, pause or a spinner.
+/// play button 上のもの、`k` 倍の strip の size: play、pause または spinner。
 fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
     let morph = theme::anim_bool(ui.ctx(), "mini-play-morph", app.playing() || app.buffering, 0.18);
     if app.buffering {
@@ -1216,9 +1216,9 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
     }
 }
 
-/// The pill: cover in a progress ring, title and artists; pointing at it slides out
-/// previous, play, next, the card's button and close. Drag to move, double-click for the
-/// full window. The card grows out of it with more of the song and its controls.
+/// pill: progress ring 内の cover、title と artist; 指すと previous、play、next、
+/// card の button と close が slide out する。drag で移動、double-click で
+/// full window へ。card はそこから拡大し、より多くの曲情報と control を含む。
 pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.viewport_rect();
@@ -1226,14 +1226,14 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
         app.mini.set_card(&ctx, false);
     }
     let card_on = app.mini.card;
-    // A seek dragged in the card ends with it; the arrow keys' (`seek_wheel`) goes on.
+    // card 内で drag された seek は card とともに終わる; 矢印 key のもの (`seek_wheel`) は続く。
     if !card_on && !app.seek_wheel.seeking() {
         app.seek_drag = None;
     }
-    // The card waits for its window: grown, and moved up when it opens upwards.
+    // card はその window を待つ: 拡大し、上向きに開く場合は上に移動している。
     let tall = r.height() >= CARD_WINDOW.y - 1.0;
-    // The card's size until the window has it, also after something else (Windows leaving
-    // a snap) sizes it back down: only closing the card shrinks it.
+    // window が card の size を持つまでの card の size で、他のもの (snap を離れる Windows) が
+    // 再び小さくした後も同様: card を閉じることだけが縮小する。
     if app.mini.tall && app.mini.switch.is_none() {
         if tall {
             app.mini.grown = true;
@@ -1247,12 +1247,12 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
         app.mini.lift(&ctx, true);
     }
     let ready = app.mini.grown && (app.mini.lifted || !app.mini.up);
-    // Back from the full window: no card half-shrunk from when it was left.
+    // full window から戻る: 離れたときに半分縮んだ card は残らない。
     if app.mini.shape.is_none() {
         ctx.animate_bool_with_time(egui::Id::unique("pill-card"), card_on && ready, 0.0);
     }
     let grow = theme::anim_bool(&ctx, "pill-card", card_on && ready, 0.3).clamp(0.0, 1.0);
-    // Shut: the window back to the pill's size.
+    // 閉じる: window を pill の size に戻す。
     if !card_on && app.mini.tall && grow <= 0.0 {
         app.mini.shrink(&ctx);
     }
@@ -1260,18 +1260,18 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let width_id = egui::Id::unique("pill-width");
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low).contains(p));
-    // The keyboard opens it too, or Tab would land on buttons nobody can see.
+    // keyboard でも開く。そうでなければ Tab が誰にも見えない button に当たる。
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
-    // A toast takes the text's place, with the pill opened for the room, until it's pointed at.
+    // toast が text の場所を占め、余地のために pill が開かれ、指されるまで続く。
     let toast = app.toast.as_ref().filter(|_| !active).map(|(msg, _)| msg.clone());
     if app.toast.is_some() {
         ctx.request_repaint_after(Duration::from_millis(500));
     }
-    // Lyrics mode can keep the pill at its open width even while the pointer is away; the
-    // controls still only slide out on hover.
+    // lyrics mode では pointer が離れていても pill を開いた幅に保てる; control は
+    // hover 時にのみ slide out する。
     let extended = app.mini.lyrics && app.mini.pill_extended;
-    // Unison's credit opens it too, so the submitter's name fits.
+    // Unison の credit も開かせ、投稿者の名前が収まるようにする。
     let credit = app.mini.lyrics && pill_credit(app).is_some();
     let open = theme::anim_bool(&ctx, "pill-open", active || toast.is_some() || extended || credit, 0.18);
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
@@ -1282,10 +1282,10 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
 
-    // Only once it has settled: a quick second click on More or Less mustn't land on what's
-    // fading in under the pointer, nor count as a double-click on the background. Opening
-    // upwards, the volume slider grows under where More was: it waits out a slow
-    // double-click (Windows allows half a second) too.
+    // 落ち着いた後にのみ: More または Less への素早い2回目の click が pointer の下で fade in
+    // しているものに当たったり、背景への double-click と数えられたりしてはならない。上向きに開く場合、
+    // volume slider は More があった場所の下で拡大する: 遅い double-click (Windows は
+    // 0.5秒を許す) も待つ。
     let wait = app.mini.card_at + 0.5 - ctx.input(|i| i.time);
     if app.mini.card && wait > 0.0 {
         ctx.request_repaint_after(Duration::from_secs_f64(wait));
@@ -1301,12 +1301,12 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
         app.actions.push(Action::Mini(false));
     }
     ui.painter().rect_filled(rect, radius, super::shell::base_color(app));
-    // The cover, full-bleed under everything the card draws: cropped to fill, dimmed the
-    // theme's way so the normal lyrics and controls keep their colours over it. The blur
-    // index blends the sharp cover with the app's blurred cover art.
+    // cover は card が描く全ての下に full-bleed で置かれる: 埋めるために crop され、theme の
+    // 方法で暗くされるため、通常の lyrics と control はその上で色を保つ。blur
+    // index は鮮明な cover と app のぼかされた cover art を blend する。
     if app.mini.cover_bg && grow > 0.5 {
-        // Use the still cover behind the card. The blur slider blends two layers at
-        // paint time, so all its positions share the same blurred texture.
+        // card の後ろには静止した cover を使う。blur slider は描画時に2つの layer を blend する
+        // ため、全ての位置で同じぼかされた texture を共有する。
         let covered = app.art_key.as_deref().filter(|id| Some(*id) == app.current_id()).zip(app.track_art.as_ref());
         match covered {
             Some((id, art)) if app.mini.cover_tex.as_ref().is_none_or(|(key, _)| key != id) => {
@@ -1325,14 +1325,14 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
                 let mut art = ui.new_child(egui::UiBuilder::new().max_rect(card));
                 art.set_clip_rect(rect.intersect(ui.clip_rect()));
                 if let Some((_, tex)) = &app.mini.cover_tex {
-                    // The 64×64 backdrop art, cropped to the card's shape like the cover.
+                    // 64×64 の backdrop art で、cover のように card の shape に合わせて crop される。
                     let aspect = card.width() / card.height().max(1.0);
                     let size = if aspect >= 1.0 { vec2(1.0, 1.0 / aspect) } else { vec2(aspect, 1.0) };
                     let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
                     egui::Image::from_texture(tex).uv(uv).tint(Color32::WHITE).paint_at(&art, card);
                 }
-                // The sharp cover over it: at blur 0 it covers the blurred layer whole;
-                // higher indices let more of the blur through.
+                // その上の鮮明な cover: blur 0 ではぼかされた layer 全体を覆い;
+                // より高い index ではより多くの blur が透ける。
                 let sharp = if app.mini.cover_tex.is_some() { 1.0 - blur } else { 1.0 };
                 if sharp > 0.001 {
                     let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
@@ -1340,18 +1340,18 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let scrim = if theme::light() { theme::with_alpha(Color32::WHITE, 0.5) } else { theme::shade(0.3) };
                 ui.painter().rect_filled(rect, radius, scrim);
-                // Fade the whole backdrop (art and scrim) into the card's own colour, so
-                // the opacity is the share of the art in the final background.
+                // backdrop 全体 (art と scrim) を card 自身の色へ fade させるため、
+                // opacity は最終背景における art の割合になる。
                 ui.painter().rect_filled(rect, radius, super::shell::base_color(app).gamma_multiply(1.0 - alpha));
             }
         }
     }
     ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
 
-    // One fades out before the other fades in, inside the shape as it grows.
+    // shape が拡大する内側で、一方が fade out してから他方が fade in する。
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     inside.set_clip_rect(rect.intersect(ui.clip_rect()));
-    // Disabled without dimming: the fade is enough.
+    // dim せずに無効化する: fade で十分である。
     if !settled {
         inside.visuals_mut().disabled_alpha = 1.0;
         inside.disable();
@@ -1365,17 +1365,17 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// A pill button's id, the same wherever it's asked for (the pill's focus check, its row).
+/// pill button の id で、尋ねられる場所では同じ (pill の focus check、その row)。
 fn pill_btn(key: &str) -> egui::Id {
     egui::Id::unique(("pill-btn", key))
 }
 
-/// What's in the pill: the cover in a progress ring, title and artists or a toast, and the
-/// buttons that slide out. `in_card`: the same row sits at the bottom of the card's lyrics.
+/// pill の中身: progress ring 内の cover、title と artist または toast、そして
+/// slide out する button。`in_card`: 同じ row が card の lyrics の下部にある。
 #[allow(clippy::too_many_arguments)]
 fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<String>, now: f64, in_card: bool, active: bool) {
     let ctx = ui.ctx().clone();
-    // The cover, with how far the song has got around it.
+    // cover と、その周囲での曲の進行度。
     let track = app.current().cloned();
     let c = pos2(rect.left() + 27.0, rect.center().y);
     let status = app.audio.status.clone();
@@ -1399,8 +1399,8 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
     }
 
-    // Title and artists, making room for the buttons as they slide out. The collapsed
-    // pill's mic takes one more button's room there (the card's capsule has its own).
+    // title と artist で、button が slide out するにつれて余地を作る。折りたたまれた
+    // pill の mic はそこで button 1つ分の余地をさらに使う (card の capsule は独自のものを持つ)。
     let shift = if CARD { 26.0 } else { 0.0 };
     let extra = if in_card { 0.0 } else { 26.0 };
     let x0 = c.x + 30.0;
@@ -1411,14 +1411,14 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
     };
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    // The pill's lyric line: Lucid's look whatever theme the app uses, opening when the
-    // lyrics are on and the pointer is away while the title and artists slide up out of it.
+    // pill の lyric line: app が使う theme に関わらず Lucid の見た目で、lyrics が on で
+    // pointer が離れている間に開き、title と artist は上へ slide して外れる。
     let lyrics_on = app.mini.lyrics && !in_card;
-    // Unison's credit takes the title's place once the lyrics are sung, pointer or not.
+    // Unison の credit は、lyrics が歌われた後、pointer に関わらず title の場所を占める。
     let credit = if lyrics_on { pill_credit(app) } else { None };
     let lyrics_show = lyrics_on && !active && toast.is_none() && app.mini.pill_lyric_live && credit.is_none();
     let lyrics_k = theme::anim_bool(&ctx, "pill-lyrics", lyrics_show, 0.22).clamp(0.0, 1.0);
-    // With the wide lyrics pill the line gets the extended text area even at rest.
+    // 幅広い lyrics pill では、静止時でも行は拡張された text area を使う。
     let lyric_rest = if lyrics_on && app.mini.pill_extended { PILL_OPEN } else { PILL_REST };
     let lyric_area = Rect::from_min_max(pos2(rect.right() - lyric_rest + 57.0, rect.top() + 1.0), pos2(rect.right() - 14.0, rect.bottom() - 1.0));
     if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_k > 0.001 || !active) {
@@ -1447,14 +1447,14 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
     }
 
-    // Clickable once most of the way out: a quick pass over the pill shouldn't press
-    // anything. Until then Tab can still get to them, which opens the pill. In the card's
-    // lyrics the row is already out and its buttons are live.
+    // 大部分が出た後に click 可能になる: pill を素早く通過しても何も押してはならない。
+    // それまでは Tab で到達でき、それにより pill が開く。card の lyrics では
+    // row は既に出ており、その button は有効である。
     let live = reveal > 0.5 && (!app.mini.card || in_card);
     let button = |ui: &mut Ui, center: Pos2, key: &str, name: &str| -> egui::Response {
         let sense = if live { Sense::click() } else { Sense::focusable_noninteractive() };
-        // The collapsed pill's mic fits in the gap before the card button with a
-        // slightly smaller hit target; the card's capsule keeps the roomier one.
+        // 折りたたまれた pill の mic は card button の前の隙間に収まり、hit target は
+        // 少し小さい; card の capsule はより広いものを保持する。
         let hit = if in_card { 28.0 } else { 24.0 };
         let resp = named(ui.interact(Rect::from_center_size(center, Vec2::splat(hit)), pill_btn(key), sense), name);
         if resp.has_focus() {
@@ -1464,7 +1464,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     };
     let enabled = track.is_some();
     let right = rect.right();
-    // Which way it'll open from here, while the window is the pill's.
+    // window が pill のものである間、ここからどちらへ開くか。
     let up = if app.mini.tall { app.mini.up } else { app.mini.opens_up(&ctx) };
     let mut buttons = vec![(113.0 + shift + extra, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (47.0 + shift + extra, icon::SKIP_FORWARD, "next", crate::tr!("ui-next")), (21.0, icon::X, "close", crate::tr!("ui-close"))];
     if CARD {
@@ -1472,8 +1472,8 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         buttons.push((47.0, glyph, "card", name));
     }
     if !in_card {
-        // Left of the expand chevron: prev, play, next, lyrics, more, close. The mic
-        // takes the card button's slot where there is no card button (Linux/macOS).
+        // expand chevron の左: prev、play、next、lyrics、more、close。mic は
+        // card button がない場所 (Linux/macOS) では card button の slot を占める。
         buttons.push((47.0 + shift, icon::MIC_VOCAL, "lyrics", crate::tr!("settings-lyrics")));
     }
     for (dx, glyph, key, name) in buttons {
@@ -1506,7 +1506,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
 }
 
-/// Unison's credit, when it's the pill's turn to show it.
+/// Unison の credit で、pill がそれを表示する番になったときのもの。
 fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
     let (id, set) = app.lyrics.as_ref()?;
     let lyrics = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p))?;
@@ -1518,18 +1518,18 @@ fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
     credit_due(app, lyrics, pos - off, off).and(lyrics.unison.clone())
 }
 
-/// Unison asks for its credit under the last line. The mini views show one line at a time,
-/// so it gets its own turn: after the last sung line, or [`CREDIT_SECS`] before the song
-/// ends or crossfades away if that comes first. Some: it's due, with the last line's end.
-/// `t` is lyric time: the position less the lyrics' offset `off`.
+/// Unison は最後の行の下に credit を求める。mini view は一度に1行を表示するため、
+/// それには独自の番がある: 最後に歌われた行の後、または曲の終わりや crossfade が先に来る場合は
+/// その [`CREDIT_SECS`] 前である。Some: 表示時期であり、最後の行の終わりを伴う。
+/// `t` は lyric time: lyrics の offset `off` を引いた position である。
 fn credit_due(app: &App, lyrics: &crate::lyrics::Lyrics, t: f64, off: f64) -> Option<f64> {
     lyrics.unison.as_ref().filter(|_| lyrics.provider.is_unison())?;
-    // The renderer's last sung line, so the card's credits block is the one in focus.
+    // renderer の最後に歌われた行であるため、card の credit block が focus されるものである。
     let last = lyrics.lines.iter().rev().find(|l| !l.instrumental)?;
     let (start, end) = (f64::from(last.start) / 1000.0, f64::from(last.end()) / 1000.0);
     let len = f64::from(song_length(app, app.current()));
-    // As the audio engine crossfades: in real time (more of the song when faster), and
-    // only for songs longer than twice the fade.
+    // audio engine の crossfade として: 実時間で (速いほど曲のより多くの部分)、そして
+    // fade の2倍より長い曲の場合のみ。
     let speed = f64::from(app.audio.status.speed());
     let fade = if app.crossfade { f64::from(app.crossfade_secs) * speed } else { 0.0 };
     let fade = if len > 2.0 * fade { fade } else { 0.0 };
@@ -1537,7 +1537,7 @@ fn credit_due(app: &App, lyrics: &crate::lyrics::Lyrics, t: f64, off: f64) -> Op
     (t >= due).then_some(end)
 }
 
-/// One part of Unison's credit in the pill: a link, underlined on hover.
+/// pill 内の Unison の credit の1部分: link で、hover 時に下線が引かれる。
 fn credit_link(ui: &Ui, pos: Pos2, text: &str, url: &str, font: egui::FontId, color: Color32, width: f32) {
     let g = widgets::galley(ui, text, font, color, width);
     let r = Rect::from_min_size(pos, g.size());
@@ -1551,12 +1551,12 @@ fn credit_link(ui: &Ui, pos: Pos2, text: &str, url: &str, font: egui::FontId, co
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
     ui.painter().galley(pos, g.clone(), color);
-    // The buttons squeeze it while the pointer is on the pill: the whole credit as a tip.
+    // pointer が pill 上にある間 button がそれを圧縮する: credit 全体を tip として表示する。
     widgets::tip_if_elided(ui, r, &g, text);
 }
 
-/// The pill's lyric line: Lucid's look and word sweep, always, whatever theme the rest of
-/// the app uses. It gets the whole lyrics set so its normal scroll rolls the next line in.
+/// pill の lyric line: app の他の部分が使う theme に関わらず、常に Lucid の見た目と単語の sweep を使う。
+/// 通常の scroll で次の行が入るよう、lyrics set 全体を受け取る。
 fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     let Some((id, set)) = app.lyrics.as_ref() else {
         app.mini.pill_lyric_live = false;
@@ -1593,8 +1593,8 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_key = key;
         app.mini.pill_lyric_view.reset();
         app.mini.pill_lyric_h = 0.0;
-        // Keep the songwriters and Unison credit: the renderer appends them after the
-        // last line, and the lyrics must carry their attribution here too.
+        // 作詞者と Unison credit を保持する: renderer は最後の行の後にそれらを追加し、
+        // lyrics はここでもその帰属を保持しなければならない。
         app.mini.pill_lyric_lines = Some(lyrics.clone());
     }
     let full = app.mini.pill_lyric_lines.as_ref().expect("the pill's lyrics were cached above");
@@ -1624,7 +1624,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             size: Some(13.0),
             anchor: Some(0.5),
             padding: Some(0.0),
-            // Light mode gets black ink instead of a dark backdrop behind Lucid's white.
+            // light mode では Lucid の白の後ろの暗い backdrop の代わりに黒い ink を使う。
             ink: theme::light().then_some(Color32::BLACK),
             follow: true,
             active_row: true,
@@ -1646,8 +1646,8 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     app.mini.pill_lyric_live = true;
 }
 
-/// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
-/// it), drawn by the same renderer Now playing uses so its word-by-word sweep is kept.
+/// card の lyrics: 歌唱中の行 (および chrome が隠れている場合はその周囲の行) で、
+/// Now playing が使うのと同じ renderer で描かれるため、単語ごとの sweep が保持される。
 fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let message = |ui: &Ui, msg: &str| {
         let g = widgets::galley(ui, msg, theme::regular(13.0), theme::text_dim(), area.width() - 24.0);
@@ -1670,7 +1670,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut h);
         lyrics.provider.key().hash(&mut h);
-        // A download's submitter arrives after its lyrics.
+        // download の投稿者はその lyrics の後に到着する。
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
@@ -1679,8 +1679,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     if app.mini.lyric_key != key || app.mini.lyric_lines.is_none() {
         app.mini.lyric_key = key;
         app.mini.lyric_view.reset();
-        // Keep the songwriters and Unison credit: the renderer appends them after the
-        // last line, and the lyrics must carry their attribution here too.
+        // 作詞者と Unison credit を保持する: renderer は最後の行の後にそれらを追加し、
+        // lyrics はここでもその帰属を保持しなければならない。
         app.mini.lyric_lines = Some(lyrics.clone());
     }
     let full = app.mini.lyric_lines.as_ref().expect("the lyrics were cached above");
@@ -1689,13 +1689,13 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
     let t = pos - off;
-    // Unison's credit gets its turn before a crossfade can take the song away.
+    // Unison の credit は crossfade が曲を奪う前にその番を得る。
     let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
-    // The whole lyrics are fed to the renderer, so its normal scroll runs between lines.
-    // With the chrome showing, the band is only the line being sung: the next line rolls
-    // through during the transition, but at rest only the active line is in the card. With
-    // the chrome hidden, the band opens to the whole card and the neighbours show, fading
-    // toward its edges like the normal player.
+    // lyrics 全体が renderer に渡されるため、その通常の scroll が行の間に実行される。
+    // chrome 表示中は band は歌唱中の行のみである: 次の行は遷移中に roll するが、
+    // 静止時は card 内には active な行のみがある。chrome が隠れている場合は band は card 全体に開き、
+    // 隣接する行が表示される。
+    // その edge に向かって fade する、通常の player のように。
     let target_h = if app.mini.lyric_h > 0.0 { (app.mini.lyric_h + 12.0).min(area.height()) } else { 96.0_f32.min(area.height()) };
     let one_h = ui.ctx().animate_value_with_time(egui::Id::unique(("mini-lyric-band", key)), target_h, 0.2);
     let band_h = egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0));
@@ -1722,7 +1722,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             size: None,
             anchor: None,
             padding: None,
-            // The card goes light in light mode: its lyrics go black to stay readable.
+            // card は light mode では明るくなる: 読みやすさを保つため lyrics は黒になる。
             ink: theme::light().then_some(Color32::BLACK),
             follow: false,
             active_row: false,
@@ -1739,8 +1739,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = out.active_h;
     }
     if let Some(s) = out.seek {
-        // A line clicked in the card seeks like one in Now playing: leave any reader
-        // scrolling behind, and put the line's time on the player's clock.
+        // card 内で click された行は Now playing 内のものと同様に seek する: 読者の
+        // scroll を置いていき、行の時間を player の clock に置く。
         let at = s + app.lyric_prefs.offset(id, full.provider, full.sync == crate::lyrics::Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
         app.mini.lyric_view.resume();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
@@ -1750,8 +1750,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     }
 }
 
-/// The pill's card: where it's playing from, the cover, song details and rating controls,
-/// a seek bar with the times, shuffle / previous / play / next / repeat, and volume.
+/// pill の card: 再生元、cover、曲の詳細と評価 control、
+/// 時間付きの seek bar、shuffle / previous / play / next / repeat、そして volume。
 fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let ctx = ui.ctx().clone();
     let (l, rt, top) = (cr.left() + 18.0, cr.right() - 18.0, cr.top());
@@ -1762,13 +1762,13 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         widgets::icon_button(&mut child, glyph, size, name, active).clicked()
     };
 
-    // In lyrics mode the card can be just the lyrics: its top bar and player controls
-    // slide away until the pointer comes back, and a moment after it leaves.
+    // lyrics mode では card は lyrics のみになり得る: その上部 bar と player control は
+    // pointer が戻るまで離れ、離れた後もしばらく離れたままになる。
     let lyrics_mode = app.mini.lyrics && enabled;
     let wants_autohide = lyrics_mode && app.mini.lyrics_autohide && !ctx.input(|i| i.has_touch_screen());
-    // Only while a line is there to keep the card's company: messages and the lead-in
-    // before the first line keep the bars. A song change keeps the old answer for its
-    // first frame, so the chrome doesn't flash back in.
+    // card に付き合う行がある間のみ: message と最初の行の前の lead-in は
+    // bar を保持する。曲の変更は最初の frame の間古い答えを保持するため、
+    // chrome が一瞬戻ることはない。
     let autohide = wants_autohide && app.mini.lyric_h > 0.0;
     let hovered = ctx.pointer_hover_pos().is_some_and(|p| cr.contains(p));
     if hovered {
@@ -1776,11 +1776,11 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
     let lingering = now - app.mini.chrome_at < 0.35;
     let target = !autohide || hovered || lingering || app.toast.is_some();
-    // One value drives both bars and the lyric area, so they leave and the line recentres
-    // as a single motion. Not auto-hiding, it's held fully out.
+    // 1つの値が両方の bar と lyric area を駆動するため、それらが離れ、行が再び中央に来るのが
+    // 1つの動きになる。自動で隠れない場合は完全に表示されたまま保持される。
     let chrome = theme::anim_bool(&ctx, "mini-chrome", target, if wants_autohide { 0.32 } else { 0.0 }).clamp(0.0, 1.0);
-    // With the chrome out of the way, the lyrics open from the active line to the whole
-    // card; hovering closes them again as the bars come back.
+    // chrome が邪魔にならない場合、lyrics は active な行から card 全体へ開く;
+    // hover すると bar が戻るにつれて再び閉じる。
     let open = if wants_autohide { 1.0 - chrome } else { 0.0 };
     if autohide && !hovered && lingering {
         ctx.request_repaint_after(Duration::from_secs_f64(0.35 - (now - app.mini.chrome_at)));
@@ -1790,14 +1790,14 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let mut header_ui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
         header_ui.set_clip_rect(cr.intersect(ui.clip_rect()));
         header_ui.multiply_opacity(chrome);
-        // Faded out, its buttons mustn't take clicks meant for the lyrics.
+        // fade out した場合、その button は lyrics 向けの click を受けてはならない。
         if chrome < 0.5 {
             header_ui.visuals_mut().disabled_alpha = 1.0;
             header_ui.disable();
         }
         let ui = &mut header_ui;
-        // Where it's playing from (its name opens it in the full window); keep on top, the full
-        // window and back to the pill beside it.
+        // 再生元 (その名前で full window 内で開く); 最前面保持、full
+        // window、pill へ戻るものをその隣に置く。
         let head = top + 30.0 - (1.0 - chrome) * HEADER_H;
         if button(ui, pos2(rt - 8.0, head), if app.mini.up { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 16.0, crate::tr!("player-less"), false) {
             app.mini.set_card(&ctx, false);
@@ -1815,13 +1815,13 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             app.mini.lyrics = !lyrics;
         }
         let head_w = rt - 134.0 - l;
-        // A toast ("Only the host can shuffle the jam", "Sign in to like songs") takes the header's place while
-        // it lasts, kept through its fade-out.
+        // toast ("Only the host can shuffle the jam", "Sign in to like songs") はそれが続く間 header の場所を占め、
+        // その fade-out を通じて保持される。
         let toast_id = egui::Id::unique("card-toast");
         if let Some((msg, _)) = &app.toast {
             ctx.data_mut(|d| d.insert_temp(toast_id, msg.clone()));
         }
-        // Still opening: whatever the toast is now, without fading out an old one.
+        // まだ開いている間: 現在の toast が何であれ、古いものを fade out しない。
         if !ui.is_enabled() {
             ctx.animate_bool_with_time(egui::Id::unique(toast_id), app.toast.is_some(), 0.0);
         }
@@ -1830,7 +1830,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             let g = ui.painter().layout(msg, theme::semibold(13.0), theme::text().gamma_multiply(tt), head_w);
             ui.painter().galley(pos2(l, head - g.size().y / 2.0 + 4.0 * (1.0 - tt)), g, theme::text());
         }
-        // Faded under the toast, and not clickable once it has mostly taken over.
+        // toast の下で fade し、大部分を占めた後は click できない。
         let live = tt < 0.5;
         {
             let mut from_ui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
@@ -1848,7 +1848,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
                         ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
                     }
                     if resp.clicked() {
-                        // Liked Music is Library › Songs, where it was played from.
+                        // Liked Music は再生元である Library › Songs である。
                         let liked = matches!(&target, crate::model::Target::Playlist(id) if id == super::lists::LIKED_MUSIC);
                         app.actions.push(Action::Mini(false));
                         app.actions.push(if liked { Action::Go(super::Page::Library(super::LibTab::Songs)) } else { Action::Open(target) });
@@ -1863,13 +1863,13 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
 
     if lyrics_mode {
         let bar = Rect::from_min_max(pos2(cr.left() + 7.0, cr.bottom() - 12.0 - 56.0), pos2(cr.right() - 7.0, cr.bottom() - 12.0));
-        // The lyrics take the room the chrome leaves. With it out, equal insets top and
-        // bottom put the line being sung at the card's own centre.
+        // lyrics は chrome が残した余地を使う。それがない場合、上下の等しい inset により
+        // 歌唱中の行は card 自身の中央に来る。
         let area_top = egui::lerp(top + HEADER_H..=top + 12.0, 1.0 - chrome);
         let area_bottom = egui::lerp(bar.top() - 8.0..=cr.bottom() - 12.0, 1.0 - chrome);
         let area = Rect::from_min_max(pos2(l, area_top), pos2(cr.right() - 38.0, area_bottom));
         card_lyrics(app, ui, area, open, now);
-        // The same capsule as the collapsed pill, sliding out the bottom of the card.
+        // 折りたたまれた pill と同じ capsule で、card の下部から slide out する。
         if chrome > 0.001 {
             let bar = bar.translate(vec2(0.0, (1.0 - chrome) * (bar.height() + 16.0)));
             ui.painter().rect_filled(bar, bar.height() / 2.0, theme::panel(0.4).gamma_multiply(chrome));
@@ -1877,14 +1877,14 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
             bar_ui.set_clip_rect(bar.intersect(ui.clip_rect()));
             bar_ui.multiply_opacity(chrome);
-            // Faded out, its buttons mustn't take clicks meant for the lyrics.
+            // fade out した場合、その button は lyrics 向けの click を受けてはならない。
             if chrome < 0.5 {
                 bar_ui.visuals_mut().disabled_alpha = 1.0;
                 bar_ui.disable();
             }
             pill_row(app, &mut bar_ui, bar, 1.0, None, now, true, true);
         }
-        // The right edge sets the volume: no slider in the card's lyrics.
+        // 右 edge が volume を設定する: card の lyrics には slider はない。
         let zone = Rect::from_min_max(pos2(cr.right() - 36.0, area_top), pos2(cr.right() - 6.0, area_bottom));
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
@@ -1897,7 +1897,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         if show {
             let vol = app.audio.volume();
             let alpha = if zresp.hovered() { 1.0 } else { ((app.mini.volume_at - now) / theme::secs(1.2)).clamp(0.0, 1.0) as f32 };
-            // A small percentage at the top of the strip, then the level itself.
+            // strip の上部に小さい percent 表示、次に level 自体。
             let pct = format!("{}%", (vol * 100.0).round() as u32);
             let g = widgets::galley(ui, &pct, theme::regular(10.0), theme::text().gamma_multiply(alpha), zone.width());
             let tag = Rect::from_center_size(pos2(zone.center().x, zone.top() + g.size().y / 2.0 + 3.0), g.size() + vec2(6.0, 3.0));
@@ -1914,7 +1914,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         return;
     }
 
-    // The cover, title, artists, album and rating controls.
+    // cover、title、artist、album と評価 control。
     let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
     match &track {
         Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 4.0, 1.0),
@@ -1923,7 +1923,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
         }
     }
-    // The cover is the card's play/pause: a click there, and again to carry on.
+    // cover は card の play/pause である: そこで click し、再開するために再び click する。
     let art_hit = ui.interact(art, ui.scope_id().with("card-art"), Sense::click());
     let art_hit = named(art_hit, if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     let art_hit = if enabled { art_hit.on_hover_cursor(egui::CursorIcon::PointingHand) } else { art_hit };
@@ -1947,7 +1947,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         }
     }
     if let Some(t) = &track {
-        // What's heard, like Now playing's menu: a song version standing in for the music video.
+        // 聞こえているもの、Now playing の menu と同様: music video の代わりとなる曲 version。
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
         let lpos = pos2(rt - if show_dislike { 44.0 } else { 8.0 }, art.center().y);
@@ -1975,7 +1975,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
 
     card_seek(app, ui, Rect::from_min_max(pos2(l, top + 146.0), pos2(rt, top + 146.0)), track.as_ref());
 
-    // Shuffle, previous, play, next, repeat.
+    // Shuffle、previous、play、next、repeat の順である。
     let cy = top + 192.0;
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
@@ -2016,7 +2016,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         app.toggle();
     }
 
-    // Volume: the speaker mutes, the slider sets it.
+    // Volume: speaker は mute し、slider は設定する。
     let vy = top + 232.0;
     let vol = app.audio.volume();
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
@@ -2026,7 +2026,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     super::shell::volume_slider(app, ui, Rect::from_min_max(pos2(l + 30.0, vy - 10.0), pos2(rt, vy + 10.0)), "card-vol");
 }
 
-/// Mute, keeping the volume to go back to, or go back to it.
+/// mute し、戻るための volume を保持するか、それに戻る。
 pub(super) fn toggle_mute(app: &mut App, ui: &Ui) {
     let vol = app.audio.volume();
     let stash = super::shell::unmute_id();
@@ -2038,7 +2038,7 @@ pub(super) fn toggle_mute(app: &mut App, ui: &Ui) {
     }
 }
 
-/// The card's seek bar along `line`, with the time so far and the song's length under it.
+/// `line` に沿った card の seek bar で、その下に経過時間と曲の長さがある。
 fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model::Track>) {
     let total = song_length(app, track);
     let pos = app.seek_drag.unwrap_or(app.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0));
@@ -2062,12 +2062,12 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
     widgets::time_at(ui, pos2(bar.left(), bar.bottom() + 7.0), egui::Align2::LEFT_TOP, &fmt_time(pos as u32), font.clone(), theme::text_faint());
     let g = widgets::time_galley(ui, &super::fmt_end(pos, total, app.time_left), font.clone(), theme::text_faint());
     let r = Rect::from_min_size(pos2(bar.right() - g.size().x, bar.bottom() + 7.0), g.size());
-    // With no length yet there's no time left to show: just the 0:00.
+    // 長さがまだない場合は残り時間は表示できない: 0:00 のみである。
     if total > 0.0 {
-        // As wide as it gets (all the time left), so a second click doesn't land on the card
-        // (a double click there opens the main window).
+        // 最大の幅 (残り時間全て) であるため、2回目の click が card に当たらない
+        // (そこへの double click は main window を開く)。
         let w = widgets::time_galley(ui, &super::fmt_end(0.0, total, true), font, theme::text_faint()).size().x;
-        // Below the seek line's own hit, so a click just under its end still seeks.
+        // seek line 自身の hit の下であるため、その終わりのすぐ下の click でも seek する。
         let hit = Rect::from_min_max(pos2(bar.right() - w, r.top().max(resp.rect.bottom())), r.max);
         widgets::time_toggle(ui, hit, r.min, g, [theme::text_faint(), theme::text()], &mut app.time_left);
     } else {
@@ -2087,9 +2087,9 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
     }
 }
 
-/// Picture in picture: the video filling the window (its cover for a song that plays
-/// after it). Pointed at, previous / play / next over it, pin, the full window and close
-/// at the top right, and a seek line. Drag to move, double-click for the full window.
+/// Picture in picture: window を埋める video (その後に再生される曲についてはその cover)。
+/// 指すとその上に previous / play / next、右上に pin、full window と close、
+/// そして seek line。drag で移動、double-click で full window へ。
 pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.viewport_rect();
@@ -2100,7 +2100,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let track = app.current().cloned();
     let video = app.shown_video().cloned();
     let frame = video.as_ref().and_then(|t| super::layout::video_frame(app, &ctx, t));
-    // The window takes its shape (see `keep_shape`); a song without a video leaves it be.
+    // window はその shape になる (`keep_shape` 参照); video のない曲はそのままにする。
     app.mini.video_shape = frame.as_ref().map(|tex| tex.size_vec2()).filter(|s| s.x > 0.0 && s.y > 0.0).map(|s| s.x / s.y);
     match (&frame, &video, &track) {
         (Some(tex), _, _) => {
@@ -2116,7 +2116,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         (None, None, None) => icon_at(ui, r.center(), icon::MUSIC, 32.0, theme::text_faint()),
     }
 
-    // The controls, while pointed at (or one has the keyboard).
+    // pointer が指している間 (またはその1つが keyboard を持っている間) の control。
     let keys = ["prev", "play", "next", "pin", "full", "close"];
     let btn_id = |key: &str| egui::Id::unique(("pip-btn", key));
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| keys.iter().any(|k| btn_id(k) == f));
@@ -2139,11 +2139,11 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         }
         resp
     };
-    // Not while still fading in: a quick click there was meant for the window.
+    // まだ fade in している間は行わない: そこへの素早い click は window 向けだった。
     let live = |resp: &egui::Response| resp.clicked() && (reveal > 0.5 || resp.has_focus());
     let white = Color32::WHITE.gamma_multiply(reveal);
 
-    // Previous, play, next, in the middle.
+    // previous、play、next を中央に。
     let c = r.center();
     let gap = (r.width() * 0.16).clamp(48.0, 84.0);
     let prev = btn(ui, c - vec2(gap, 0.0), 44.0, "prev", crate::tr!("ui-previous"));
@@ -2163,7 +2163,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         app.toggle();
     }
 
-    // Top right: close (with no system frame to have one), the full window, pin.
+    // 右上: close (それを持つ system frame がない場合)、full window、pin。
     let mut x = r.right() - 22.0;
     let mut corner = |ui: &mut Ui, glyph: char, key: &str, name: &str| -> bool {
         let resp = btn(ui, pos2(x, r.top() + 22.0), 32.0, key, name);
@@ -2187,7 +2187,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     seek_line(app, &mut faded, r, track.as_ref());
 }
 
-/// What the mini player's × does.
+/// mini player の × が行うこと。
 fn close_window(app: &mut App, ctx: &egui::Context) {
     match CLOSE {
         CloseButton::LikeFullWindow => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -2195,12 +2195,12 @@ fn close_window(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The song's length in seconds: its stream's, else what it's listed with, else 0.
+/// 曲の長さ (秒): その stream のもの、なければ一覧にあるもの、なければ 0。
 fn song_length(app: &App, track: Option<&crate::model::Track>) -> f32 {
     app.audio.status.duration().map(|d| d.as_secs_f32()).or(track.and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
 }
 
-/// A line along the bottom; thicker on hover, with the time under the pointer.
+/// 下部に沿った line; hover 時により太くなり、pointer の下に時間がある。
 fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::Track>) {
     let status = app.audio.status.clone();
     let total = song_length(app, track);
@@ -2222,7 +2222,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
     if h > 0.0
         && let Some(p) = resp.hover_pos().or(resp.interact_pointer_pos())
     {
-        // With the time left on, what would be left from there.
+        // 残り時間表示が on の場合、そこから残るはずのもの。
         let txt = super::fmt_running(at(p), total, app.time_left);
         let g = widgets::time_galley(ui, &txt, theme::semibold(11.5), Color32::WHITE);
         let half = g.size().x / 2.0 + 6.0;
@@ -2251,14 +2251,14 @@ mod tests {
     #[test]
     fn picture_in_picture_takes_the_videos_shape_within_its_limits() {
         let wide = 16.0 / 9.0;
-        // A 4:3 video in the first 16:9 window: the width stays.
+        // 最初の 16:9 window 内の 4:3 video: 幅は保持される。
         assert_eq!(in_shape(4.0 / 3.0, vec2(480.0, 270.0), false, VIDEO_MIN, VIDEO_MAX), vec2(480.0, 360.0));
-        // Made taller: the height stays.
+        // より高くされた: 高さは保持される。
         assert_eq!(in_shape(wide, vec2(480.0, 360.0), true, VIDEO_MIN, VIDEO_MAX), vec2(640.0, 360.0));
-        // Never past the limits, in either direction, and still the video's shape.
+        // どちらの方向でも制限を決して越えず、video の shape のままである。
         assert_eq!(in_shape(wide, vec2(2000.0, 100.0), false, VIDEO_MIN, VIDEO_MAX), vec2(1280.0, 720.0));
         assert_eq!(in_shape(wide, vec2(100.0, 100.0), false, VIDEO_MIN, VIDEO_MAX), vec2(240.0, 135.0));
-        // A tall video can't be wider than the tallest window allows.
+        // 背の高い video は最も高い window が許すより広くなれない。
         let tall = in_shape(9.0 / 16.0, vec2(480.0, 270.0), false, VIDEO_MIN, VIDEO_MAX);
         assert!(tall.y <= VIDEO_MAX.y + 0.01 && (tall.x / tall.y - 9.0 / 16.0).abs() < 0.001);
     }
@@ -2267,7 +2267,7 @@ mod tests {
     fn the_side_a_resize_changed_more_is_the_one_kept() {
         assert!(height_led(vec2(480.0, 270.0), vec2(490.0, 400.0)));
         assert!(!height_led(vec2(480.0, 270.0), vec2(700.0, 280.0)));
-        // Both by the same share: the width.
+        // 両方とも同じ割合: 幅である。
         assert!(!height_led(vec2(400.0, 200.0), vec2(800.0, 400.0)));
     }
 
@@ -2276,18 +2276,18 @@ mod tests {
         let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(2560.0, 1400.0));
         let p = corner_place(area, Vec2::ZERO, 1.0, 1.0);
         assert_eq!((p.x, p.y, p.w, p.h), (2560.0 - 400.0 - 16.0, 1400.0 - 112.0 - 16.0, SIZE.x, SIZE.y));
-        // Scaled: pixels grow with the scale, points don't.
+        // scale された: pixel は scale とともに増えるが、point は増えない。
         let p = corner_place(area, vec2(0.0, 0.0), 1.5, 1.0);
         assert_eq!((p.x, p.y, p.w), (2560.0 - 600.0 - 24.0, 1400.0 - 168.0 - 24.0, SIZE.x));
-        // A second monitor left of the main one has negative coordinates.
+        // main の左にある2番目の monitor は負の座標を持つ。
         let left = Rect::from_min_max(pos2(-1920.0, 100.0), pos2(0.0, 1140.0));
         let p = corner_place(left, vec2(2.0, 2.0), 1.0, 1.0);
         assert_eq!((p.x, p.y), (-402.0 - 16.0, 1140.0 - 114.0 - 16.0));
-        // Never past the area's top left, however small it is.
+        // どれだけ小さくても、area の左上を決して越えない。
         let tiny = Rect::from_min_max(pos2(10.0, 20.0), pos2(200.0, 50.0));
         let p = corner_place(tiny, Vec2::ZERO, 1.0, 1.0);
         assert_eq!((p.x, p.y), (10.0, 20.0));
-        // Zoomed in, a point is bigger: the strip still ends at the margin.
+        // zoom in すると point は大きくなる: strip は依然 margin で終わる。
         let p = corner_place(area, Vec2::ZERO, 1.0, 2.0);
         assert_eq!((p.x, p.y, p.zoom), (2560.0 - 800.0 - 16.0, 1400.0 - 224.0 - 16.0, 2.0));
     }
@@ -2299,9 +2299,9 @@ mod tests {
         let (rest, open) = (shape(PILL_REST), shape(PILL_OPEN));
         assert_eq!(rest.2, open.2);
         assert!(open.0 < rest.0);
-        // The open pill fills its window.
+        // 開いた pill はその window を埋める。
         assert_eq!(open, (0, 0, (PILL_WINDOW.x * ppp).ceil() as i32, (PILL_WINDOW.y * ppp).ceil() as i32, 87));
-        // The card fills its window; the pill sits at either end of it.
+        // card はその window を埋める; pill はそのどちらかの端にある。
         let tall = Rect::from_min_size(Pos2::ZERO, CARD_WINDOW);
         let c = region(card_rect(tall), CARD_RADIUS, ppp);
         assert_eq!(c, (0, 0, (CARD_WINDOW.x * ppp).ceil() as i32, (CARD_WINDOW.y * ppp).ceil() as i32, c.4));
@@ -2314,7 +2314,7 @@ mod tests {
         let area = Rect::from_min_max(pos2(1920.0, 0.0), pos2(3840.0, 1040.0));
         let p = centered(area, vec2(1200.0, 780.0), Vec2::ZERO, 1.0, 1.0);
         assert_eq!((p.x, p.y, p.w, p.h), (1920.0 + 360.0, 130.0, 1200.0, 780.0));
-        // Bigger than the area: its top left stays on it.
+        // area より大きい: その左上はその上に留まる。
         let p = centered(area, vec2(1000.0, 800.0), Vec2::ZERO, 2.0, 1.0);
         assert_eq!((p.x, p.y), (1920.0, 0.0));
     }
@@ -2342,18 +2342,18 @@ mod tests {
         let p = Place { x: -1500.0, y: 900.0, w: 420.0, h: SIZE.y, scale: 1.5, zoom: 1.25 };
         let back: Place = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(back, p);
-        // Saved before places had a zoom: unzoomed.
+        // 場所に zoom がなかった頃に保存された: zoom されていない。
         let old: Place = serde_json::from_str(r#"{"x":1.0,"y":2.0,"w":400.0,"h":112.0,"scale":1.0}"#).unwrap();
         assert_eq!(old.zoom, 1.0);
-        // A full window kept at 100% comes back the same size in pixels at 125%.
+        // 100% で保持された full window は 125% では pixel で同じ size に戻る。
         assert_eq!(Place { w: 1250.0, h: 1000.0, zoom: 1.0, ..p }.size_at(1.25), vec2(1000.0, 800.0));
         let m = Mini::load(|k| (k == "mini_window").then(|| serde_json::to_string(&p).unwrap()));
         assert_eq!(m.place, Some(p));
         assert_eq!(m.pinned, PINNED_BY_DEFAULT);
         let m = Mini::load(|k| (k == "mini_pinned").then(|| "0".to_owned()));
         assert!(!m.pinned && m.place.is_none() && !m.active());
-        // The lyrics' auto-hide and cover background are on unless turned off; the
-        // background starts slightly blurred and mostly visible.
+        // lyrics の auto-hide と cover 背景は off にしない限り on である;
+        // 背景は少しぼかされ、大部分が見える状態から始まる。
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));

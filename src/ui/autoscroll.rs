@@ -1,63 +1,63 @@
-//! Middle-click autoscroll, as in a browser (#478): a middle click over something that
-//! scrolls puts a marker there, and the further the pointer goes above or below it, the
-//! faster that scrolls. Another click or Esc ends it; so does letting go of the middle
-//! button after dragging with it held.
+//! ブラウザと同様の中クリックによる autoscroll (#478): スクロールするものの上で
+//! 中クリックするとそこに marker が置かれ、pointer がその上下へ離れるほど、
+//! スクロールが速くなります。別のクリックか Esc で終了します。中ボタンを押したまま
+//! ドラッグした後にボタンを離した場合も終了します。
 //!
-//! It works on the window's input, before egui sees it, so every scrolling list and page
-//! gets it the same way the wheel does: the clicks and moves meanwhile stay out of egui,
-//! whose pointer stays on the marker, and the scroll goes in as wheel moves there. Whether
-//! anything there scrolls is asked the same way: a nudge too small to see, down and then
-//! up, and whether something took it.
+//! window の input に対して、egui がそれを見る前に動作するため、スクロールするすべての list と page が
+//! wheel と同じ方法でこれを受けます。その間、クリックと移動は egui には渡らず、
+//! egui の pointer は marker 上にとどまり、スクロールはそこへの wheel 移動として入力されます。
+//! そこにあるものがスクロールするかどうかも同じ方法で確認します。見えないほど小さい nudge を下方向、次に
+//! 上方向へ送り、何かがそれを受け取ったかどうかを見ます。
 
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, vec2};
 
 use crate::theme;
 
-/// Within this many points of the marker, nothing scrolls.
+/// marker からこの points 数以内では、スクロールしません。
 const DEAD_ZONE: f32 = 14.0;
-/// The nudge that asks whether anything under the click scrolls (points).
+/// クリックの下にあるものがスクロールするかを確認する nudge (points) です。
 const PROBE: f32 = 0.05;
-/// Points a second, a point past the dead zone; it gains a little more per point after.
+/// 1 秒あたりの points 数で、dead zone を超えた 1 point 分です。その後は point ごとに少しずつ増えます。
 const SPEED: f32 = 5.0;
 const ACCEL: f32 = 0.04;
 const MAX_SPEED: f32 = 6000.0;
-/// With smooth scrolling on, the speed eases into a change over about this long (s).
+/// smooth scrolling が有効な場合、速度はこの程度の時間 (秒) をかけて変化へ滑らかに移行します。
 const EASE: f32 = 0.08;
 
 #[derive(Default)]
 pub(super) struct Autoscroll {
     state: State,
-    /// Where the pointer really is. egui's stays on the marker meanwhile.
+    /// pointer の実際の位置です。その間、egui 側の pointer は marker 上にとどまります。
     pointer: Pos2,
-    /// Buttons whose release stays out of egui, as their press did (a bit each).
+    /// 押下と同様に、離す操作も egui には渡らない button です (それぞれ 1 bit)。
     swallow: u8,
-    /// Of those, the ones held when the window lost focus: their release may have gone
-    /// elsewhere, so they don't keep it from starting, though one that comes is still kept.
+    /// そのうち、window が focus を失ったときに押されていたものです。その離す操作は別の場所へ
+    /// 行った可能性があるため開始の妨げにはなりませんが、実際に来たものは保持されます。
     lost: u8,
-    /// Buttons egui heard go down and not yet up. None of these or of `swallow` may be
-    /// down, for it to start.
+    /// egui が押下を認識し、まだ離されていない button です。これらと `swallow` のいずれも
+    /// 押下されていないことが、開始の条件です。
     down: u8,
-    /// The Esc that ended it: it stays out of egui till it's let go, repeats and all.
+    /// これを終了させた Esc です。離されるまではリピートも含め egui には渡りません。
     swallow_esc: bool,
-    /// The paste that came with the middle press, for egui if nothing there scrolls.
+    /// 中ボタンの押下に伴った paste です。そこにあるものがスクロールしない場合に egui へ渡します。
     paste: Option<Event>,
-    /// The same for the click: where, and whether it's been let go yet.
+    /// クリックについても同様です。場所と、すでに離されたかどうかです。
     click: Option<(Pos2, bool)>,
-    /// The frame ran to its end and asked whether anything took the scroll. A frame that
-    /// returns early (the mini player) doesn't, and then it ends.
+    /// frame が最後まで実行され、スクロールを何かが受け取ったかを確認しました。途中で
+    /// 早期 return する frame (mini player) では確認されず、その場合は終了します。
     checked: bool,
-    /// egui hears where the pointer went, once it's over.
+    /// 終了したら、egui に pointer の移動先が伝わります。
     restore: bool,
-    /// The same, a frame late: the paste's frame keeps egui's pointer where it clicked.
+    /// 同様の処理を 1 frame 遅れて行います。paste の frame では egui の pointer はクリックした位置にとどまります。
     restore_next: bool,
-    /// A wheel went through to egui this frame, so the scroll isn't only the nudge.
+    /// この frame で wheel が egui へ通過したため、スクロールは nudge だけではありません。
     wheeled: bool,
-    /// The pointer left the window meanwhile.
+    /// その間に pointer が window の外へ出ました。
     gone: bool,
     speed: f32,
-    /// When the last frame's input came, for how long each step lasts.
+    /// 前回の frame の input が来た時刻です。各 step の長さの基準になります。
     last: Option<f64>,
-    /// This frame's scroll, to see at its end whether anything took it.
+    /// この frame のスクロールです。frame の最後に何かがそれを受け取ったかを確認するために使います。
     sent: f32,
     pub(super) smooth: bool,
 }
@@ -66,7 +66,7 @@ pub(super) struct Autoscroll {
 enum State {
     #[default]
     Off,
-    /// Asking whether anything under `at` scrolls: down first, then `up`.
+    /// `at` の下にあるものがスクロールするかを確認中です。まず下方向、次に `up` です。
     Probe { at: Pos2, up: bool, held: bool, moved: bool },
     On { at: Pos2, held: bool, moved: bool },
 }
@@ -75,8 +75,8 @@ fn bit(button: PointerButton) -> u8 {
     1 << button as u8
 }
 
-/// How fast (points a second, down positive) the page scrolls with the pointer `dy`
-/// below the marker.
+/// page がスクロールする速さ (1 秒あたりの points 数、下方向が正) です。pointer の `dy` は
+/// marker の下方向への距離です。
 fn speed(dy: f32) -> f32 {
     let past = (dy.abs() - DEAD_ZONE).max(0.0);
     ((SPEED * past + ACCEL * past * past).min(MAX_SPEED)).copysign(dy)
@@ -87,7 +87,7 @@ impl Autoscroll {
         self.state != State::Off
     }
 
-    /// Ends it, if it's on: the page it scrolls went (back from the keyboard, say).
+    /// 有効な場合に終了します。スクロール対象の page が切り替わった場合 (keyboard から戻った場合など) です。
     pub(super) fn cancel(&mut self) {
         if self.active() {
             self.end();
@@ -95,7 +95,7 @@ impl Autoscroll {
     }
 
     fn end(&mut self) {
-        // The middle button still down lets go unseen, as its press went.
+        // まだ押されている中ボタンは、その押下と同様に、認識されずに離されます。
         if matches!(self.state, State::Probe { held: true, .. } | State::On { held: true, .. }) {
             self.swallow |= bit(PointerButton::Middle);
         }
@@ -105,8 +105,8 @@ impl Autoscroll {
         self.restore = true;
     }
 
-    /// Takes the frame's clicks and moves while it's on, and adds its scroll. True while
-    /// it needs the next frame. `now` is the input's time; without it each step is `predicted`.
+    /// 有効な間、frame のクリックと移動を取り込み、自身のスクロールを追加します。次の
+    /// frame が必要な間は true を返します。`now` は input の時刻です。ない場合は各 step に `predicted` を使います。
     pub(super) fn filter(&mut self, events: &mut Vec<Event>, now: Option<f64>, predicted: f32) -> bool {
         let dt = match (now, self.last) {
             (Some(now), Some(last)) if now > last => (now - last) as f32,
@@ -125,13 +125,13 @@ impl Autoscroll {
         self.restore_pointer(&mut out, false);
         for e in std::mem::take(events) {
             match e {
-                // Held since it ended it, so the same Esc: never one that ends the next.
+                // これを終了させてから押し続けられているため、同じ Esc です。次を終了させるものにはなりません。
                 Event::Key { key: Key::Escape, pressed, .. } if self.swallow_esc => self.swallow_esc = pressed,
-                // The scroll is the marker's meanwhile; a wheel's (or its glide's) would
-                // also cloud whether anything took the nudge.
+                // その間、スクロールは marker のものです。wheel (またはその glide) のものも
+                // nudge を何かが受け取ったかどうかの判定を曖昧にします。
                 Event::MouseWheel { .. } if self.active() => {}
-                // Dragging with the button held can go past the window's edge, and goes on;
-                // otherwise leaving the window ends it.
+                // ボタンを押したままのドラッグは window の端を超えることがあり、そのまま継続します。
+                // それ以外で window の外へ出た場合は終了します。
                 Event::PointerGone if self.active() => {
                     self.gone = true;
                     if matches!(self.state, State::Probe { held: false, .. } | State::On { held: false, .. }) {
@@ -148,23 +148,23 @@ impl Autoscroll {
                     }
                 }
                 Event::PointerButton { pos, button, pressed: true, .. } => {
-                    // Pressed again, so a release kept for it went elsewhere.
+                    // 再び押されたため、それ用に保持していた離す操作は別の場所へ行きました。
                     self.lost &= !bit(button);
                     if !self.active() {
                         self.swallow &= !bit(button);
                     }
                     if self.active() {
-                        // Any click ends it, and does nothing else.
+                        // どのクリックでも終了し、それ以外のことはしません。
                         self.end();
                         self.swallow |= bit(button);
                         took_middle |= button == PointerButton::Middle;
                     } else if button == PointerButton::Middle && self.down | (self.swallow & !self.lost) == 0 {
-                        // egui asks there, wherever the pointer ended up after an earlier one.
+                        // 以前のものの後に pointer が最終的に到達した場所で、egui がそこを確認します。
                         self.restore = false;
                         self.restore_next = false;
                         self.paste = None;
                         self.click = None;
-                        // Only this frame's own end says whether anything took the nudge.
+                        // nudge を何かが受け取ったかどうかは、この frame 自身の終了時のみが示します。
                         self.checked = false;
                         out.push(Event::PointerMoved(pos));
                         self.pointer = pos;
@@ -182,8 +182,8 @@ impl Autoscroll {
                     }
                     match &mut self.state {
                         State::Probe { held, .. } if button == PointerButton::Middle => *held = false,
-                        // Dragged with the button held: letting go ends it. A plain click
-                        // leaves it on.
+                        // ボタンを押したままドラッグした場合、離すと終了します。通常のクリックでは
+                        // 有効なままになります。
                         State::On { held, moved: true, .. } if *held && button == PointerButton::Middle => {
                             *held = false;
                             self.end();
@@ -196,26 +196,26 @@ impl Autoscroll {
                         _ => {}
                     }
                 }
-                // On Linux a middle press also pastes the selection: kept back till it's
-                // known nothing there scrolls, and dropped with a press that ends it.
+                // Linux では中ボタンの押下で選択範囲も paste されます。そこにあるものがスクロールしないと
+                // 分かるまで保持し、これを終了させる押下があった場合は破棄します。
                 Event::MiddleClickPaste { .. } if took_middle || self.active() => {
                     if matches!(self.state, State::Probe { up: false, .. }) {
                         self.paste = Some(e);
                     }
                 }
-                // egui-winit marks no repeats, so every Esc till the release is that one.
+                // egui-winit はリピートを mark しないため、離されるまでのすべての Esc がその 1 回に当たります。
                 Event::Key { key: Key::Escape, pressed: true, .. } if self.active() => {
                     self.end();
                     self.swallow_esc = true;
                 }
-                // A release that went elsewhere doesn't keep a button down here.
+                // 別の場所へ行った離す操作では、ここで button が押されたままにはなりません。
                 Event::WindowFocused(false) => {
                     self.down = 0;
                     self.swallow_esc = false;
                     if self.active() {
                         self.end();
                     }
-                    // Nor keeps one it took from starting it.
+                    // 開始用に取り込んだものについても、押されたままにはなりません。
                     self.lost = self.swallow;
                     out.push(e);
                 }
@@ -237,11 +237,11 @@ impl Autoscroll {
             State::On { at, .. } => {
                 let target = speed(self.pointer.y - at.y);
                 self.speed = if self.smooth { self.speed + (target - self.speed) * (1.0 - (-dt / EASE).exp()) } else { target };
-                // Wheel moves are the other way round: positive scrolls up.
+                // wheel 移動は逆方向です。正の値で上へスクロールします。
                 self.sent = -self.speed * dt;
             }
         }
-        // egui smooths a wheel move of 8 points or more, so this goes in smaller steps.
+        // egui は 8 points 以上の wheel 移動を smooth にするため、これはより小さい step に分けて入力します。
         let n = (self.sent.abs() / 7.5).ceil();
         for _ in 0..n as usize {
             out.push(Event::MouseWheel {
@@ -260,14 +260,14 @@ impl Autoscroll {
         }
     }
 
-    /// Once it's over, egui hears where the pointer went. A paste kept back goes first,
-    /// where it clicked, after the frame's own moves (`last`): a text field takes one only
-    /// under egui's pointer.
+    /// 終了したら、egui に pointer の移動先が伝わります。保持していた paste が先に来て、
+    /// クリックした場所で、frame 自身の移動の後 (`last`) に来ます。text field は egui の pointer の
+    /// 下にある場合にのみそれを受け取ります。
     fn restore_pointer(&mut self, out: &mut Vec<Event>, last: bool) {
         if !self.restore {
             return;
         }
-        // The click before anything of this frame's, its release too.
+        // この frame の何よりも前にクリックし、その離す操作も同様です。
         if let Some((at, released)) = self.click.take() {
             let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Middle, pressed, modifiers: Modifiers::NONE };
             out.extend([Event::PointerMoved(at), button(true)]);
@@ -292,10 +292,10 @@ impl Autoscroll {
         out.push(if self.gone { Event::PointerGone } else { Event::PointerMoved(self.pointer) });
     }
 
-    /// Tells the frame whether its scroll is only the nudge, for [`probing`], and whether
-    /// it's all this one's, for [`wheel_y`].
+    /// frame に対して、そのスクロールが nudge のみかどうかを [`probing`] 向けに伝え、また
+    /// すべてがこの処理によるものかどうかを [`wheel_y`] 向けに伝えます。
     pub(super) fn tell(&self, ctx: &egui::Context) {
-        // A wheel turned meanwhile never reaches egui, so all of it is this one's.
+        // その間に回された wheel は egui に届かないため、そのすべてがこの処理によるものです。
         let ours = self.active();
         let probing = matches!(self.state, State::Probe { .. }) && !self.wheeled;
         ctx.data_mut(|d| {
@@ -304,20 +304,20 @@ impl Autoscroll {
         });
     }
 
-    /// After the frame: whether anything took the nudge, and the marker.
+    /// frame の後処理です。nudge を何かが受け取ったかどうかと、marker を扱います。
     pub(super) fn after_frame(&mut self, ctx: &egui::Context) {
         self.checked = true;
-        // The window manager takes a window's drag or resize, and the release with it.
+        // window manager が window のドラッグやリサイズを取り込み、それに伴う離す操作も取り込みます。
         let os = |c: &egui::ViewportCommand| matches!(c, egui::ViewportCommand::StartDrag | egui::ViewportCommand::BeginResize(_));
         if ctx.viewport(|v| v.commands.iter().any(os)) {
             self.down &= !bit(PointerButton::Primary);
         }
-        // Whatever scrolled took its move and left none for the next one out. A glide
-        // still going from the wheel is no sign: it stays, as nothing took it either.
+        // スクロールしたものは何でもその移動を受け取り、次のものへは何も残しません。wheel による
+        // glide がまだ続いていることは兆候にはなりません。何もそれを受け取っていないため、そのまま残ります。
         let taken = self.sent != 0.0 && ctx.input(|i| i.smooth_scroll_delta.y.abs() < PROBE * 0.5);
         if let State::Probe { at, up, held, moved } = self.state {
             self.state = match (taken, up) {
-                // Pressed, dragged and let go before it knew: that was the whole of it.
+                // 分かる前に押してドラッグして離した場合、それで全体が完結します。
                 (true, _) if !held && moved => {
                     self.restore = true;
                     self.paste = None;
@@ -328,8 +328,8 @@ impl Autoscroll {
                     State::On { at, held, moved }
                 }
                 (false, false) => State::Probe { at, up: true, held, moved },
-                // Nothing here scrolls: egui hears the click after all (a menu open
-                // elsewhere closes), and its release when it comes.
+                // ここでは何もスクロールしません。結局 egui にクリックが伝わり (別の場所で開いた menu が
+                // 閉じます)、離す操作はそれが来たときに伝わります。
                 (false, true) => {
                     self.restore = true;
                     self.click = Some((at, !held));
@@ -364,20 +364,20 @@ impl Autoscroll {
     }
 }
 
-/// Whether this frame's scroll is only the nudge asking whether anything scrolls: a list
-/// that stops following along once it's scrolled (the lyrics) goes on following.
+/// この frame のスクロールが、スクロールするものがあるかを確認する nudge のみかどうかです。
+/// スクロールされると追従を止める list (歌詞) が追従を続けます。
 pub(super) fn probing(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::unique("autoscroll-probing"))).unwrap_or(false)
 }
 
-/// The wheel's scroll, for a control that turns it into something else (the volume): none
-/// of this one's, the nudge or what a page under it left over.
+/// wheel のスクロールです。それを別のものへ変換する control (volume) 向けです。この処理によるもの、
+/// nudge、またはその下の page が残したものは含みません。
 pub(super) fn wheel_y(ui: &egui::Ui) -> f32 {
     let ours = ui.ctx().data(|d| d.get_temp(egui::Id::unique("autoscroll-ours"))).unwrap_or(false);
     if ours { 0.0 } else { ui.input(|i| i.smooth_scroll_delta.y) }
 }
 
-/// A round marker with an arrow up and one down, the way it's going brighter.
+/// 上向きの矢印と下向きの矢印を持つ丸い marker です。進む方向が明るくなります。
 fn paint_marker(ctx: &egui::Context, at: Pos2, dy: f32) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("autoscroll")));
     let fg = theme::text();
@@ -404,8 +404,8 @@ mod tests {
         events.iter().map(|e| if let Event::MouseWheel { delta, .. } = e { delta.y } else { 0.0 }).sum()
     }
 
-    /// Runs a frame through egui as a page that scrolls (or doesn't) would: its residual
-    /// wheel move is what nothing took.
+    /// スクロールする (またはしない) page が行うように、frame を egui 経由で実行します。その残りの
+    /// wheel 移動が、何も受け取らなかったものです。
     fn frame(a: &mut Autoscroll, ctx: &egui::Context, events: Vec<Event>, scrolls: bool) -> Vec<Event> {
         let mut events = events;
         a.filter(&mut events, None, 1.0 / 60.0);
@@ -432,7 +432,7 @@ mod tests {
         assert!(matches!(a.state, State::On { .. }));
         let seen = frame(&mut a, &ctx, vec![press(PointerButton::Middle, false, AT)], true);
         assert!(!seen.iter().any(|e| matches!(e, Event::PointerButton { .. })));
-        // A plain click leaves it on.
+        // 通常のクリックでは有効なままになります。
         assert!(a.active());
     }
 
@@ -443,7 +443,7 @@ mod tests {
         assert!(matches!(a.state, State::Probe { up: true, .. }));
         frame(&mut a, &ctx, vec![], false);
         assert!(!a.active());
-        // egui hears the click after all, then its release, and where the pointer is.
+        // 結局 egui にクリックが伝わり、次にその離す操作と、pointer のある場所が伝わります。
         let seen = frame(&mut a, &ctx, vec![press(PointerButton::Middle, false, AT)], false);
         let buttons: Vec<bool> = seen.iter().filter_map(|e| if let Event::PointerButton { pressed, .. } = e { Some(*pressed) } else { None }).collect();
         assert_eq!(buttons, [true, false], "{seen:?}");
@@ -459,7 +459,7 @@ mod tests {
         let more = wheel_sum(&frame(&mut a, &ctx, vec![Event::PointerMoved(AT + vec2(0.0, 200.0))], true));
         let up = wheel_sum(&frame(&mut a, &ctx, vec![Event::PointerMoved(AT - vec2(0.0, 200.0))], true));
         assert_eq!(near, 0.0);
-        // Below the marker scrolls down, which is a negative wheel move.
+        // marker の下では下方向へスクロールし、それは負の wheel 移動です。
         assert!(some < 0.0 && more < some, "{some} {more}");
         assert!(up > 0.0);
     }
@@ -475,14 +475,14 @@ mod tests {
     #[test]
     fn any_click_or_esc_ends_it_and_does_nothing_else() {
         let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
-        // With each, how many of the three buttons' releases egui then hears.
+        // それぞれについて、その後 egui が 3 つの button の離す操作のうちいくつを認識するかです。
         for (end, heard) in [(press(PointerButton::Primary, true, AT), 2), (press(PointerButton::Secondary, true, AT), 2), (press(PointerButton::Middle, true, AT), 2), (esc, 3)] {
             let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
             frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)], true);
             let seen = frame(&mut a, &ctx, vec![end], true);
             assert!(!a.active());
             assert!(!seen.iter().any(|e| matches!(e, Event::PointerButton { .. } | Event::Key { .. })));
-            // The click's release stays out too; the rest go on.
+            // クリックの離す操作も渡りません。残りは継続します。
             let seen = frame(&mut a, &ctx, vec![press(PointerButton::Primary, false, AT), press(PointerButton::Secondary, false, AT), press(PointerButton::Middle, false, AT)], true);
             assert_eq!(seen.iter().filter(|e| matches!(e, Event::PointerButton { .. })).count(), heard);
         }
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn pressed_dragged_and_let_go_before_it_knew_ends_it() {
         let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
-        // Over something that only takes the nudge up, so it knows on the second frame.
+        // 上方向の nudge のみを受け取るものの上にあるため、2 番目の frame で分かります。
         frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), Event::PointerMoved(AT + vec2(0.0, 80.0)), press(PointerButton::Middle, false, AT + vec2(0.0, 80.0))], false);
         frame(&mut a, &ctx, vec![], true);
         assert!(!a.active());
@@ -562,7 +562,7 @@ mod tests {
         frame(&mut a, &ctx, vec![key(true, false)], true);
         let seen = frame(&mut a, &ctx, vec![key(true, false), key(true, false), key(false, false)], true);
         assert!(!seen.iter().any(|e| matches!(e, Event::Key { .. })));
-        // The next Esc is egui's again.
+        // 次の Esc は再び egui のものになります。
         let seen = frame(&mut a, &ctx, vec![key(true, false)], true);
         assert!(seen.iter().any(|e| matches!(e, Event::Key { .. })));
     }
@@ -574,7 +574,7 @@ mod tests {
         a.filter(&mut ev, None, 1.0 / 60.0);
         for _ in 0..2 {
             ctx.run_pass(egui::RawInput::default(), |ctx| {
-                // What's left of an earlier wheel spin, that nothing here takes.
+                // ここでは何も受け取らない、以前の wheel 回転の残りです。
                 ctx.input_mut(|i| i.smooth_scroll_delta.y += 3.0);
                 a.after_frame(ctx);
             })
@@ -590,7 +590,7 @@ mod tests {
         let mut a = Autoscroll::default();
         let mut ev = vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)];
         a.filter(&mut ev, None, 1.0 / 60.0);
-        // The mini player returned before the check: nothing more goes out after this.
+        // mini player が確認前に return しました。この後はそれ以上何も送られません。
         let mut ev = Vec::new();
         assert!(!a.filter(&mut ev, None, 1.0 / 60.0));
         assert!(!a.active());
@@ -613,7 +613,7 @@ mod tests {
         let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
         frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)], true);
         frame(&mut a, &ctx, vec![press(PointerButton::Primary, true, AT)], true);
-        // Its release went to another window; the next click is egui's, both ways.
+        // その離す操作は別の window へ行きました。次のクリックはどちらの方向でも egui のものです。
         let seen = frame(&mut a, &ctx, vec![press(PointerButton::Primary, true, AT), press(PointerButton::Primary, false, AT)], true);
         assert_eq!(seen.iter().filter(|e| matches!(e, Event::PointerButton { .. })).count(), 2);
     }
@@ -626,7 +626,7 @@ mod tests {
         frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), paste], false);
         frame(&mut a, &ctx, vec![Event::PointerMoved(away)], false);
         assert!(!a.active());
-        // Moved again meanwhile: the paste still goes where it clicked.
+        // その間に再び移動しました。paste は依然としてクリックした場所へ送られます。
         let seen = frame(&mut a, &ctx, vec![Event::PointerMoved(away)], false);
         assert!(matches!(seen[..], [Event::PointerMoved(_), Event::PointerButton { pressed: true, .. }, Event::PointerMoved(_), Event::PointerMoved(p), Event::MiddleClickPaste { .. }] if p == AT), "{seen:?}");
         let seen = frame(&mut a, &ctx, vec![], false);
@@ -698,7 +698,7 @@ mod tests {
         let mut a = Autoscroll { state: State::On { at: AT, held: true, moved: false }, ..Autoscroll::default() };
         a.cancel();
         assert!(!a.active());
-        // The middle button still held lets go unseen.
+        // まだ押されている中ボタンは認識されずに離されます。
         let mut ev = vec![press(PointerButton::Middle, false, AT)];
         a.filter(&mut ev, None, 1.0 / 60.0);
         assert!(!ev.iter().any(|e| matches!(e, Event::PointerButton { .. })));

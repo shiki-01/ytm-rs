@@ -1,6 +1,6 @@
-//! A colour picker drawn like the rest of the app (egui's own has RGB/alpha rows and
-//! blending options an accent doesn't need): a round swatch that opens a saturation and
-//! brightness square, a hue bar and a hex field.
+//! app の残りと同様に描画される colour picker (egui 自体のものには RGB/alpha rows と、
+//! accent には不要な blending options がある): saturation と brightness の square、
+//! hue bar、hex field を開く丸い swatch。
 
 use egui::{Align2, Color32, ColorImage, Id, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 
@@ -9,7 +9,7 @@ use crate::theme;
 
 const WIDTH: f32 = 216.0;
 
-/// A round swatch of `c` that opens the picker.
+/// picker を開く、`c` の丸い swatch。
 pub fn button(ui: &mut Ui, c: &mut Color32, name: &str) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -23,13 +23,13 @@ pub fn button(ui: &mut Ui, c: &mut Color32, name: &str) {
 fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
     ui.set_width(WIDTH);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-    // Hue and saturation are kept between frames: dragging through grey or black loses
-    // them from the colour itself, and the marker would jump.
+    // hue と saturation は frames 間で保持される: grey や black を通して drag すると、
+    // colour 自体からそれらが失われ、marker が跳んでしまうため。
     let key = id.with("hsv");
     let mut hsv = ui.data(|d| d.get_temp::<(Color32, [f32; 3])>(key)).filter(|(was, _)| was == c).map_or_else(|| to_hsv(*c), |(_, hsv)| hsv);
     let mut changed = false;
 
-    // Saturation across, brightness down.
+    // 横方向が saturation、縦方向が brightness。
     let (sv_rect, sv) = ui.allocate_exact_size(vec2(WIDTH, 150.0), Sense::click_and_drag());
     if let Some(p) = sv.interact_pointer_pos() {
         hsv[1] = ((p.x - sv_rect.left()) / sv_rect.width()).clamp(0.0, 1.0);
@@ -44,7 +44,7 @@ fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
     }
     ui.add_space(12.0);
 
-    // Hex: shows the colour, and takes a typed or pasted one as soon as it's whole.
+    // Hex: colour を表示し、入力または paste されたものが完全になるとすぐに受け取る。
     let (field, _) = ui.allocate_exact_size(vec2(WIDTH, 36.0), Sense::hover());
     ui.painter().rect_filled(field, theme::menu_item_radius(), theme::glass(0.08));
     let edit_id = id.with("hex");
@@ -81,8 +81,8 @@ fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
     knob(ui, hue_rect, pos2(hue_rect.left() + h * hue_rect.width(), hue_rect.center().y), from_hsv([h, 1.0, 1.0]));
 }
 
-/// A white-ringed marker filled with the colour under it. Held a little inside `area`, so
-/// at an edge it stays within the menu's inset instead of poking past the menu.
+/// その下の colour で塗られた、白い ring の marker。`area` の少し内側に保持され、
+/// edge では menu をはみ出さず、menu の inset 内に収まる。
 fn knob(ui: &Ui, area: egui::Rect, at: egui::Pos2, fill: Color32) {
     let at = area.shrink(4.0).clamp(at);
     let p = ui.painter();
@@ -90,7 +90,7 @@ fn knob(ui: &Ui, area: egui::Rect, at: egui::Pos2, fill: Color32) {
     p.circle(at, 8.0, fill, Stroke::new(2.0, Color32::WHITE));
 }
 
-/// A gradient texture, made again only when `tag` (the hue it shows) changes.
+/// gradient texture。`tag` (表示する hue) が変わったときにのみ再作成される。
 fn gradient(ui: &Ui, key: Id, tag: f32, size: [usize; 2], at: impl Fn(f32, f32) -> Color32) -> TextureHandle {
     if let Some((was, tex)) = ui.data(|d| d.get_temp::<(f32, TextureHandle)>(key))
         && was == tag
@@ -105,7 +105,7 @@ fn gradient(ui: &Ui, key: Id, tag: f32, size: [usize; 2], at: impl Fn(f32, f32) 
     tex
 }
 
-/// Hue, saturation and value, each 0–1, from an sRGB colour.
+/// sRGB colour からの hue、saturation、value。各 0–1。
 fn to_hsv(c: Color32) -> [f32; 3] {
     let [r, g, b] = [c.r(), c.g(), c.b()].map(|x| x as f32 / 255.0);
     let max = r.max(g).max(b);

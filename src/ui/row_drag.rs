@@ -1,7 +1,7 @@
-//! Dragging a song row to a new place in its list, or out of it onto a place that takes
-//! songs (a playlist in the sidebar). Rows off screen aren't built, so the drag is kept
-//! here rather than in a row's own widget state, and the place it's going comes from the
-//! pointer and the rows' fixed height.
+//! 曲の行をそのリスト内の新しい場所へ、または曲を受け取る場所 (サイドバーの
+//! プレイリストなど) へドラッグすることです。画面外の行は構築されないため、ドラッグは
+//! 行自体の widget 状態ではなくここに保持され、その行き先は
+//! ポインタと行の固定の高さから求められます。
 
 use egui::{Id, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
@@ -9,34 +9,34 @@ use super::widgets::{paint_cover, row_height, text_at};
 use crate::model::Track;
 use crate::theme;
 
-/// Within this far of the list's top or bottom edge, the list scrolls.
+/// リストの上端または下端からこの範囲内では、リストがスクロールします。
 const SCROLL_EDGE: f32 = 56.0;
-/// Scrolling speed at the very edge, in points a second.
+/// 端そのものでのスクロール速度で、1秒あたりのポイントです。
 const SCROLL_SPEED: f32 = 900.0;
-/// How far left or right of the list a drop still counts.
+/// リストの左右からこの範囲までのドロップはまだ有効です。
 const SIDE_MARGIN: f32 = 40.0;
 
 pub struct RowDrag {
     list: Id,
-    /// The row picked up.
+    /// つかまれた行です。
     from: usize,
     track: Track,
-    /// The frame its list last showed it: a list that went away ended the drag.
+    /// そのリストが最後に表示した frame です: リストが消えた場合はドラッグは終了しました。
     seen: u64,
 }
 
-/// A row let go somewhere new: `gap` is the place between rows it goes to (0 is above
-/// the first), counted like `from` in the list as it was. `id` is the song picked up,
-/// for checking the list still has it there.
+/// 新しい場所で離された行です: `gap` は行の間の行き先の場所です (0 は
+/// 最初の行の上)、元のリストでの `from` と同じ数え方です。`id` はつかまれた曲で、
+/// リストがまだそこにそれを持っているか確認するためのものです。
 pub struct Dropped {
     pub from: usize,
     pub gap: usize,
     pub id: String,
 }
 
-/// Where a list's rows are. Rows are counted the list's own way, and only part of the
-/// list may be on show: `first` is the row at `top`, and rows can land from the gap
-/// `lowest` down to the gap `end`.
+/// リストの行がどこにあるかです。行はリスト自体の方法で数えられ、リストの
+/// 一部しか表示されていない場合があります: `first` は `top` にある行で、行は gap
+/// `lowest` から gap `end` までの間に着地できます。
 #[derive(Clone, Copy)]
 pub struct Rows {
     pub top: f32,
@@ -44,12 +44,12 @@ pub struct Rows {
     pub lowest: usize,
     pub end: usize,
     pub accent: egui::Color32,
-    /// Rows past row `.0` sit `.1` lower (the queue's space under the song playing).
+    /// 行 `.0` より後の行は `.1` だけ低くなります (再生中の曲の下にあるキューの空間)。
     pub spaced: Option<(usize, f32)>,
 }
 
 impl Rows {
-    /// The gap between rows nearest to `y`.
+    /// `y` に最も近い行の間の gap です。
     fn gap_at(&self, y: f32, h: f32) -> usize {
         let y = match self.spaced {
             Some((after, px)) => {
@@ -61,43 +61,43 @@ impl Rows {
         self.first + gap_at(y, self.top, h, self.lowest.saturating_sub(self.first), self.end.saturating_sub(self.first))
     }
 
-    /// Where the line for gap `g` goes.
+    /// gap `g` の線がどこに行くかです。
     fn gap_y(&self, g: usize, h: f32, spacing: f32) -> f32 {
         let extra = self.spaced.filter(|&(after, _)| g > after).map_or(0.0, |(_, px)| px);
         self.top + (g - self.first) as f32 * h + extra - spacing / 2.0
     }
 }
 
-/// Lets row `i` of `list` be picked up. Call just before building the row: its buttons
-/// stay on top and clicks still reach them; only a real drag lands here. Not for a
-/// finger, where dragging scrolls (see `finger`).
+/// `list` の行 `i` をつかめるようにします。行を構築する直前に呼びます: そのボタンは
+/// 上に残りクリックも届きます。ここに来るのは本物のドラッグだけです。指には使えません。
+/// そこではドラッグはスクロールになるためです (`finger` を参照)。
 pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track) {
     let id = list.with(("grip", i));
     let finger = finger(ui);
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
-    // A finger's first swipe after the mouse came down on a grip still there from it, and
-    // egui gave it the press: the grip stays for that swipe, and scrolls as a shelf does.
+    // マウスが grip の上で押された後に残った grip に対する指の最初のスワイプで、
+    // egui がその press を渡しました: grip はそのスワイプの間残り、棚のようにスクロールします。
     if finger && ui.ctx().is_being_dragged(id) {
         super::widgets::shelf_drag(ui, &ui.interact(rect, id, Sense::DRAG), id.with("swipe"));
     } else if !finger {
-        // egui counts a drag-only widget as dragged from the press itself: wait until the
-        // pointer has moved too far (or held too long) for a click. A drag some other list
-        // left behind gives way.
+        // egui は drag 専用 widget を press 自体からドラッグされたものとして数えます: ポインタが
+        // クリックには遠すぎるほど動く (または長く保持される) まで待ちます。別のリストが
+        // 残したドラッグは譲ります。
         let grip = ui.interact(rect, id, Sense::DRAG);
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
             *drag = Some(RowDrag { list, from: i, track: t.clone(), seen: ui.ctx().cumulative_frame_nr() });
         }
     }
-    // The picked-up row stays dimmed in its old place.
+    // つかまれた行は元の場所で薄く表示されたままになります。
     if drag.as_ref().is_some_and(|d| d.list == list && d.from == i) {
         ui.multiply_opacity(0.35);
     }
 }
 
-/// Whether the pointer is a finger, as last seen (see `note_pointer`). egui gives a press
-/// to what was under it the frame before, so the grips have to be gone before a finger
-/// comes down: one there would take the swipe, and the list wouldn't scroll (#190).
+/// ポインタが指かどうかで、最後に見た状態です (`note_pointer` を参照)。egui は press を
+/// 前の frame でその下にあったものに渡すため、指が
+/// 押される前に grip はなくなっている必要があります: そこにあるとスワイプを奪い、リストはスクロールしません (#190)。
 fn finger(ui: &Ui) -> bool {
     ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
 }
@@ -106,10 +106,10 @@ fn finger_id() -> Id {
     Id::unique("row-drag-finger")
 }
 
-/// Notes from each frame's `events` whether the pointer is a finger: a touch makes it one,
-/// and the mouse moving (or a button without a touch) the mouse again. Every frame,
-/// whatever is on screen: a list a finger opened (from the search box, say) knows it's a
-/// finger before its first swipe.
+/// 各 frame の `events` からポインタが指かどうかを記録します: タッチで指になり、
+/// マウスの移動 (またはタッチなしのボタン) で再びマウスになります。毎 frame、
+/// 画面に何があってもです: 指が開いたリスト (検索ボックスからなど) は、それが
+/// 指であることを最初のスワイプ前に知っています。
 pub fn note_pointer(ctx: &egui::Context, events: &[egui::Event]) {
     use egui::Event;
     let touched = events.iter().any(|e| matches!(e, Event::Touch { .. }));
@@ -119,8 +119,8 @@ pub fn note_pointer(ctx: &egui::Context, events: &[egui::Event]) {
     }
 }
 
-/// Call after the rows, inside their scroll area: shows where the drag in `list` would
-/// land, scrolls near the edges, and ends it when let go.
+/// 行の後、そのスクロール領域内で呼びます: `list` 内のドラッグがどこに
+/// 着地するかを表示し、端近くでスクロールし、離されたら終了します。
 pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<Dropped> {
     let (from, id) = keep(ui, drag, list)?;
     let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
@@ -147,10 +147,10 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
     None
 }
 
-/// Call after `feedback`, for a list that also takes songs dragged out of other lists (the
-/// queue, from an album or search results): shows where the song held over it would go,
-/// and gives the song and the gap it goes to once let go there. Call it before building the
-/// list the drag came from, which would otherwise end the drag first.
+/// `feedback` の後に呼び、他のリストからドラッグされた曲も受け取るリスト (キュー、
+/// アルバムや検索結果から) 用です: その上に保持された曲がどこに行くかを表示し、
+/// そこで離されたら曲とその行き先の gap を渡します。ドラッグ元のリストを構築する前に呼びます。
+/// そうしないとそちらが先にドラッグを終了してしまいます。
 pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<(usize, Track)> {
     if !live(ui, drag) || drag.as_ref().is_some_and(|d| d.list == list) {
         return None;
@@ -171,19 +171,19 @@ pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Opt
     None
 }
 
-/// The line where a dropped song would go, if it's in sight.
+/// ドロップされた曲が行く線で、見えている場合です。
 fn line(ui: &Ui, y: f32, width: egui::Rangef, accent: egui::Color32) {
     if ui.clip_rect().y_range().contains(y) {
-        // Over the song following the pointer, which is often right there.
+        // ポインタの後ろの曲の上で、そこにあることがよくあります。
         let line = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Debug, Id::unique("row-drag-line")));
         line.hline(width, y, egui::Stroke::new(2.0, accent));
         line.circle_filled(pos2(width.min + 3.0, y), 4.0, accent);
     }
 }
 
-/// Call after the rows of a list whose order can't change (an album, search results):
-/// the song picked up follows the pointer to a place that takes it, and the drag ends
-/// when let go anywhere else.
+/// 順序を変更できないリスト (アルバム、検索結果) の行の後に呼びます:
+/// つかまれた曲はポインタを追ってそれを受け取る場所へ行き、ドラッグは
+/// 他の場所で離されたら終了します。
 pub fn carry(ui: &Ui, drag: &mut Option<RowDrag>, list: Id) {
     if keep(ui, drag, list).is_none() {
         return;
@@ -196,17 +196,17 @@ pub fn carry(ui: &Ui, drag: &mut Option<RowDrag>, list: Id) {
     follow(ui, drag, pos, ui.max_rect().width());
 }
 
-/// What a place that takes dragged songs sees of the drag.
+/// ドラッグされた曲を受け取る場所がドラッグについて見るものです。
 pub enum Over {
-    /// A song is held over it.
+    /// 曲がその上に保持されています。
     Held,
-    /// This song was let go on it.
+    /// この曲がその上で離されました。
     Dropped(Track),
 }
 
-/// For a place that takes dragged songs, such as a playlist in the sidebar: whether a song
-/// is held over `rect`, or was let go there. Call it before building the list the drag came
-/// from, which would otherwise end the drag first.
+/// ドラッグされた曲を受け取る場所、サイドバーのプレイリストなど用です: 曲が
+/// `rect` の上に保持されているか、そこで離されたかです。ドラッグ元のリストを構築する前に呼びます。
+/// そうしないとそちらが先にドラッグを終了してしまいます。
 pub fn target(ui: &Ui, drag: &mut Option<RowDrag>, rect: Rect) -> Option<Over> {
     if !live(ui, drag) {
         return None;
@@ -221,8 +221,8 @@ pub fn target(ui: &Ui, drag: &mut Option<RowDrag>, rect: Rect) -> Option<Over> {
     drag.take().map(|d| Over::Dropped(d.track))
 }
 
-/// Inside a scroll area of drop targets: scrolls it while a song is held near its top or
-/// bottom edge, to reach the targets out of view.
+/// ドロップ先のスクロール領域内です: 曲がその上端または
+/// 下端近くに保持されている間それをスクロールし、画面外の対象に届くようにします。
 pub fn scroll_targets(ui: &Ui, drag: &Option<RowDrag>) {
     if !live(ui, drag) {
         return;
@@ -235,13 +235,13 @@ pub fn scroll_targets(ui: &Ui, drag: &Option<RowDrag>) {
     }
 }
 
-/// Whether a drag is going on: its list was shown last frame, or this one.
+/// ドラッグが行われているかどうかです: そのリストが前 frame で表示されたか、この frame で表示されました。
 fn live(ui: &Ui, drag: &Option<RowDrag>) -> bool {
     drag.as_ref().is_some_and(|d| d.seen + 1 >= ui.ctx().cumulative_frame_nr())
 }
 
-/// The row and song of the drag in `list`, marked as seen this frame. A drag whose list
-/// wasn't shown last frame is over.
+/// `list` 内のドラッグの行と曲で、この frame で見たものとして印を付けます。リストが
+/// 前 frame で表示されなかったドラッグは終わっています。
 fn keep(ui: &Ui, drag: &mut Option<RowDrag>, list: Id) -> Option<(usize, String)> {
     let frame = ui.ctx().cumulative_frame_nr();
     let d = drag.as_mut().filter(|d| d.list == list)?;
@@ -253,7 +253,7 @@ fn keep(ui: &Ui, drag: &mut Option<RowDrag>, list: Id) -> Option<(usize, String)
     Some((d.from, d.track.id.clone()))
 }
 
-/// The song held follows the pointer, as wide as the list up to a point.
+/// 保持された曲はポインタを追い、ある点まではリストと同じ幅です。
 fn follow(ui: &Ui, drag: &Option<RowDrag>, pos: Option<Pos2>, width: f32) {
     if let (Some(p), Some(d)) = (pos, drag) {
         ghost(ui, d, p, width.min(320.0));
@@ -262,7 +262,7 @@ fn follow(ui: &Ui, drag: &Option<RowDrag>, pos: Option<Pos2>, width: f32) {
     ui.ctx().request_repaint();
 }
 
-/// The song following the pointer.
+/// ポインタを追う曲です。
 fn ghost(ui: &Ui, d: &RowDrag, pointer: Pos2, width: f32) {
     egui::Area::new(Id::unique("row-drag-ghost")).order(egui::Order::Tooltip).interactable(false).fixed_pos(pointer + vec2(-28.0, -28.0)).show(ui.ctx(), |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
@@ -275,13 +275,13 @@ fn ghost(ui: &Ui, d: &RowDrag, pointer: Pos2, width: f32) {
     });
 }
 
-/// The gap between rows nearest to `y`, between `lowest` and `end`.
+/// `y` に最も近い行の間の gap で、`lowest` と `end` の間です。
 fn gap_at(y: f32, top: f32, row: f32, lowest: usize, end: usize) -> usize {
     (((y - top) / row + 0.5).floor().max(0.0) as usize).clamp(lowest.min(end), end)
 }
 
-/// Scroll wanted with the pointer at `y`: up (positive) near the top, down near the
-/// bottom, faster the closer to the edge and beyond it.
+/// ポインタが `y` にある場合に望まれるスクロールです: 上端近くでは上 (正)、下端近くでは
+/// 下で、端に近くその先ほど速くなります。
 fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
     let near = |dist: f32| ((SCROLL_EDGE - dist) / SCROLL_EDGE).clamp(0.0, 1.0);
     SCROLL_SPEED * (near(y - top) - near(bottom - y))
@@ -302,8 +302,8 @@ mod tests {
         Track { id: format!("song{i}"), title: format!("Song {i}"), artists: vec![], album: None, duration: Some(200), ..Default::default() }
     }
 
-    /// A real list of real rows in a scroll area, run frame by frame on made-up pointer
-    /// events: what egui does with a click or a drag over a row and its buttons.
+    /// スクロール領域内の本物の行の本物のリストで、作り物のポインタ
+    /// イベントで frame ごとに実行します: egui が行とそのボタンへのクリックやドラッグをどう扱うかです。
     struct List {
         ctx: egui::Context,
         songs: Vec<Track>,
@@ -317,14 +317,14 @@ mod tests {
         offset: f32,
         clicked: Vec<usize>,
         dropped: Vec<Dropped>,
-        /// Rows can change order; otherwise they're only carried out of the list.
+        /// 行は順序を変更できます。そうでなければリストから運び出されるだけです。
         reorder: bool,
-        /// A place that takes songs, built before the list as the sidebar is.
+        /// 曲を受け取る場所で、サイドバーと同様にリストの前に構築されます。
         target: Option<Rect>,
         held: bool,
         landed: Vec<String>,
-        /// A list that takes songs dragged in (the queue), built before this one as the
-        /// queue is, with 5 rows of its own; and what landed in it, at which gap.
+        /// ドラッグされた曲を受け取るリスト (キュー) で、キューと同様にこれの前に構築され、
+        /// 自前の5行を持ちます。そしてそこに着地したものと、その gap です。
         inbox: Option<Rect>,
         received: Vec<(usize, String)>,
     }
@@ -343,7 +343,7 @@ mod tests {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))), time: Some(self.time), predicted_dt: 1.0 / 60.0, events, ..Default::default() };
             self.time += 1.0 / 60.0;
             let ctx = self.ctx.clone();
-            // As the app's `raw_input_hook` does.
+            // アプリの `raw_input_hook` がするようにします。
             note_pointer(&ctx, &raw.events);
             let id = egui::Id::unique("test-list");
             let mut output = ctx.run_ui(raw, |ui| {
@@ -396,7 +396,7 @@ mod tests {
             output.textures_delta.clear();
         }
 
-        /// The middle of row `i` where it is now, `x` from the left.
+        /// 現在の行 `i` の中央で、左から `x` です。
         fn on_row(&self, i: usize, x: f32) -> Pos2 {
             pos2(x, self.top + i as f32 * self.row + 28.0)
         }
@@ -410,7 +410,7 @@ mod tests {
             self.frame(vec![Event::PointerButton { pos: self.at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
         }
 
-        /// In steps, the way a pointer really moves.
+        /// 段階的に、本物のポインタが実際に動く方法でします。
         fn glide_to(&mut self, p: Pos2) {
             let from = self.at;
             for i in 1..=8 {
@@ -424,7 +424,7 @@ mod tests {
             self.button(true);
         }
 
-        /// A finger at `p`, as egui-winit sends it: the touch, with the pointer's events.
+        /// `p` にある指で、egui-winit が送る形式です: タッチと、ポインタのイベントです。
         fn touch(&mut self, phase: egui::TouchPhase, p: Pos2) {
             let touch = Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: p, force: None };
             let press = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
@@ -435,8 +435,8 @@ mod tests {
             });
         }
 
-        /// A finger put on row `i` and swiped up by `dy`, after a tap elsewhere: egui
-        /// scrolls by dragging once it has seen a touch screen.
+        /// 行 `i` に置かれて `dy` だけ上にスワイプされた指で、他の場所でのタップの後です: egui は
+        /// タッチスクリーンを見たことがあると、ドラッグでスクロールします。
         fn swipe_up(&mut self, i: usize, dy: f32) {
             let far = pos2(WIDTH - 20.0, HEIGHT - 10.0);
             self.touch(egui::TouchPhase::Start, far);
@@ -444,7 +444,7 @@ mod tests {
             self.swipe_up_now(i, dy);
         }
 
-        /// A finger put on row `i` and swiped up by `dy`, with nothing before it.
+        /// 行 `i` に置かれて `dy` だけ上にスワイプされた指で、その前に何もありません。
         fn swipe_up_now(&mut self, i: usize, dy: f32) {
             let p = self.on_row(i, 300.0);
             self.touch(egui::TouchPhase::Start, p);
@@ -514,7 +514,7 @@ mod tests {
     fn a_drag_lands_in_the_gap_under_the_pointer_and_doesnt_click() {
         let mut l = List::new(40);
         l.pick_up(1, 300.0);
-        // Just past the middle of row 4: the gap below it.
+        // 行4の中央を少し過ぎた場所: その下の gap です。
         let to = l.on_row(4, 300.0) + vec2(0.0, 6.0);
         l.glide_to(to);
         assert!(l.drag.is_some());
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn a_drag_can_start_on_the_rows_buttons() {
         let mut l = List::new(40);
-        // The ⋯ menu at the row's right end.
+        // 行の右端にある ⋯ メニューです。
         l.pick_up(1, WIDTH - 24.0);
         let to = l.on_row(5, WIDTH - 24.0);
         l.glide_to(to);
@@ -577,7 +577,7 @@ mod tests {
         l.frame(vec![]);
         let [d] = l.dropped.as_slice() else { panic!("{} drops", l.dropped.len()) };
         assert_eq!(d.from, 1);
-        // The gap is where the pointer ended up in the scrolled list.
+        // gap はスクロールされたリストでポインタが最終的にあった場所です。
         assert!(d.gap as f32 > l.offset / l.row, "gap {} offset {}", d.gap, l.offset);
         assert!(l.clicked.is_empty());
     }
@@ -603,7 +603,7 @@ mod tests {
     #[test]
     fn let_go_beside_the_list_cancels() {
         let mut l = List::new(40);
-        // A list narrower than the window isn't needed: past either side of it counts.
+        // ウィンドウより狭いリストは必要ありません: その左右のどちらかを過ぎても数えられます。
         l.pick_up(2, 300.0);
         l.glide_to(pos2(WIDTH + 200.0, 200.0));
         l.button(false);
@@ -635,7 +635,7 @@ mod tests {
         l.frame(vec![]);
         l.button(false);
         l.frame(vec![]);
-        // It comes back with the button up: no drop out of nowhere.
+        // ボタンが上がった状態で戻ってきます: どこからともなくドロップはしません。
         l.shown = true;
         l.frame(vec![]);
         l.frame(vec![]);
@@ -643,7 +643,7 @@ mod tests {
         assert!(l.drag.is_none());
     }
 
-    /// A target down the window's left side, over the list as the sidebar is beside it.
+    /// ウィンドウの左側にある対象で、サイドバーがその横にあるようにリストの上にあります。
     fn side_target() -> Rect {
         Rect::from_min_max(pos2(0.0, 0.0), pos2(120.0, HEIGHT))
     }
@@ -698,7 +698,7 @@ mod tests {
         l.inbox = Some(Rect::from_min_max(pos2(600.0, 0.0), pos2(WIDTH, HEIGHT)));
         l.pick_up(2, 300.0);
         l.glide_to(l.on_row(6, 300.0));
-        // Just below the line between the inbox's rows 2 and 3.
+        // 受信箱の行2と行3の間の線のすぐ下です。
         l.glide_to(pos2(700.0, 3.0 * l.row + 5.0));
         l.button(false);
         l.frame(vec![]);
@@ -721,14 +721,14 @@ mod tests {
     #[test]
     fn rows_below_the_space_count_from_past_it() {
         let rows = Rows { top: 100.0, first: 0, lowest: 0, end: 10, accent: egui::Color32::RED, spaced: Some((2, 30.0)) };
-        // Above the space, as without it.
+        // 空間の上です、それがない場合と同様です。
         assert_eq!(rows.gap_at(100.0 + 1.6 * 50.0, 50.0), 2);
-        // In the space: the gap under row 2.
+        // 空間の中です: 行2の下の gap です。
         assert_eq!(rows.gap_at(100.0 + 3.0 * 50.0 + 15.0, 50.0), 3);
-        // Below it, rows sit 30 lower.
+        // その下では、行は30低く配置されます。
         assert_eq!(rows.gap_at(100.0 + 4.4 * 50.0 + 30.0, 50.0), 4);
         assert_eq!(rows.gap_at(100.0 + 4.6 * 50.0 + 30.0, 50.0), 5);
-        // The line for a gap under the space is drawn past it.
+        // 空間の下の gap の線はそれを越えて描かれます。
         assert_eq!(rows.gap_y(2, 50.0, 0.0), 200.0);
         assert_eq!(rows.gap_y(4, 50.0, 0.0), 330.0);
     }
@@ -760,20 +760,20 @@ mod tests {
         assert!(l.drag.is_none());
     }
 
-    /// The grips were left out only while a finger was down, which is too late: egui
-    /// gives the press to the grip that was there the frame before, and the list didn't
-    /// scroll (#190).
+    /// grip が省略されたのは指が押されている間だけであり、それでは遅すぎます: egui は
+    /// press を前の frame にあった grip に渡し、リストは
+    /// スクロールしませんでした (#190)。
     #[test]
     fn a_finger_swiping_over_the_rows_scrolls_the_list() {
         let mut l = List::new(40);
         l.swipe_up(5, 190.0);
-        // At least as far as the finger went: let go, it coasts on a little.
+        // 指が行った距離以上です: 離すと、少し滑走します。
         assert!(l.offset >= 189.0, "{}", l.offset);
         assert!(l.drag.is_none() && l.clicked.is_empty());
     }
 
-    /// A finger that last tapped where no list was (the search box, say) is still one
-    /// when a list then opens: its first swipe there scrolls it.
+    /// リストがなかった場所 (検索ボックスなど) を最後にタップした指は、その後
+    /// リストが開いてもまだ指です: そこでの最初のスワイプでそれをスクロールします。
     #[test]
     fn a_list_opened_by_a_finger_scrolls_with_its_first_swipe() {
         let mut l = List::new(40);
@@ -788,7 +788,7 @@ mod tests {
         assert!(l.drag.is_none() && l.clicked.is_empty());
     }
 
-    /// A finger that comes down where the mouse left the grips: the first swipe scrolls too.
+    /// マウスが grip を残した場所に来る指です: 最初のスワイプでもスクロールします。
     #[test]
     fn the_first_swipe_after_the_mouse_scrolls_the_list() {
         let mut l = List::new(40);
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn the_nearest_gap_counts() {
-        // Rows 100 tall from y = 0: the gap above row 2 is at 200.
+        // y = 0 から高さ100の行です: 行2の上の gap は 200 にあります。
         assert_eq!(gap_at(160.0, 0.0, 100.0, 0, 5), 2);
         assert_eq!(gap_at(240.0, 0.0, 100.0, 0, 5), 2);
         assert_eq!(gap_at(260.0, 0.0, 100.0, 0, 5), 3);
@@ -823,11 +823,11 @@ mod tests {
 
     #[test]
     fn gaps_stay_within_their_limits() {
-        // Above the current song, and past the end.
+        // 現在の曲の上で、末尾を過ぎています。
         assert_eq!(gap_at(-500.0, 0.0, 100.0, 1, 5), 1);
         assert_eq!(gap_at(40.0, 0.0, 100.0, 1, 5), 1);
         assert_eq!(gap_at(9000.0, 0.0, 100.0, 1, 5), 5);
-        // A list that's only the current song.
+        // 現在の曲だけのリストです。
         assert_eq!(gap_at(40.0, 0.0, 100.0, 1, 0), 0);
     }
 
@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(edge_speed(500.0, 0.0, 1000.0), 0.0);
         assert!(edge_speed(SCROLL_EDGE / 2.0, 0.0, 1000.0) > 0.0);
         assert!(edge_speed(1000.0 - SCROLL_EDGE / 2.0, 0.0, 1000.0) < 0.0);
-        // Beyond the edge: full speed, no more.
+        // 端を越えた場所: 全速で、それ以上にはなりません。
         assert_eq!(edge_speed(-300.0, 0.0, 1000.0), SCROLL_SPEED);
         assert_eq!(edge_speed(1300.0, 0.0, 1000.0), -SCROLL_SPEED);
     }
