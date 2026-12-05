@@ -428,7 +428,7 @@ impl Cfg {
             breathe: s.instrumental_breathe,
             inst_chip: s.instrumental_chip,
             credits_alpha: s.credits_alpha,
-            edge_fade: s.edge_fade,
+            edge_fade: own.edge_fade.unwrap_or(s.edge_fade),
             balance: s.balance,
             exit_fade: s.exit_fade.map_or((FADE_OUT, 0.0), |[secs, delay]| (secs.max(0.01) as f64, delay as f64)),
             agent_glow: match ink {
@@ -1236,6 +1236,8 @@ struct CfgKey {
     soft: bool,
     fonts: u32,
     font_hash: u64,
+    /// `Own::edge_fade` の上書き (bits)。theme の値と異なる場合に cfg を作り直すため。
+    edge_fade: Option<[u32; 2]>,
 }
 
 pub struct Frame<'a> {
@@ -1283,6 +1285,10 @@ pub struct Own {
     pub padding: Option<f32>,
     /// compact view 用の固定 ink。theme の sung および unsung colours より優先される。
     pub ink: Option<Color32>,
+    /// theme の代わりに使う、view の上下端における line の fade 範囲
+    /// (rect の高さに対する割合で [上, 下])。line の alpha 自体を位置で
+    /// 減衰させるマスク方式で、上に何かを塗って隠す方式ではない。
+    pub edge_fade: Option<[f32; 2]>,
     /// 最新の sung word を含む row を anchor に保ち、歌われるにつれて line を
     /// 1 line window を通して scroll させる (pill の compact karaoke)。
     pub follow: bool,
@@ -1292,7 +1298,7 @@ pub struct Own {
 
 impl Default for Own {
     fn default() -> Self {
-        Self { scale: 1.0, weight: None, font: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false }
+        Self { scale: 1.0, weight: None, font: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, edge_fade: None, follow: false, active_row: false }
     }
 }
 
@@ -1361,6 +1367,7 @@ impl View {
             soft: f.soft,
             fonts: theme::fonts_generation(),
             font_hash: hash(&f.own.font),
+            edge_fade: f.own.edge_fade.map(|[a, b]| [a.to_bits(), b.to_bits()]),
         };
         let cfg = match &self.cfg {
             Some((key, font, cfg)) if *key == cfg_key && theme::font_choice_is(font) => cfg.clone(),

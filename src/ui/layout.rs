@@ -712,6 +712,13 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
     ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lyrics-drawer")));
     egui::Area::new(egui::Id::unique("lyrics-drawer")).order(egui::Order::Foreground).fixed_pos(pos2(sheet.left(), top)).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(sheet);
+        // 入力の受け皿: sheet 全面で最初に interact を置き、ドロワー内の他の
+        // widget (後から置かれるため優先される) が拾わない入力をすべてここで受ける。
+        // これにより、背面の再生中画面の widget (ジャケットの再生/一時停止や
+        // seek line 等) の当たり判定が、ドロワー表示中も歌詞エリア等の上で
+        // 生き続けることを防ぐ。あわせて、この受け皿の上での下方向ドラッグは
+        // ドロワーを閉じる操作として扱う (下記の判定)。
+        let sink = ui.interact(sheet, ui.scope_id().with("drawer-sink"), Sense::click_and_drag());
         // ベース側の追加暗転。ドロワー面より暗くする。
         ui.painter().rect_filled(sheet, 0.0, theme::with_alpha(Color32::BLACK, 0.40 * e));
         // 上部: ドロワー専用のミニプレイヤーバー。
@@ -787,6 +794,17 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         if hresp.clicked() || dragged_down {
             app.np_tab = NpTab::Art;
         }
+        // ドロワーのヘッダー周辺など、個別の widget がない場所での下方向ドラッグでも
+        // ドロワーだけを閉じる (受け皿が拾うドラッグ)。歌詞本体のドラッグは
+        // karaoke 側の interact が優先されるため、ここには来ない。
+        let sink_dragged_down = sink.drag_stopped()
+            && ui.input(|i| match (i.pointer.press_origin(), i.pointer.latest_pos()) {
+                (Some(o), Some(p)) => p.y - o.y > 40.0,
+                _ => false,
+            });
+        if sink_dragged_down {
+            app.np_tab = NpTab::Art;
+        }
         // タブ列 (閉じるボタン付き)。
         let tabs = Rect::from_min_size(pos2(drawer.left(), drawer.top() + 55.0), vec2(drawer.width(), 38.0));
         drawer_tabs(app, ui, tabs);
@@ -799,10 +817,10 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
                 let lr = body;
                 let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(lr));
                 lui.set_clip_rect(lr);
+                // 上下端のフェードは、歌詞側の edge_fade (line 自体の alpha を
+                // 減衰させるマスク方式) で行う。ここでグラデーションを上塗りすると、
+                // ぼかし背景の上で黒い帯として見えてしまうため、上塗りはしない。
                 lyrics_panel(app, &mut lui, lr, now, centered, true);
-                // 上下端のフェード (高さ 60)。ドロワー面の色へ溶かす。
-                super::shell::vgradient(ui.painter(), Rect::from_min_size(lr.min, vec2(lr.width(), 60.0)), bg, Color32::TRANSPARENT);
-                super::shell::vgradient(ui.painter(), Rect::from_min_max(pos2(lr.left(), lr.bottom() - 60.0), lr.max), Color32::TRANSPARENT, bg);
             }
             NpTab::UpNext => {
                 let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -2745,13 +2763,17 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let mut own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, font: app.lyric_prefs.font.clone(), deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+    let mut own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, font: app.lyric_prefs.font.clone(), deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, edge_fade: None, follow: false, active_row: false };
     if drawer {
         // ドロワー表示時のみの値 (Figma 指定): 25px Bold、行ピッチ 73
         // (line height は 25 × 1.333 = 33.3 のため、padding 20 で 73.3 になる)。
         own.size = Some(25.0);
         own.padding = Some(20.0);
         own.weight = Some(crate::preset::Weight::Bold);
+        // 上下端 60px のフェード。グラデーションを上に塗るのではなく、karaoke 側の
+        // edge_fade で line 自体の alpha を位置に応じて減衰させる (マスク方式)。
+        let h = rect.height().max(1.0);
+        own.edge_fade = Some([60.0 / h, 60.0 / h]);
     }
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
@@ -2838,7 +2860,18 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics, drawer:
         for l in &lyrics.lines {
             let font = theme::lyric_font_for_exact(&font_name, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
             let color = theme::with_alpha(Color32::WHITE, 0.85);
-            if crate::bidi::has_rtl(&l.text) {
+            if drawer {
+                // ドロワー表示時: 上下端 60px のフェードを、行の y 位置から計算した
+                // alpha で行う (マスク方式)。グラデーションの上塗りはしない。
+                let width = ui.available_width();
+                let g = super::widgets::galley_wrapped(ui, &l.text, font, Color32::WHITE, width, usize::MAX);
+                let (r, _) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::hover());
+                let cy = r.center().y;
+                let f = ((cy - rect.top()) / 60.0).clamp(0.0, 1.0) * ((rect.bottom() - cy) / 60.0).clamp(0.0, 1.0);
+                let faded = theme::with_alpha(Color32::WHITE, 0.85 * f);
+                let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
+                ui.painter().galley_with_override_text_color(pos2(x, r.top()), g, faded);
+            } else if crate::bidi::has_rtl(&l.text) {
                 // reading order で wrapped し、各 row は display order。RTL lines は右から始まる。
                 let width = ui.available_width();
                 let g = super::widgets::galley_wrapped(ui, &l.text, font, color, width, usize::MAX);

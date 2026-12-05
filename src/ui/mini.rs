@@ -1626,6 +1626,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             padding: Some(0.0),
             // light mode では Lucid の白の後ろの暗い backdrop の代わりに黒い ink を使う。
             ink: theme::light().then_some(Color32::BLACK),
+            edge_fade: None,
             follow: true,
             active_row: true,
         },
@@ -1724,6 +1725,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             padding: None,
             // card は light mode では明るくなる: 読みやすさを保つため lyrics は黒になる。
             ink: theme::light().then_some(Color32::BLACK),
+            edge_fade: None,
             follow: false,
             active_row: false,
         },
