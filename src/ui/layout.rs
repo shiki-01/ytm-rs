@@ -698,6 +698,23 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
 /// 少し明るく保つ。背面のジャケットやコントローラーは一切透けない。
 /// `centered` は歌詞の配置。ドロワーでは行ごとの配置 (PC の side panel と同じ)
 /// が正であるため、呼び出し側は常に `false` を渡す (中央揃えを強制しない)。
+/// 角丸の切り取り部分 (隅の正方形から四分円を除いた領域) を塗る図形。
+/// `center` は四分円の中心、`from_deg` から `to_deg` は円弧の角度範囲、
+/// `corner` は正方形の角。円弧は16分割で滑らかにする。
+fn corner_cutout(center: Pos2, radius: f32, from_deg: f32, to_deg: f32, corner: Pos2, color: Color32) -> egui::Shape {
+    let mut mesh = egui::Mesh::with_texture(egui::TextureId::default());
+    mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv: egui::epaint::WHITE_UV, color });
+    let steps = 16usize;
+    for i in 0..=steps {
+        let a = (from_deg + (to_deg - from_deg) * i as f32 / steps as f32).to_radians();
+        mesh.vertices.push(egui::epaint::Vertex { pos: center + radius * vec2(a.cos(), a.sin()), uv: egui::epaint::WHITE_UV, color });
+    }
+    for i in 1..=steps as u32 {
+        mesh.indices.extend([0, i, i + 1]);
+    }
+    egui::Shape::Mesh(std::sync::Arc::new(mesh))
+}
+
 fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
     let open = app.np_tab != NpTab::Art;
     let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
@@ -731,10 +748,6 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         // (以前は 1px 空いており、背面が細い横線として見えていた)。
         let drawer = Rect::from_min_max(pos2(sheet.left(), top + 86.0), pos2(sheet.right(), sheet.bottom() + slide));
         let corners = egui::CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 };
-        // 上端の角丸の切り取り部分の背後には、ミニプレイヤーバーと同じ不透明な
-        // 色を敷く。背面の再生中画面の要素 (左上の閉じるボタン等) が隅の切り取り
-        // 部分から覗くのを防ぎ、角の見た目もバーの色で揃える。
-        ui.painter().rect_filled(Rect::from_min_max(drawer.min, pos2(drawer.right(), drawer.top() + 24.0)), 0.0, super::shell::base_color(app));
         // 不透明な土台 (角丸の形状はここで決まる)。
         ui.painter().rect_filled(drawer, corners, bg);
         // 土台の上に、再生中画面と同じぼかしカバーを不透明に描く (`backdrop` の art 経路と
@@ -782,6 +795,15 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
                 }
             }
         }
+        // 上端の角丸の切り取りを、背景スタックの上から最後に塗る。ぼかし背景は
+        // paint callback で描かれ、painter の clip を尊重しないため、clip で
+        // 隅を除く方式では角丸が効かないことがある。切り取り部分 (正方形から
+        // 四分円を除いた形) をミニプレイヤーバーと同じ不透明色で塗ることで、
+        // clip の成否に依存せず角丸になる。背面の再生中画面の要素が隅から
+        // 覗くことも防ぐ。
+        let cut_color = super::shell::base_color(app);
+        ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut_color));
+        ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut_color));
         // ドラッグハンドル (ドロワー上端 +16)。クリック、または下方向のドラッグで
         // ドロワーだけを閉じる (プレイヤー自体は閉じない)。
         let handle = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 18.0), vec2(36.0, 4.0));
