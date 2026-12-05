@@ -1945,18 +1945,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
     // 右クリック: クリックした地点から、またはそこまでの A-B repeat。
     super::ab_loop::loop_menu(app, ui, &resp, track_rect, total, pos);
-    // 常時表示される knob は bar からはみ出し、line の target を切る clip を超える:
-    // それは独自の target を持ち、再生中画面の上、menu の下にある。狭い
-    // ウィンドウの queue がその上に float する場所ではない。
+    // 常時表示される knob は bar からはみ出し、line の target を切る clip を超えるため、
+    // 当たり判定だけは独自の target を持つ。ただし layer は bar と同じ扱いにし、
+    // 前面へは持ち上げない (以前は `move_to_top` で前面に置いていたため、Now Playing の
+    // sheet や歌詞ドロワーの上に knob だけが漏れて見えていた)。描画も bar 自身の
+    // layer で行うため、sheet が上に来れば knob も自然に隠れ、閉じれば自然に見える。
+    // 表示/非表示を状態で切り替えることはしない (閉じ始めの瞬間に「閉じた」判定に
+    // なってアニメーション中に出てしまう、といった問題が起きるため)。
     let knob_at = pos2(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }, edge_y + progress_px / 2.0);
     let knob_rect = Rect::from_center_size(knob_at, chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h)));
-    // Now Playing を開いている間は、bar はその背面にあるため、前面 layer に描く
-    // knob (常時表示の当たり判定も含む) を出さない。knob だけがドロワー等の上に
-    // 漏れて見えてしまうため。bar 自体の seek 操作は従来どおり。
-    let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.np_open && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
+    let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
-        let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
-        ui.ctx().move_to_top(knob.response.layer_id);
+        let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
         knob.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
     // 2 つの layer 上の 2 つの target を、1 つとして扱う。
@@ -1995,12 +1995,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
     if (h > 0.0 || always) && total > 0.0 {
-        // knob は前面 layer (Middle の seek-knob) に描くため、Now Playing を
-        // 開いている間は描かない (上の `always` と同じ理由)。
-        if progress_thumb && !app.np_open {
-            // それは bar の上にはみ出し、再生中画面 (bar より高い layer) の上に来るため、
-            // 両方より上の layer に、bar の clip の外側に置く。menu の下ではある。
-            let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
+        if progress_thumb {
+            // knob は bar 自身の layer に描く (bar の通常レイアウトの一部として)。
+            // 以前は前面 layer に置いていたため、Now Playing の sheet の上に
+            // knob だけが漏れて見えていた。bar の clip には収まらないため、
+            // painter は layer 側 (clip は画面全体) から取る。
+            let over = ui.ctx().layer_painter(ui.layer_id());
             let k = if always { 1.0 } else { h };
             let knob = pos2(filled.right(), line.center().y);
             // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
