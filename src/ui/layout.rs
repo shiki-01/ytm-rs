@@ -1551,7 +1551,25 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // スマートフォン向けレイアウト (Figma 指定) かどうか。この列の各所で使う。
     let phone_np = (super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios")) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
     // ジャケットは 1:1 で、幅は画面幅 − 48 (左右 24 ずつ)。
-    let side = if phone_np { (ui.ctx().viewport_rect().width() - 48.0).clamp(160.0, col.width()) } else { side };
+    // ただし列の高さが足りない場合は、その分だけジャケットを縮めて全体を収める
+    // (下端に固定した次の曲バーが transport に被るため)。ジャケット以外の要素の
+    // 間隔やサイズは変えない。
+    let side = if phone_np {
+        // ジャケット以外が縦に必要とする高さ: 上端余白 13 + タイトルまでの間隔 25
+        // + タイトル block (22*1.4 + 14*1.6 + 22) + 下端の次の曲バーの帯 60、
+        // like 列と seek + transport は表示される場合のみ加える。
+        let mut need = 13.0 + 25.0 + (22.0 * 1.4 + 14.0 * 1.6 + 22.0) + 60.0;
+        if np.show_like_row {
+            need += 54.0;
+        }
+        if np.show_transport_row {
+            need += 66.0 + 53.0;
+        }
+        let by_h = (col.height() - need).max(96.0);
+        (ui.ctx().viewport_rect().width() - 48.0).min(by_h).clamp(96.0, col.width())
+    } else {
+        side
+    };
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
     // 再生中を開くと、cover が所定の位置へ成長する。
     let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open, cs.open_secs) } else { 1.0 };
