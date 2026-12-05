@@ -696,8 +696,8 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
 /// 背景は、ベース (再生中画面) 全体に追加の暗転を掛け、ドロワー面は不透明にする。
 /// ドロワー面の土台は再生中画面と同じぼかしカバー背景で、暗転を重ねてベース側より
 /// 少し明るく保つ。背面のジャケットやコントローラーは一切透けない。
-/// `centered` は歌詞の配置で、side panel の経路が使う値をそのまま受け取る
-/// (ドロワー側では配置を強制しない)。
+/// `centered` は歌詞の配置。ドロワーでは行ごとの配置 (PC の side panel と同じ)
+/// が正であるため、呼び出し側は常に `false` を渡す (中央揃えを強制しない)。
 fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
     let open = app.np_tab != NpTab::Art;
     let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
@@ -961,9 +961,12 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
     let centered = portrait || (lyrics_only && !beside_cover);
     if drawer {
-        // ドロワー内の歌詞の配置は、side panel の経路と同じ `centered` をそのまま使う。
-        // ドロワー側で中央揃え等を強制すると、歌詞スタイル側の配置設定に影響するため。
-        lyrics_drawer(app, ui.ctx(), content, sheet, now, centered);
+        // ドロワー内の歌詞の配置は、PC (wide) の side panel と同じ行ごとの配置
+        // (`karaoke::build_block` の agent_align: 既定は左揃え、相手 singer は右、
+        // 一部は中央) に従う。そのため `centered` は渡さない: ここで portrait 由来の
+        // `centered = true` を渡すと、左揃えであるべき行まで中央に寄ってしまい、
+        // 中央揃えと右揃えしか出なくなる。
+        lyrics_drawer(app, ui.ctx(), content, sheet, now, false);
     }
     let stacked_portrait = portrait && !lyrics_only;
     // Artwork のみ: 中央に配置。
