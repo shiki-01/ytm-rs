@@ -3005,6 +3005,31 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-lyrics-full-frame-rate"), Some(tr!("settings-lyrics-full-frame-rate-desc")), |ui| {
             toggle(ui, &mut app.lyrics_full_rate, tr!("settings-lyrics-full-frame-rate"));
         });
+        divider(ui);
+        // スマホの歌詞ドロワー専用の表示設定 (左右余白と文字サイズ)。
+        setting_row(ui, tr!("settings-drawer-lyrics-padding"), Some(tr!("settings-drawer-lyrics-padding-desc")), |ui| {
+            use super::lyric_prefs::DrawerPad;
+            let pad_name = |p: DrawerPad| match p {
+                DrawerPad::Narrow => tr!("settings-drawer-pad-narrow"),
+                DrawerPad::Normal => tr!("settings-drawer-pad-normal"),
+                DrawerPad::Wide => tr!("settings-drawer-pad-wide"),
+            };
+            let now = app.lyric_prefs.drawer_pad;
+            let btn = dropdown_button(ui, pad_name(now), 160.0, tr!("settings-drawer-lyrics-padding"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for p in DrawerPad::ALL {
+                    if option_row(ui, pad_name(p), p == now).clicked() {
+                        app.lyric_prefs.drawer_pad = p;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-drawer-lyrics-size"), Some(tr!("settings-drawer-lyrics-size-desc")), |ui| {
+            px_stepper(ui, &mut app.lyric_prefs.drawer_size, super::lyric_prefs::DRAWER_SIZE, tr!("settings-larger"), tr!("settings-smaller"));
+        });
     });
     settings_section(ui, tr!("settings-lyrics-timing"), None, None, |ui| {
         // offset です。extension の dock が設定するように、lyrics clock から差し引かれる秒数です。
@@ -3273,6 +3298,18 @@ fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), 
     ui.label(egui::RichText::new(format!("{:.0}%", *v * 100.0)).font(theme::semibold(13.0)));
     if ui.add_enabled(*v > min + 0.001, egui::Button::new("−").min_size(vec2(28.0, 26.0))).on_hover_text(less).clicked() {
         *v = snap(*v - step).max(min);
+    }
+}
+
+/// px 単位の絶対値である setting です。[`percent_stepper`] と同じ操作で、
+/// `min..=max` の範囲で `step` ずつ調整し、px として表示します。
+fn px_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), more: &str, less: &str) {
+    if ui.add_enabled(*v < max - 0.001, egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(more).clicked() {
+        *v = (*v + step).min(max);
+    }
+    ui.label(egui::RichText::new(format!("{:.0} px", *v)).font(theme::semibold(13.0)));
+    if ui.add_enabled(*v > min + 0.001, egui::Button::new("−").min_size(vec2(28.0, 26.0))).on_hover_text(less).clicked() {
+        *v = (*v - step).max(min);
     }
 }
 

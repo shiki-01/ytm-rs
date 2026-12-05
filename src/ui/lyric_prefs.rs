@@ -29,12 +29,52 @@ pub struct Prefs {
     pub look: Option<String>,
     /// theme / app の font の代わりに歌詞に使う font。`None`: theme/app の default。
     pub font: Option<String>,
+    /// スマホの歌詞ドロワーの左右余白 (3段階)。既定は `DrawerPad::Narrow`。
+    pub drawer_pad: DrawerPad,
+    /// スマホの歌詞ドロワーの文字サイズ (px)。既定は 25。
+    pub drawer_size: f32,
 }
 
 /// リーヤーテキストサイズの設定の範囲とステップ.
 pub const TEXT_SCALE: (f32, f32, f32) = (0.6, 1.8, 0.1);
 /// … の翻訳サイズ設定.
 pub const DECO_SCALE: (f32, f32, f32) = (0.6, 2.0, 0.1);
+/// スマホの歌詞ドロワーの文字サイズ (px) の範囲とステップ。既定は 25。
+pub const DRAWER_SIZE: (f32, f32, f32) = (16.0, 34.0, 1.0);
+
+/// スマホの歌詞ドロワーの左右余白 (3段階)。歌詞ドロワーでのみ使う。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DrawerPad {
+    /// 新しい既定値。
+    Narrow,
+    Normal,
+    Wide,
+}
+
+impl DrawerPad {
+    pub const ALL: [Self; 3] = [Self::Narrow, Self::Normal, Self::Wide];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Narrow => "narrow",
+            Self::Normal => "normal",
+            Self::Wide => "wide",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.key() == key)
+    }
+
+    /// 左右それぞれの余白 (px)。
+    pub fn px(self) -> f32 {
+        match self {
+            Self::Narrow => 24.0,
+            Self::Normal => 36.0,
+            Self::Wide => 52.0,
+        }
+    }
+}
 
 impl Prefs {
     pub fn load(get: &dyn Fn(&str) -> Option<String>) -> Self {
@@ -81,6 +121,8 @@ impl Prefs {
             // その後削除された theme: 使用中のもの。
             look: get("lyric_look").filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
             font: get("lyric_font").map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
+            drawer_pad: get("lyric_drawer_pad").and_then(|v| DrawerPad::from_key(&v)).unwrap_or(DrawerPad::Narrow),
+            drawer_size: get("lyric_drawer_size").and_then(|v| v.parse::<f32>().ok()).unwrap_or(25.0).clamp(DRAWER_SIZE.0, DRAWER_SIZE.1),
             song_offsets: get("lyric_song_offsets").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             pins: get("lyric_pins")
                 .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
@@ -101,6 +143,8 @@ impl Prefs {
         storage.set_string("lyric_deco_scale", format!("{:.2}", self.deco_scale));
         storage.set_string("lyric_look", self.look.clone().unwrap_or_default());
         storage.set_string("lyric_font", self.font.clone().unwrap_or_default());
+        storage.set_string("lyric_drawer_pad", self.drawer_pad.key().to_owned());
+        storage.set_string("lyric_drawer_size", format!("{:.0}", self.drawer_size));
         storage.set_string("lyric_song_offsets", serde_json::to_string(&self.song_offsets).unwrap_or_default());
         let pins: HashMap<&String, &str> = self.pins.iter().map(|(k, p)| (k, p.key())).collect();
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());

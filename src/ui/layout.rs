@@ -814,9 +814,11 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         let body = Rect::from_min_max(pos2(drawer.left() + 16.0, drawer.top() + 124.0), pos2(drawer.right() - 16.0, drawer.bottom()));
         match app.np_tab {
             NpTab::Lyrics => {
-                // 歌詞の矩形は本体そのもの。追加の内側余白で配置をずらさない
-                // (余白と配置は歌詞スタイル側の設定に従う)。
-                let lr = body;
+                // 歌詞だけは、ドロワー歌詞設定の左右余白を使う
+                // (狭い 24 / 通常 36 / 広い 52)。次の曲とコメントは 16 のまま。
+                // 余白以外の配置は歌詞スタイル側の設定に従う。
+                let pad = app.lyric_prefs.drawer_pad.px();
+                let lr = Rect::from_min_max(pos2(drawer.left() + pad, body.top()), pos2(drawer.right() - pad, body.bottom()));
                 let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(lr));
                 lui.set_clip_rect(lr);
                 // 上下端のフェードは、歌詞側の edge_fade (line 自体の alpha を
@@ -2788,10 +2790,12 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     };
     let mut own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, font: app.lyric_prefs.font.clone(), deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, edge_fade: None, follow: false, active_row: false };
     if drawer {
-        // ドロワー表示時のみの値 (Figma 指定): 25px Bold、行ピッチ 73
-        // (line height は 25 × 1.333 = 33.3 のため、padding 20 で 73.3 になる)。
-        own.size = Some(25.0);
-        own.padding = Some(20.0);
+        // ドロワー表示時のみの値: 文字サイズはドロワー歌詞設定 (既定 25px)、
+        // Bold。行ピッチはサイズ × 1.333 + padding で、padding はサイズの
+        // 0.8 倍として比率を保つ (25px のとき padding 20、ピッチ 73.3)。
+        let drawer_size = app.lyric_prefs.drawer_size;
+        own.size = Some(drawer_size);
+        own.padding = Some(drawer_size * 0.8);
         own.weight = Some(crate::preset::Weight::Bold);
         // 上下端 60px のフェード。グラデーションを上に塗るのではなく、karaoke 側の
         // edge_fade で line 自体の alpha を位置に応じて減衰させる (マスク方式)。
@@ -2879,7 +2883,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics, drawer:
         ui.add_space(14.0);
         let style = app.lyric_prefs.style(app.look());
         let font_name = theme::effective_lyric_font(&style.font, app.lyric_prefs.font.as_deref());
-        let size = if drawer { 25.0 } else { style.plain_size().min(rect.width() / 14.0).max(18.0) };
+        let size = if drawer { app.lyric_prefs.drawer_size } else { style.plain_size().min(rect.width() / 14.0).max(18.0) };
         for l in &lyrics.lines {
             let font = theme::lyric_font_for_exact(&font_name, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
             let color = theme::with_alpha(Color32::WHITE, 0.85);
