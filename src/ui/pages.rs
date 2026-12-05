@@ -4454,24 +4454,30 @@ fn font_picker_for(ui: &mut Ui, current: &str, default_label: &str, a11y: &str) 
             for name in theme::BUNDLED_FONTS {
                 row(ui, name, name);
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                widgets::note(ui, tr!("settings-installed-on-this-pc"), theme::semibold(12.0), theme::text_faint());
-            });
-            ui.add_space(4.0);
-            let ctx = ui.ctx().clone();
-            match theme::installed_fonts(move || ctx.request_repaint()) {
-                Some(fonts) => {
-                    for f in fonts {
-                        row(ui, &f.name, &f.name);
+            // スマホでは端末フォントの列挙・選択ができないため、「この PC に
+            // インストール済み」の注記とインストール済みフォントの一覧自体を
+            // 出さない (選べるのは同梱フォントのみ)。
+            let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+            if !phone {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    widgets::note(ui, tr!("settings-installed-on-this-pc"), theme::semibold(12.0), theme::text_faint());
+                });
+                ui.add_space(4.0);
+                let ctx = ui.ctx().clone();
+                match theme::installed_fonts(move || ctx.request_repaint()) {
+                    Some(fonts) => {
+                        for f in fonts {
+                            row(ui, &f.name, &f.name);
+                        }
                     }
-                }
-                None => {
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        widgets::note(ui, tr!("settings-looking-for-fonts"), theme::regular(13.0), theme::text_dim());
-                    });
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.add_space(12.0);
+                            widgets::note(ui, tr!("settings-looking-for-fonts"), theme::regular(13.0), theme::text_dim());
+                        });
+                    }
                 }
             }
         });
