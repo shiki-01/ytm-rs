@@ -789,42 +789,72 @@ fn corner_cutout(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, co
     egui::Shape::Mesh(std::sync::Arc::new(mesh))
 }
 
-/// ドロワー上端の角丸の切り取りに塗る色です。隅の背後に見えるべきものは、
-/// 追加暗転を掛けられた再生中画面のぼかし背景であり、単色 (base_color) を
-/// 塗ると背景との色差が黒いノッチとして見えます。そのため、現在のカバーの
-/// ぼかし済みピクセル (`Art::rgba`、64x64) のうち、その隅に対応する上端の
-/// 領域の平均色に、背景側の暗転 (np_dim と scrim の上端分) とドロワー側の
-/// 追加暗転 (黒 40%) を掛け、背後の見かけに一致させます。カバーが無い場合や
-/// ぼかし背景でないテーマでは、従来どおり base_color を使います。
-fn drawer_corner_color(app: &App, right: bool, e: f32) -> Color32 {
-    let look = app.look();
-    let b = &look.background;
-    let fallback = super::shell::base_color(app);
+/// ドロワー上端の角丸の切り取りに使う、ぼかし済みカバーのテクスチャです。
+/// 隅の背後に見えるべきものは追加暗転を掛けられた再生中画面のぼかし背景
+/// そのものであり、平均色のような単色で塗ると、模様のある背景との色差が
+/// ノッチとして残ります。そのため切り取り形状には単色ではなく、背面の
+/// ぼかし背景の元である `Art::rgba` (64x64、ぼかし済み) をテクスチャとして
+/// 貼り、背面の描画スタック自体を切り取り形状の上で再現します。ハンドルは
+/// ctx の temp data に保持し、track が変わったら作り直します。ぼかし背景
+/// でないテーマやカバーが無い場合は None (呼び出し側で単色に fallback)。
+fn drawer_corner_texture(ctx: &egui::Context, app: &App) -> Option<egui::TextureId> {
+    let b = &app.look().background;
     if app.flat_bg || !matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverStatic) {
-        return fallback;
+        return None;
     }
-    let Some(art) = app.cover_colours() else { return fallback };
-    // 64x64 のうち、画面の上端の隅に対応する 20x20 の平均色。
-    let size = crate::art::SIZE as usize;
-    let x0 = if right { size - 20 } else { 0 };
-    let (mut r, mut g, mut bl, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    for y in 0..20 {
-        for x in x0..x0 + 20 {
-            let i = (y * size + x) * 4;
-            if let Some(px) = art.rgba.get(i..i + 3) {
-                r += f32::from(px[0]);
-                g += f32::from(px[1]);
-                bl += f32::from(px[2]);
-                n += 1.0;
-            }
+    let art = app.cover_colours()?;
+    let key = app.current().map(|t| t.id.clone())?;
+    let id = egui::Id::unique("lyrics-drawer-corner-tex");
+    if let Some((was, handle)) = ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(id)) {
+        if was == key {
+            return Some(handle.id());
         }
     }
-    if n == 0.0 {
-        return fallback;
+    let size = crate::art::SIZE as usize;
+    let image = egui::ColorImage::from_rgba_unmultiplied([size, size], &art.rgba);
+    let handle = ctx.load_texture("lyrics-drawer-corner", image, egui::TextureOptions::LINEAR);
+    let tex = handle.id();
+    ctx.data_mut(|d| d.insert_temp(id, (key, handle)));
+    Some(tex)
+}
+
+/// 角丸の切り取り部分に背面で掛かっている暗転の合成係数です (テクスチャの
+/// 各ピクセルへ乗算する)。ぼかし背景の明るさ (np_dim と背景の明るさ設定)、
+/// scrim のその高さでの分、ベース側の追加暗転 (黒 40%) の合成であり、
+/// 背面スタック (ぼかし背景 + 暗転 + 追加暗転) と同じ計算です。
+fn drawer_corner_tint(app: &App, e: f32, sheet: Rect, top: f32) -> Color32 {
+    let b = &app.look().background;
+    // scrim はシート全体への縦グラデーションのため、隅の高さでの値を取る。
+    let yf = ((top + 12.0 - sheet.top()) / sheet.height()).clamp(0.0, 1.0);
+    let scrim_a = match b.scrim_gradient {
+        Some([from, to]) => egui::lerp(from..=to, yf),
+        None => {
+            let k = b.scrim / 0.3;
+            if k > 0.0 { ((0.18 + 0.24 * yf) * k).min(0.95) } else { 0.0 }
+        }
+    };
+    let level = ((b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * (1.0 - scrim_a) * (1.0 - 0.40 * e)).clamp(0.0, 1.0);
+    Color32::from_gray((level * 255.0) as u8)
+}
+
+/// 角丸の切り取り部分 (隅の正方形から四分円を除いた領域) を、背面のぼかし
+/// 背景テクスチャで塗る図形です。UV はシート全体に対する位置から決めるため、
+/// 切り取りの中の模様は背面のぼかし背景の続きとしてつながります。`tint` は
+/// 背面で掛かっている暗転の合成係数です。
+fn corner_cutout_textured(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, corner: egui::Pos2, sheet: Rect, tex: egui::TextureId, tint: Color32) -> egui::Shape {
+    let uv_at = |p: egui::Pos2| pos2(((p.x - sheet.left()) / sheet.width()).clamp(0.0, 1.0), ((p.y - sheet.top()) / sheet.height()).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::with_texture(tex);
+    mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv: uv_at(corner), color: tint });
+    let steps = 16usize;
+    for i in 0..=steps {
+        let a = (from_deg + (to_deg - from_deg) * i as f32 / steps as f32).to_radians();
+        let p = center + radius * vec2(a.cos(), a.sin());
+        mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv_at(p), color: tint });
     }
-    let k = (b.scrim / 0.3).min(1.0);
-    let level = (b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * (1.0 - 0.18 * k) * (1.0 - 0.40 * e);
-    Color32::from_rgb((r / n * level) as u8, (g / n * level) as u8, (bl / n * level) as u8)
+    for i in 1..=steps as u32 {
+        mesh.indices.extend([0, i, i + 1]);
+    }
+    egui::Shape::Mesh(std::sync::Arc::new(mesh))
 }
 
 fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
@@ -924,13 +954,23 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         // 上端の角丸の切り取りを、背景スタックの上から最後に塗る。ぼかし背景は
         // paint callback で描かれ、painter の clip を尊重しないため、clip で
         // 隅を除く方式では角丸が効かないことがある。切り取り部分 (正方形から
-        // 四分円を除いた形) をミニプレイヤーバーと同じ不透明色で塗ることで、
-        // clip の成否に依存せず角丸になる。背面の再生中画面の要素が隅から
-        // 覗くことも防ぐ。
-        let cut_left = drawer_corner_color(app, false, e);
-        let cut_right = drawer_corner_color(app, true, e);
-        ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut_left));
-        ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut_right));
+        // 四分円を除いた形) には、背面のぼかし背景そのものをテクスチャとして
+        // 貼り、背面で掛かっている暗転 (np_dim、scrim、追加暗転 40%) を乗算
+        // して再現する。単色の平均で塗っていた方式では模様のある背景との
+        // 色差が残っていたため、背面と描画方法自体を一致させる形に変えた。
+        // ぼかし背景でないテーマやカバーが無い場合は、従来どおり単色で塗る。
+        match drawer_corner_texture(ctx, app) {
+            Some(tex) => {
+                let tint = drawer_corner_tint(app, e, sheet, drawer.top());
+                ui.painter().add(corner_cutout_textured(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), sheet, tex, tint));
+                ui.painter().add(corner_cutout_textured(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), sheet, tex, tint));
+            }
+            None => {
+                let cut = super::shell::base_color(app);
+                ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut));
+                ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut));
+            }
+        }
         // ドラッグハンドル (ドロワー上端 +16)。
         let handle = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 18.0), vec2(36.0, 4.0));
         ui.painter().rect_filled(handle, 2.0, theme::glass(0.35));
