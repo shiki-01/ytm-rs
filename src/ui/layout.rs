@@ -116,7 +116,10 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             body(app, &mut child, now, rect);
             // 指で下へ swipe すると bar と同様に閉じる。lyrics、seek line、window を
             // drag している場合は除く。`body` の後に行うため、それらの drag が判明している。
-            if t >= 1.0 {
+            // スマートフォンのドロワー (歌詞 / 次の曲 / コメント) が開いている間は除く:
+            // ドロワー上での下 swipe はドロワー側の操作であり、プレイヤー自体は閉じない。
+            let phone_drawer_open = look.now_playing.lyrics_sheet && app.np_tab != NpTab::Art && (super::shell::sidebar_narrow(ctx) || cfg!(target_os = "ios"));
+            if t >= 1.0 && !phone_drawer_open {
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
             }
         });
@@ -690,9 +693,12 @@ fn lyrics_sheet_overlay(app: &mut App, ctx: &egui::Context, content: Rect, now: 
 /// ミニプレイヤーバー (高さ 86、progress line なし) が画面幅いっぱいに残り、その下に
 /// ハンドル、タブ列、本体 (歌詞 / 次の曲 / コメント) を置く。開閉の状態は従来どおり
 /// `app.np_tab` で、Art 以外のタブが選ばれている間は開いたままになる。
-/// 背景は、ベース (再生中画面) に追加の暗転を掛け、ドロワー面は半透明の暗色にして
-/// 背面のぼかしカバーが少し明るく透けるようにする。どちらも同じぼかし背景を参照する。
-fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64) {
+/// 背景は、ベース (再生中画面) 全体に追加の暗転を掛け、ドロワー面は不透明にする。
+/// ドロワー面の土台は再生中画面と同じぼかしカバー背景で、暗転を重ねてベース側より
+/// 少し明るく保つ。背面のジャケットやコントローラーは一切透けない。
+/// `centered` は歌詞の配置で、side panel の経路が使う値をそのまま受け取る
+/// (ドロワー側では配置を強制しない)。
+fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
     let open = app.np_tab != NpTab::Art;
     let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
     if e <= 0.001 {
@@ -717,10 +723,70 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         // ドロワー本体。
         let drawer = Rect::from_min_max(pos2(sheet.left(), top + 87.0), pos2(sheet.right(), sheet.bottom() + slide));
         let corners = egui::CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 };
-        ui.painter().rect_filled(drawer, corners, theme::with_alpha(bg, 0.88));
-        // ドラッグハンドル (ドロワー上端 +16)。
+        // 不透明な土台 (角丸の形状はここで決まる)。
+        ui.painter().rect_filled(drawer, corners, bg);
+        // 土台の上に、再生中画面と同じぼかしカバーを不透明に描く (`backdrop` の art 経路と
+        // 同じ Params)。その上に薄い暗転を重ね、追加暗転を掛けたベース側より少し明るくする。
+        let look = app.look();
+        let b = &look.background;
+        if !app.flat_bg
+            && matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverStatic)
+            && let Some(art_bg) = app.bg.as_ref()
+        {
+            let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
+            let dim = ((b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * e).min(1.0);
+            art_bg.paint(
+                &ui.painter_at(drawer),
+                drawer,
+                Params {
+                    time: app.bg_time as f32,
+                    blend,
+                    intensity: if b.mode == crate::preset::BgMode::CoverStatic { 0.0 } else { b.intensity },
+                    saturation: b.saturation,
+                    dim,
+                    scale: b.scale,
+                    contrast: b.np_contrast,
+                    dither: b.dither,
+                    rotate: 0.0,
+                    alpha: 1.0,
+                },
+            );
+            ui.painter().rect_filled(drawer, 0.0, theme::with_alpha(Color32::BLACK, 0.22 * e));
+            let k = b.scrim / 0.3;
+            if k > 0.0 {
+                super::shell::vgradient(ui.painter(), drawer, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
+            }
+            // ぼかし描画は矩形全体を塗るため、上端の角丸の外側 (隅の切り取り部分) を
+            // 土台色で塗り直して形状を戻す。
+            for left_side in [true, false] {
+                let cx = if left_side { drawer.left() } else { drawer.right() - 24.0 };
+                let arc_c = pos2(if left_side { cx + 24.0 } else { cx }, drawer.top() + 24.0);
+                let corner = pos2(if left_side { cx } else { cx + 24.0 }, drawer.top());
+                let mut pts = vec![corner];
+                for i in 0..=6 {
+                    let a = std::f32::consts::FRAC_PI_2 * (i as f32 / 6.0);
+                    let (dx, dy) = if left_side { (-a.cos(), -a.sin()) } else { (a.sin(), -a.cos()) };
+                    pts.push(arc_c + vec2(24.0 * dx, 24.0 * dy));
+                }
+                let mut shape = egui::epaint::PathShape::closed_line(pts, egui::epaint::PathStroke::new(0.0, Color32::TRANSPARENT));
+                shape.fill = bg;
+                ui.painter().add(egui::Shape::Path(shape));
+            }
+        }
+        // ドラッグハンドル (ドロワー上端 +16)。クリック、または下方向のドラッグで
+        // ドロワーだけを閉じる (プレイヤー自体は閉じない)。
         let handle = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 18.0), vec2(36.0, 4.0));
         ui.painter().rect_filled(handle, 2.0, theme::glass(0.35));
+        let handle_hit = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 16.0), vec2(120.0, 28.0));
+        let hresp = ui.interact(handle_hit, ui.scope_id().with("drawer-handle"), Sense::click_and_drag());
+        let dragged_down = hresp.drag_stopped()
+            && ui.input(|i| match (i.pointer.press_origin(), i.pointer.latest_pos()) {
+                (Some(o), Some(p)) => p.y - o.y > 24.0,
+                _ => false,
+            });
+        if hresp.clicked() || dragged_down {
+            app.np_tab = NpTab::Art;
+        }
         // タブ列 (閉じるボタン付き)。
         let tabs = Rect::from_min_size(pos2(drawer.left(), drawer.top() + 55.0), vec2(drawer.width(), 38.0));
         drawer_tabs(app, ui, tabs);
@@ -728,11 +794,12 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         let body = Rect::from_min_max(pos2(drawer.left() + 16.0, drawer.top() + 124.0), pos2(drawer.right() - 16.0, drawer.bottom()));
         match app.np_tab {
             NpTab::Lyrics => {
-                // 歌詞は本体の中でもさらに左右 16 ずつ空ける。
-                let lr = body.shrink2(vec2(16.0, 0.0));
+                // 歌詞の矩形は本体そのもの。追加の内側余白で配置をずらさない
+                // (余白と配置は歌詞スタイル側の設定に従う)。
+                let lr = body;
                 let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(lr));
                 lui.set_clip_rect(lr);
-                lyrics_panel(app, &mut lui, lr, now, true, true);
+                lyrics_panel(app, &mut lui, lr, now, centered, true);
                 // 上下端のフェード (高さ 60)。ドロワー面の色へ溶かす。
                 super::shell::vgradient(ui.painter(), Rect::from_min_size(lr.min, vec2(lr.width(), 60.0)), bg, Color32::TRANSPARENT);
                 super::shell::vgradient(ui.painter(), Rect::from_min_max(pos2(lr.left(), lr.bottom() - 60.0), lr.max), Color32::TRANSPARENT, bg);
@@ -858,9 +925,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
     let drawer = lyrics_sheet && phone;
     let effective_tab = if (lyrics_sheet && app.np_tab == NpTab::Lyrics) || (drawer && app.np_tab != NpTab::Art) { NpTab::Art } else { app.np_tab };
-    if drawer {
-        lyrics_drawer(app, ui.ctx(), content, sheet, now);
-    } else if lyrics_sheet {
+    if lyrics_sheet && !drawer {
         lyrics_sheet_overlay(app, ui.ctx(), content, now);
     }
     let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now, effective_tab);
@@ -877,6 +942,11 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     // reCover: backdrop cover は左に座り、lyrics は右側を占める。
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
     let centered = portrait || (lyrics_only && !beside_cover);
+    if drawer {
+        // ドロワー内の歌詞の配置は、side panel の経路と同じ `centered` をそのまま使う。
+        // ドロワー側で中央揃え等を強制すると、歌詞スタイル側の配置設定に影響するため。
+        lyrics_drawer(app, ui.ctx(), content, sheet, now, centered);
+    }
     let stacked_portrait = portrait && !lyrics_only;
     // Artwork のみ: 中央に配置。
     let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));

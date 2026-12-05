@@ -1501,7 +1501,11 @@ impl App {
 
     /// full screen では、Esc と同様に back で抜ける。
     fn nav_back(&mut self, ctx: &egui::Context) {
-        if self.fullscreen {
+        if self.np_open && self.np_tab != NpTab::Art && self.look().now_playing.lyrics_sheet && (shell::sidebar_narrow(ctx) || cfg!(target_os = "ios")) {
+            // スマートフォンのドロワー (歌詞 / 次の曲 / コメント) が開いている間は、
+            // back はまずドロワーだけを閉じる。プレイヤー自体は次の back で閉じる。
+            self.np_tab = NpTab::Art;
+        } else if self.fullscreen {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
