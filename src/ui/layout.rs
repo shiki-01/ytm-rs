@@ -111,7 +111,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 pos2(rect.right() - pad_x, rect.bottom() - bottom_pad),
             );
             let behind = behind_panel(app, ui.ctx(), area, now);
-            backdrop(app, ui, sheet, shown, now, behind);
+            backdrop(app, ui, sheet, shown, now, behind, area);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             body(app, &mut child, now, rect);
             // 指で下へ swipe すると bar と同様に閉じる。lyrics、seek line、window を
@@ -150,7 +150,8 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
 }
 
 /// `rect` の上に配置される再生中の background。`clip` の内側にのみ描画する。
-fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind: Option<BehindPanel>) {
+/// `content` は sheet 内のコンテンツ領域で、visualizer の下端の基準に使う。
+fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind: Option<BehindPanel>, content: Rect) {
     use crate::preset::BgMode;
     let look = app.look();
     let b = &look.background;
@@ -266,7 +267,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         paint_glow(app, ui, rect, clip);
     }
     if app.visualizer && app.playing() && app.shown_video().is_none() {
-        visualizer(app, &painter, rect);
+        visualizer(app, &painter, rect, content);
         // bars は約 21 ms ごとに変化する: animated layer と同様に 30 fps で、Now playing を
         // 画面の full rate で描画しない。
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
@@ -275,10 +276,21 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
 
 /// Settings › Appearance › Visualizer: 下端に沿って band ごとに1本の bar を、accent
 /// colour で、その上の lyrics や art に対して十分に薄く描く。
-fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
+fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let bars = app.audio.status.spectrum();
+    // スマートフォン向けレイアウトでは下端に固定し、下端が最下部の「次の曲」
+    // バーの上端から 16 上に来るようにする。バーはコンテンツ領域の下端から
+    // 16 の位置に高さ 44 で置かれるため、その上端は下端 -60 で、下端の基準は
+    // -76 になる (バーの上下左右の余白 16 と揃う)。
+    let phone_np = (super::shell::sidebar_narrow(painter.ctx()) || cfg!(target_os = "ios")) && rect.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
     // content の下端上: player bar がその下の backdrop を覆う。
-    let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height(painter.ctx()) };
+    let bottom = if phone_np {
+        content.bottom() - 76.0
+    } else if app.fullscreen {
+        rect.bottom()
+    } else {
+        rect.bottom() - app.bar_height(painter.ctx())
+    };
     let n = bars.len().max(1) as f32;
     // 本数を増やしても棒と隙間の比は保つ: 隙間は棒1本分の幅の 2 割まで、最大 4 px。
     let gap = (rect.width() / n * 0.2).min(4.0);
@@ -1613,7 +1625,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             need += 54.0;
         }
         if np.show_transport_row {
-            need += 66.0 + 53.0;
+            need += 70.0 + 53.0;
         }
         let by_h = (col.height() - need).max(96.0);
         (ui.ctx().viewport_rect().width() - 48.0).min(by_h).clamp(96.0, col.width())
@@ -1920,9 +1932,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let hit = Rect::from_min_size(pos2(col.center().x - line_w / 2.0, extra_y + 20.0), vec2(line_w, 12.0));
         seek_line(app, ui, hit, ui.scope_id().with("np-phone-seek"), times, Color32::WHITE);
         let font = theme::regular(13.0);
-        widgets::time_at(ui, pos2(hit.left(), extra_y + 36.0), egui::Align2::LEFT_CENTER, &super::fmt_time(times.0 as u32), font.clone(), theme::text_dim());
-        widgets::time_at(ui, pos2(hit.right(), extra_y + 36.0), egui::Align2::RIGHT_CENTER, &super::fmt_time(times.1 as u32), font, theme::text_dim());
-        extra_y += 66.0;
+        // 時刻ラベルは seek line の下に数 px の隙間を空けて置く (以前は line の
+        // 下端とラベルの上端がほぼ接しており、重なって見えた)。
+        widgets::time_at(ui, pos2(hit.left(), extra_y + 40.0), egui::Align2::LEFT_CENTER, &super::fmt_time(times.0 as u32), font.clone(), theme::text_dim());
+        widgets::time_at(ui, pos2(hit.right(), extra_y + 40.0), egui::Align2::RIGHT_CENTER, &super::fmt_time(times.1 as u32), font, theme::text_dim());
+        extra_y += 70.0;
     }
     if np.show_transport_row {
         // transport 列も同様に、実幅 (icon_button のセルは glyph size + 16、間隔 14) で
