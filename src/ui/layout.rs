@@ -352,7 +352,9 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let n = bars.len().max(1) as f32;
     // 本数を増やしても棒と隙間の比は保つ: 隙間は棒1本分の幅の 2 割まで、最大 4 px。
     let gap = (rect.width() / n * 0.2).min(4.0);
-    let max_h = rect.height() * 0.22;
+    // 棒の最大高さ。下端は固定のため、ここを抑えることがそのまま上側の
+    // 余白 (上の要素との間隔) を広げる調整になる。
+    let max_h = rect.height() * 0.17;
     let w = (rect.width() - gap * (n + 1.0)) / n;
     let color = theme::with_alpha(app.accent_color(), 0.35);
     for (i, v) in bars.iter().enumerate() {
