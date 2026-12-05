@@ -1,13 +1,13 @@
-//! The listener's lyrics settings, the same ones the better-lyrics extension keeps:
-//! source order (some switched off) with a per-song pick, translation language, and
-//! timing offsets. Also the smoothed clock the lyrics follow.
+//! リーヤーの歌詞設定：better-lyrics アドオンに共通するものを使用します:
+//! ソース順序 (いくつかはオフ)、曲ごとの選択、翻訳言語と
+//! タイミングオフセット。また歌詞に従うスムーズなクロック。
 
 use std::collections::HashMap;
 
 use crate::lyrics::{Line, LyricsSet, Provider};
 use crate::preset::{LyricStyle, Preset, Weight};
 
-/// Offsets are seconds taken off the lyrics clock: positive shows lyrics later.
+/// オフセットは歌詞クロックからの秒数：正数は歌詞が遅く表示されます.
 pub struct Prefs {
     pub order: Vec<(Provider, bool)>,
     pub target: String,
@@ -31,9 +31,9 @@ pub struct Prefs {
     pub font: Option<String>,
 }
 
-/// The range and step of the lyrics text size setting.
+/// リーヤーテキストサイズの設定の範囲とステップ.
 pub const TEXT_SCALE: (f32, f32, f32) = (0.6, 1.8, 0.1);
-/// … and of the translation size setting.
+/// … の翻訳サイズ設定.
 pub const DECO_SCALE: (f32, f32, f32) = (0.6, 2.0, 0.1);
 
 impl Prefs {
