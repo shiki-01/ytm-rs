@@ -727,9 +727,14 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         if let Some(track) = &track {
             drawer_mini_player(app, ui, bar, track);
         }
-        // ドロワー本体。
-        let drawer = Rect::from_min_max(pos2(sheet.left(), top + 87.0), pos2(sheet.right(), sheet.bottom() + slide));
+        // ドロワー本体。ミニプレイヤーバーの下端 (top + 86) に隙間なく接する
+        // (以前は 1px 空いており、背面が細い横線として見えていた)。
+        let drawer = Rect::from_min_max(pos2(sheet.left(), top + 86.0), pos2(sheet.right(), sheet.bottom() + slide));
         let corners = egui::CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 };
+        // 上端の角丸の切り取り部分の背後には、ミニプレイヤーバーと同じ不透明な
+        // 色を敷く。背面の再生中画面の要素 (左上の閉じるボタン等) が隅の切り取り
+        // 部分から覗くのを防ぎ、角の見た目もバーの色で揃える。
+        ui.painter().rect_filled(Rect::from_min_max(drawer.min, pos2(drawer.right(), drawer.top() + 24.0)), 0.0, super::shell::base_color(app));
         // 不透明な土台 (角丸の形状はここで決まる)。
         ui.painter().rect_filled(drawer, corners, bg);
         // 土台の上に、再生中画面と同じぼかしカバーを不透明に描く (`backdrop` の art 経路と
@@ -742,42 +747,39 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         {
             let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
             let dim = ((b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * e).min(1.0);
-            art_bg.paint(
-                &ui.painter_at(drawer),
-                drawer,
-                Params {
-                    time: app.bg_time as f32,
-                    blend,
-                    intensity: if b.mode == crate::preset::BgMode::CoverStatic { 0.0 } else { b.intensity },
-                    saturation: b.saturation,
-                    dim,
-                    scale: b.scale,
-                    contrast: b.np_contrast,
-                    dither: b.dither,
-                    rotate: 0.0,
-                    alpha: 1.0,
-                },
-            );
-            ui.painter().rect_filled(drawer, 0.0, theme::with_alpha(Color32::BLACK, 0.22 * e));
+            // ぼかし背景と scrim は角丸の内側だけに描く。上端の隅 (24×24) を除いた
+            // 2つの矩形で clip して描くことで、隅には土台だけが残る (以前は矩形
+            // 全体に描いてから隅を多角形で塗り直していたため、角が粗く見えていた)。
+            // 描画先の矩形自体は `drawer` のままで、clip だけを分けるため、
+            // ぼかしの模様が継ぎ目でずれることはない。
+            let top_mid = Rect::from_min_max(pos2(drawer.left() + 24.0, drawer.top()), pos2(drawer.right() - 24.0, drawer.top() + 24.0));
+            let lower = Rect::from_min_max(pos2(drawer.left(), drawer.top() + 24.0), drawer.max);
+            for clip in [top_mid, lower] {
+                art_bg.paint(
+                    &ui.painter().with_clip_rect(clip),
+                    drawer,
+                    Params {
+                        time: app.bg_time as f32,
+                        blend,
+                        intensity: if b.mode == crate::preset::BgMode::CoverStatic { 0.0 } else { b.intensity },
+                        saturation: b.saturation,
+                        dim,
+                        scale: b.scale,
+                        contrast: b.np_contrast,
+                        dither: b.dither,
+                        rotate: 0.0,
+                        alpha: 1.0,
+                    },
+                );
+            }
+            // 追加の暗転も角丸の形状に合わせる (以前は矩形で描いており、隅にも
+            // 塗られていた)。
+            ui.painter().rect_filled(drawer, corners, theme::with_alpha(Color32::BLACK, 0.22 * e));
             let k = b.scrim / 0.3;
             if k > 0.0 {
-                super::shell::vgradient(ui.painter(), drawer, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
-            }
-            // ぼかし描画は矩形全体を塗るため、上端の角丸の外側 (隅の切り取り部分) を
-            // 土台色で塗り直して形状を戻す。
-            for left_side in [true, false] {
-                let cx = if left_side { drawer.left() } else { drawer.right() - 24.0 };
-                let arc_c = pos2(if left_side { cx + 24.0 } else { cx }, drawer.top() + 24.0);
-                let corner = pos2(if left_side { cx } else { cx + 24.0 }, drawer.top());
-                let mut pts = vec![corner];
-                for i in 0..=6 {
-                    let a = std::f32::consts::FRAC_PI_2 * (i as f32 / 6.0);
-                    let (dx, dy) = if left_side { (-a.cos(), -a.sin()) } else { (a.sin(), -a.cos()) };
-                    pts.push(arc_c + vec2(24.0 * dx, 24.0 * dy));
+                for clip in [top_mid, lower] {
+                    super::shell::vgradient(&ui.painter().with_clip_rect(clip), drawer, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
                 }
-                let mut shape = egui::epaint::PathShape::closed_line(pts, egui::epaint::PathStroke::new(0.0, Color32::TRANSPARENT));
-                shape.fill = bg;
-                ui.painter().add(egui::Shape::Path(shape));
             }
         }
         // ドラッグハンドル (ドロワー上端 +16)。クリック、または下方向のドラッグで
