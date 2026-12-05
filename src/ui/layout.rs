@@ -787,6 +787,44 @@ fn corner_cutout(center: egui::Pos2, radius: f32, from_deg: f32, to_deg: f32, co
     egui::Shape::Mesh(std::sync::Arc::new(mesh))
 }
 
+/// ドロワー上端の角丸の切り取りに塗る色です。隅の背後に見えるべきものは、
+/// 追加暗転を掛けられた再生中画面のぼかし背景であり、単色 (base_color) を
+/// 塗ると背景との色差が黒いノッチとして見えます。そのため、現在のカバーの
+/// ぼかし済みピクセル (`Art::rgba`、64x64) のうち、その隅に対応する上端の
+/// 領域の平均色に、背景側の暗転 (np_dim と scrim の上端分) とドロワー側の
+/// 追加暗転 (黒 40%) を掛け、背後の見かけに一致させます。カバーが無い場合や
+/// ぼかし背景でないテーマでは、従来どおり base_color を使います。
+fn drawer_corner_color(app: &App, right: bool, e: f32) -> Color32 {
+    let look = app.look();
+    let b = &look.background;
+    let fallback = super::shell::base_color(app);
+    if app.flat_bg || !matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverStatic) {
+        return fallback;
+    }
+    let Some(art) = app.cover_colours() else { return fallback };
+    // 64x64 のうち、画面の上端の隅に対応する 20x20 の平均色。
+    let size = crate::art::SIZE as usize;
+    let x0 = if right { size - 20 } else { 0 };
+    let (mut r, mut g, mut bl, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for y in 0..20 {
+        for x in x0..x0 + 20 {
+            let i = (y * size + x) * 4;
+            if let Some(px) = art.rgba.get(i..i + 3) {
+                r += f32::from(px[0]);
+                g += f32::from(px[1]);
+                bl += f32::from(px[2]);
+                n += 1.0;
+            }
+        }
+    }
+    if n == 0.0 {
+        return fallback;
+    }
+    let k = (b.scrim / 0.3).min(1.0);
+    let level = (b.np_dim * app.bg_brightness).clamp(0.0, 1.0) * (1.0 - 0.18 * k) * (1.0 - 0.40 * e);
+    Color32::from_rgb((r / n * level) as u8, (g / n * level) as u8, (bl / n * level) as u8)
+}
+
 fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect, now: f64, centered: bool) {
     let open = app.np_tab != NpTab::Art;
     let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
@@ -887,9 +925,10 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         // 四分円を除いた形) をミニプレイヤーバーと同じ不透明色で塗ることで、
         // clip の成否に依存せず角丸になる。背面の再生中画面の要素が隅から
         // 覗くことも防ぐ。
-        let cut_color = super::shell::base_color(app);
-        ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut_color));
-        ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut_color));
+        let cut_left = drawer_corner_color(app, false, e);
+        let cut_right = drawer_corner_color(app, true, e);
+        ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut_left));
+        ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut_right));
         // ドラッグハンドル (ドロワー上端 +16)。
         let handle = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 18.0), vec2(36.0, 4.0));
         ui.painter().rect_filled(handle, 2.0, theme::glass(0.35));
