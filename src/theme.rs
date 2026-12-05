@@ -1033,6 +1033,15 @@ const LUCIDE: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
 /// weight (`Face.wght`, same as `GoogleSansFlex`'s own axis).
 const CJK_JP: &[u8] = include_bytes!("../assets/fonts/NotoSansJP-Subset.ttf");
 
+/// M PLUS 1 (SIL OFL 1.1)、選択可能な日本語ゴシック。可変フォントで、subset は
+/// 常用漢字と JIS 第1水準を中心とした範囲 (サイズ抑制のため第2水準は含まない)。
+const MPLUS1: &[u8] = include_bytes!("../assets/fonts/MPLUS1-Subset.ttf");
+
+/// Shippori Mincho (SIL OFL 1.1)、選択可能な日本語明朝。静的フォントのため
+/// Regular / Bold の2ファイルで、subset の範囲は M PLUS 1 と同じ。
+const SHIPPORI_REGULAR: &[u8] = include_bytes!("../assets/fonts/ShipporiMincho-Regular-Subset.ttf");
+const SHIPPORI_BOLD: &[u8] = include_bytes!("../assets/fonts/ShipporiMincho-Bold-Subset.ttf");
+
 /// Lyric typefaces used by theme presets (all SIL OFL 1.1), as static
 /// regular / semibold / bold instances. They cover Latin only (their upstream has no
 /// Vietnamese, Greek or Cyrillic); `lyric_font_for` sets such lines in Inter instead.
@@ -1067,10 +1076,16 @@ const LYRIC_FONTS: &[(&str, [&[u8]; 5])] = &[
         include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
         include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
     ]),
+    // 明朝は Regular / Bold のみで、Semibold は Bold、Medium と Light は Regular で代用する。
+    ("shipporimincho", [SHIPPORI_REGULAR, SHIPPORI_BOLD, SHIPPORI_BOLD, SHIPPORI_REGULAR, SHIPPORI_REGULAR]),
 ];
 
+/// 可変フォントの歌詞フォント (日本語)。1ファイルから、slot ごとの weight を
+/// 軸で指定して face を作る (`install_fonts` で groups に加える)。
+const LYRIC_FONTS_VF: &[(&str, &[u8])] = &[("notosansjp", CJK_JP), ("mplus1", MPLUS1)];
+
 /// The bundled faces, by the names the font setting shows and stores.
-pub const BUNDLED_FONTS: &[&str] = &["Inter", "DM Sans", "Figtree", "Google Sans Flex", "Instrument Sans"];
+pub const BUNDLED_FONTS: &[&str] = &["Inter", "DM Sans", "Figtree", "Google Sans Flex", "Instrument Sans", "Noto Sans JP", "M PLUS 1", "Shippori Mincho"];
 
 /// The bundled font a preset font name refers to. Fonts that can't be bundled (SF Pro,
 /// Spotify's) map to the closest open one; unknown names to Inter.
@@ -1080,6 +1095,9 @@ fn lyric_key(name: &str) -> Option<&'static str> {
         "googlesansflex" | "googlesans" => "googlesansflex",
         "figtree" | "spotifymixuititle" | "spotifymix" | "circular" => "figtree",
         "switzer" | "instrumentsans" => "instrumentsans",
+        "notosansjp" => "notosansjp",
+        "mplus1" => "mplus1",
+        "shipporimincho" => "shipporimincho",
         _ => return None,
     })
 }
@@ -1618,6 +1636,11 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     // their own 800.
     let mut groups: Vec<(&str, [Face; 5], Option<Face>)> = vec![("inter", INTER.map(Face::of), None)];
     groups.extend(LYRIC_FONTS.iter().map(|(k, w)| (*k, w.map(Face::of), None)));
+    // 可変フォントの歌詞フォントは、slot ごとの weight を軸で指定する
+    // (slot の並びは Regular / Semibold / Bold / Medium / Light)。
+    groups.extend(LYRIC_FONTS_VF.iter().map(|(k, bytes)| {
+        (*k, std::array::from_fn(|w| Face { bytes, index: 0, wght: Some([400.0f32, 600.0, 700.0, 500.0, 300.0][w]), opsz: None }), None)
+    }));
     groups.extend(CHOICE.read().unwrap().as_ref().map(|c| ("choice", c.faces, Some(c.extra_bold))));
     groups.extend(EXTRAS.read().unwrap().iter().zip(EXTRA_KEYS).map(|(c, key)| (key, c.faces, Some(c.extra_bold))));
     for (key, faces, _) in &groups {
