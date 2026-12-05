@@ -804,30 +804,54 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         let cut_color = super::shell::base_color(app);
         ui.painter().add(corner_cutout(pos2(drawer.left() + 24.0, drawer.top() + 24.0), 24.0, -90.0, -180.0, pos2(drawer.left(), drawer.top()), cut_color));
         ui.painter().add(corner_cutout(pos2(drawer.right() - 24.0, drawer.top() + 24.0), 24.0, -90.0, 0.0, pos2(drawer.right(), drawer.top()), cut_color));
-        // ドラッグハンドル (ドロワー上端 +16)。クリック、または下方向のドラッグで
-        // ドロワーだけを閉じる (プレイヤー自体は閉じない)。
+        // ドラッグハンドル (ドロワー上端 +16)。
         let handle = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 18.0), vec2(36.0, 4.0));
         ui.painter().rect_filled(handle, 2.0, theme::glass(0.35));
-        let handle_hit = Rect::from_center_size(pos2(drawer.center().x, drawer.top() + 16.0), vec2(120.0, 28.0));
-        let hresp = ui.interact(handle_hit, ui.scope_id().with("drawer-handle"), Sense::click_and_drag());
-        let dragged_down = hresp.drag_stopped()
-            && ui.input(|i| match (i.pointer.press_origin(), i.pointer.latest_pos()) {
-                (Some(o), Some(p)) => p.y - o.y > 24.0,
-                _ => false,
-            });
-        if hresp.clicked() || dragged_down {
+        // ハンドルの帯 (ドロワー上端から 44px、全幅) のクリック、または下方向の
+        // ドラッグでドロワーだけを閉じる (プレイヤー自体は閉じない)。帯はタブ列
+        // (上端 +55) と重ならず、歌詞本文のスクロールとも競合しない。
+        // ドラッグ量は、解放フレームでは得られないことがある pointer の
+        // press_origin に頼らず、開始時の y を自前で保持して測る。閾値を超えた
+        // 時点で即座に閉じる (解放を待たない)。
+        let band = Rect::from_min_max(pos2(drawer.left(), drawer.top()), pos2(drawer.right(), drawer.top() + 44.0));
+        let band_resp = ui.interact(band, ui.scope_id().with("drawer-band"), Sense::click_and_drag());
+        let band_origin = ui.scope_id().with("drawer-band-origin");
+        if band_resp.drag_started() {
+            if let Some(p) = band_resp.interact_pointer_pos() {
+                ui.ctx().data_mut(|d| d.insert_temp(band_origin, p.y));
+            }
+        }
+        let band_dy = match (ui.ctx().data(|d| d.get_temp::<f32>(band_origin)), band_resp.interact_pointer_pos()) {
+            (Some(y0), Some(p)) => p.y - y0,
+            _ => 0.0,
+        };
+        if band_resp.clicked() || (band_resp.dragged() && band_dy > 28.0) {
             app.np_tab = NpTab::Art;
+            ui.ctx().data_mut(|d| d.remove::<f32>(band_origin));
+        }
+        if band_resp.drag_stopped() {
+            ui.ctx().data_mut(|d| d.remove::<f32>(band_origin));
         }
         // ドロワーのヘッダー周辺など、個別の widget がない場所での下方向ドラッグでも
-        // ドロワーだけを閉じる (受け皿が拾うドラッグ)。歌詞本体のドラッグは
-        // karaoke 側の interact が優先されるため、ここには来ない。
-        let sink_dragged_down = sink.drag_stopped()
-            && ui.input(|i| match (i.pointer.press_origin(), i.pointer.latest_pos()) {
-                (Some(o), Some(p)) => p.y - o.y > 40.0,
-                _ => false,
-            });
-        if sink_dragged_down {
+        // ドロワーだけを閉じる (受け皿が拾うドラッグ)。こちらも原点は自前で
+        // 保持する。歌詞本体のドラッグは karaoke 側の interact が優先されるため、
+        // ここには来ない。
+        let sink_origin = ui.scope_id().with("drawer-sink-origin");
+        if sink.drag_started() {
+            if let Some(p) = sink.interact_pointer_pos() {
+                ui.ctx().data_mut(|d| d.insert_temp(sink_origin, p.y));
+            }
+        }
+        let sink_dy = match (ui.ctx().data(|d| d.get_temp::<f32>(sink_origin)), sink.interact_pointer_pos()) {
+            (Some(y0), Some(p)) => p.y - y0,
+            _ => 0.0,
+        };
+        if sink.dragged() && sink_dy > 40.0 {
             app.np_tab = NpTab::Art;
+            ui.ctx().data_mut(|d| d.remove::<f32>(sink_origin));
+        }
+        if sink.drag_stopped() {
+            ui.ctx().data_mut(|d| d.remove::<f32>(sink_origin));
         }
         // タブ列 (閉じるボタン付き)。
         let tabs = Rect::from_min_size(pos2(drawer.left(), drawer.top() + 55.0), vec2(drawer.width(), 38.0));
