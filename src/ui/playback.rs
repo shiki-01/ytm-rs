@@ -231,6 +231,7 @@ impl App {
         }
         self.queue.adopt(s.queue, s.index, s.unshuffled);
         self.queue.restore_mixed(s.mixed);
+        self.queue.restore_generated(s.generated);
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         let dur = shown.duration.map_or(s.duration_ms, |d| d as u64 * 1000);
@@ -348,6 +349,7 @@ impl App {
             index,
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
+            generated: self.queue.saved_generated(),
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },

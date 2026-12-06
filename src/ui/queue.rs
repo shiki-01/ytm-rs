@@ -58,6 +58,10 @@ pub struct Queue {
     pub hide_explicit: bool,
     /// shuffle が on になってから混ぜられた Smart shuffle の曲 (`mix_in` を参照)。
     mixed: std::collections::HashSet<String>,
+    /// アプリが自動で生成した曲 (autoplay の radio、`mix_in` で混ぜられた曲)。
+    /// 開始元の曲と、ユーザーが明示的に加えた曲 (Play next、Add to queue) は
+    /// 含まれない: queue のうち確定しているのは生成されたもの以外である。
+    generated: std::collections::HashSet<String>,
 }
 
 /// Smart shuffle が何曲ごとに1曲を混ぜるか。
@@ -70,6 +74,7 @@ pub struct Saved {
     elsewhere: std::collections::HashSet<String>,
     index: Option<usize>,
     fill: Option<QueueFill>,
+    generated: std::collections::HashSet<String>,
     /// 当時の shuffle: 元に戻すための順序。
     unshuffled: Option<Vec<String>>,
     /// その変更が残したもの: その曲群と再生中の曲。
@@ -86,7 +91,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { tracks: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default() }
+        Self { tracks: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), generated: Default::default() }
     }
 
     pub fn shuffled(&self) -> bool {
@@ -137,6 +142,7 @@ impl Queue {
         self.elsewhere.clear();
         self.unshuffled = None;
         self.mixed.clear();
+        self.generated.clear();
         true
     }
 
@@ -160,6 +166,7 @@ impl Queue {
         self.elsewhere.clear();
         self.unshuffled = None;
         self.mixed.clear();
+        self.generated.clear();
         self.fill = None;
         Some(cur)
     }
@@ -186,6 +193,7 @@ impl Queue {
         self.fill = None;
         self.unshuffled = unshuffled;
         self.mixed.clear();
+        self.generated.clear();
         self.drop_explicit();
     }
 
@@ -205,6 +213,15 @@ impl Queue {
             keep
         });
         self.index = index;
+        self.prune_generated();
+    }
+
+    /// 生成した曲の印を、queue に残っている曲だけに絞る。取り除かれた曲が
+    /// 後でユーザーの手で加わったときに、生成されたものとみなされないためである。
+    fn prune_generated(&mut self) {
+        if !self.generated.is_empty() {
+            self.generated.retain(|id| self.tracks.iter().any(|t| &t.id == id));
+        }
     }
 
     /// 次へ、または曲の終わり: 再生する曲があれば true。まだ到着中の playlist の
@@ -347,6 +364,7 @@ impl Queue {
         if let Some(cur) = self.index.filter(|&c| c > i) {
             self.index = Some(cur - 1);
         }
+        self.prune_generated();
         Some(self.left(before))
     }
 
@@ -362,6 +380,7 @@ impl Queue {
         self.tracks = keep.into_iter().collect();
         self.index = self.index.map(|_| 0);
         self.fill = None;
+        self.prune_generated();
         Some(self.left(before))
     }
 
@@ -375,6 +394,7 @@ impl Queue {
         }
         let waiting = self.fill.as_ref().is_some_and(|f| f.ran_out);
         (self.tracks, self.elsewhere, self.index, self.fill, self.unshuffled) = (s.tracks, s.elsewhere, s.index, s.fill, s.unshuffled);
+        self.generated = s.generated;
         self.mixed.clear();
         for (tracks, more) in s.pages {
             let Some(f) = &self.fill else { break };
@@ -407,7 +427,7 @@ impl Queue {
     }
 
     fn save(&self) -> Saved {
-        Saved { tracks: self.tracks.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), left: Default::default(), pages: Vec::new() }
+        Saved { tracks: self.tracks.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), generated: self.generated.clone(), unshuffled: self.unshuffled.clone(), left: Default::default(), pages: Vec::new() }
     }
 
     fn left(&self, mut before: Saved) -> Saved {
@@ -465,6 +485,7 @@ impl Queue {
                 break;
             }
             self.mixed.insert(t.id.clone());
+            self.generated.insert(t.id.clone());
             self.elsewhere.insert(t.id.clone());
             self.tracks.insert(at, t);
             at += 1;
@@ -485,6 +506,7 @@ impl Queue {
             i += 1;
             i - 1 <= cur || !mixed.contains(&t.id)
         });
+        self.prune_generated();
     }
 
     /// `seed` 用の radio の曲が末尾に加わる。seed 自体とすでに queue にある曲は除く。
@@ -494,6 +516,7 @@ impl Queue {
         let was_at_end = self.at_end();
         let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
         self.elsewhere.extend(added.iter().map(|t| t.id.clone()));
+        self.generated.extend(added.iter().map(|t| t.id.clone()));
         self.tracks.extend(added);
         was_at_end
     }
@@ -515,6 +538,8 @@ impl Queue {
         // Smart shuffle で混ぜられた曲が、結局 playlist 自身の曲だった場合: ここからの copy が
         // 残り、混ぜられた方は、まだ来ていない場合は取り除かれる。
         for t in tracks.iter().filter(|t| !(hide && t.explicit)) {
+            // playlist 自身の曲が届いた: 生成されたものではなく、その曲である。
+            self.generated.remove(&t.id);
             if self.mixed.remove(&t.id) {
                 self.elsewhere.remove(&t.id);
                 let cur = self.index.unwrap_or(0);
@@ -572,11 +597,52 @@ impl Queue {
             self.mixed = ids.into_iter().filter(|id| self.tracks.iter().any(|t| t.id == *id)).collect();
         }
     }
+
+    /// アプリが自動で生成した曲かどうか (autoplay の radio、Smart shuffle で
+    /// 混ぜられた曲)。開始元の曲と、ユーザーが明示的に加えた曲はそうではない:
+    /// queue のうち確定しているのは、生成されたもの以外である。
+    pub fn is_generated(&self, id: &str) -> bool {
+        self.generated.contains(id)
+    }
+
+    /// 保存された session が保持する曲のうち、生成されたもの (`saved_mixed` と同様)。
+    pub fn saved_generated(&self) -> Vec<String> {
+        let Some((kept, _)) = self.saved() else { return Vec::new() };
+        kept.iter().filter(|t| self.generated.contains(&t.id)).map(|t| t.id.clone()).collect()
+    }
+
+    /// 復元された session の生成された曲 (`saved_generated`)。
+    pub fn restore_generated(&mut self, ids: Vec<String>) {
+        self.generated = ids.into_iter().filter(|id| self.tracks.iter().any(|t| t.id == *id)).collect();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Queue, QueueFill, Repeat, Track};
+
+    #[test]
+    fn generated_songs_are_not_the_determined_queue() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("a"), track("b")], 0, None);
+        q.play_next(track("next"));
+        q.enqueue(track("last"));
+        q.add_radio("b", vec![track("radio"), track("a")]);
+        // 開始元の曲と、ユーザーが加えた曲は確定している。radio の曲だけが生成されたもの。
+        for id in ["a", "b", "next", "last"] {
+            assert!(!q.is_generated(id), "{id}");
+        }
+        assert!(q.is_generated("radio"));
+        // Smart shuffle で混ぜられた曲も生成されたもの。
+        let mut q = Queue::new(Repeat::Off);
+        q.replace((0..7).map(|i| track(&format!("t{i}"))).collect(), 0, None);
+        q.toggle_shuffle();
+        q.mix_in(vec![track("mix")]);
+        assert!(q.is_generated("mix"));
+        // 新しい queue は印を忘れる。
+        q.replace(vec![track("radio")], 0, None);
+        assert!(!q.is_generated("radio"));
+    }
 
     #[test]
     fn autoplay_and_added_songs_arent_what_the_queue_was_started_from() {

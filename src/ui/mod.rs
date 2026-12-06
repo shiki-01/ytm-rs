@@ -3115,6 +3115,10 @@ struct Session {
     /// Shuffled: Smart shuffle が混ぜた曲。shuffle を off にすると取り除かれる。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// アプリが自動で生成した曲 (autoplay の radio、Smart shuffle)。確定した
+    /// queue ではないため、共有の対象にもならない (`Queue::is_generated`)。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    generated: Vec<String>,
 }
 
 /// sleep timer が一時停止する時期: ある時刻 (audio thread がそのとき一時停止する。参照:
