@@ -812,6 +812,11 @@ pub struct App {
     /// 列のレイアウト (glide や info card の調整) で変わるため、コンテンツ
     /// 領域の下端から逆算せず、実際の描画位置をそのまま記録する。
     up_next_bar_top: Option<f32>,
+    /// 曲切り替え時の slide のヒント: `next` / `prev` が切り替えた先の
+    /// track id と方向 (-1.0 = 次の曲、1.0 = 前の曲)。`bar_swipe::track_swipe`
+    /// が切り替えを観測した時点で消費し、その方向へ slide-in させる。
+    /// Now Playing が開いている間に起きた切り替えでのみ記録する。
+    track_slide: Option<(String, f32)>,
     /// 前 frame の開閉状態。開閉の遷移検出用 (`update_drag_follow`) で、
     /// temp data ではなくフィールドに保持する。
     drag_prev_open: bool,
@@ -1311,6 +1316,7 @@ impl App {
             np_drag: DragFollow::default(),
             drawer_drag: DragFollow::default(),
             up_next_bar_top: None,
+            track_slide: None,
             drag_prev_open: false,
             drag_prev_tab: NpTab::Art,
             queue_open: false,

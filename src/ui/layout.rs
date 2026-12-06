@@ -88,6 +88,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // input を飲み込み、下の page が反応しないようにする。
             let sheet_resp = ui.allocate_rect(shown, Sense::click_and_drag());
             let sheet_id = sheet_resp.id;
+            // ジャケット上の横 swipe (`bar_swipe::track_swipe`) が、この受け皿に
+            // drag を取られたことを「取られた」扱いしないための印。
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-sheet-sink"), sheet_id));
             if let Some(video) = &video_only {
                 video_fullscreen(app, ui, rect, video, now);
                 return;
@@ -1746,6 +1749,16 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * side * (1.0 - opened), settling * window_h));
     // スマートフォン向け: ジャケットは列の上端 +13、横は中央に置く。
     let art = if phone_np { Rect::from_center_size(pos2(col.center().x, col.top() + 13.0 + art.height() / 2.0), art.size()) } else { art };
+    // ジャケット上の横 swipe による曲移動と、曲切り替え時の slide
+    // (ミニプレイヤーと共用の `track_swipe`)。追従量はジャケットと、それに
+    // 連なるタイトル等の `art` 基準の要素にだけ掛かり、列の他の要素
+    // (seek、transport、次の曲バー) は動かない。swipe の判定領域は
+    // 移動前の `art` で、シートの受け皿に drag を取られても妨げない。
+    let track_dx = {
+        let under = ui.ctx().data(|d| d.get_temp::<egui::Id>(egui::Id::unique("np-sheet-sink")));
+        super::bar_swipe::track_swipe(app, ui.ctx(), art, "np", under)
+    };
+    let art = if track_dx != 0.0 { art.translate(vec2(track_dx, 0.0)) } else { art };
     if cs.open_fade {
         ui.multiply_opacity(opened.clamp(0.0, 1.0));
     }

@@ -135,17 +135,51 @@ fn track_anim_offset(a: &TrackAnim, now: f64, width: f32) -> f32 {
     }
 }
 
-/// ミニプレイヤー (狭い bar) での横 swipe による曲移動。戻り値は、この frame で
-/// bar の内容 (ジャケットと曲名) に適用する横方向の追従量。縦方向が優勢な
+/// 横 swipe による曲移動。ミニプレイヤー (狭い bar) と Now Playing の
+/// ジャケットで共用し、状態は `key` ごとに分ける。戻り値は、この frame で
+/// 内容 (ジャケットと曲名) に適用する横方向の追従量。縦方向が優勢な
 /// drag には一切関与しない。しきい値を超えて離すと曲が切り替わり、内容は
 /// 移動方向へ滑り出て新しい内容が反対側から入る。未満なら元の位置へ戻る。
-pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect) -> f32 {
-    let drag_id = egui::Id::unique("track-swipe");
-    let anim_id = egui::Id::unique("track-swipe-anim");
+/// `under` は、下にある入力を飲み込むだけの受け皿 (Now Playing の sheet)
+/// の id で、それに drag を取られても「取られた」扱いにしない。
+///
+/// swipe 以外の経路 (次へ / 前へボタン等) で曲が切り替わった場合も、
+/// `App::track_slide` のヒントがあればその方向への slide-in を行う。
+pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, under: Option<egui::Id>) -> f32 {
+    let drag_id = egui::Id::unique(("track-swipe", key));
+    let anim_id = egui::Id::unique(("track-swipe-anim", key));
+    let last_id = egui::Id::unique(("track-swipe-last", key));
     let (events, now, dt) = ctx.input(|i| (i.events.clone(), i.time, i.unstable_dt.min(0.1)));
     let mut drag: TrackDrag = ctx.data(|d| d.get_temp(drag_id)).unwrap_or_default();
     let mut anim: Option<TrackAnim> = ctx.data(|d| d.get_temp(anim_id));
-    let taken_now = ctx.dragged_id().is_some();
+    // 曲の切り替えの観測: 前回見た track と違っていれば、ヒントの方向へ
+    // slide-in を始める。自分の swipe の anim が進行中の場合は、その anim が
+    // 途中で起こす切り替えなので、新しい anim は始めずヒントだけ捨てる。
+    let cur = app.current().map(|t| t.id.clone());
+    let last: Option<String> = ctx.data(|d| d.get_temp(last_id));
+    if cur != last {
+        if anim.is_none() && last.is_some() {
+            if let Some((id, dir)) = app.track_slide.take()
+                && Some(&id) == cur.as_ref()
+            {
+                // 滑り込みだけの anim: 開始時刻を滑り出し分だけ遡らせ、
+                // `fired` を立てて曲の切り替えは起こさない。
+                anim = Some(TrackAnim { dir, t0: now - TRACK_OUT_SECS, from: -dir * area.width(), fired: true });
+            }
+        } else {
+            // 初回観測、対象外の変化、自分の anim による切り替え: ヒントは捨てる。
+            if app.track_slide.as_ref().is_some_and(|(id, _)| Some(id) != cur.as_ref()) {
+                app.track_slide = None;
+            } else if anim.is_some() {
+                app.track_slide = None;
+            }
+        }
+        ctx.data_mut(|d| match &cur {
+            Some(id) => d.insert_temp(last_id, id.clone()),
+            None => d.remove::<String>(last_id),
+        });
+    }
+    let taken_now = ctx.dragged_id().is_some_and(|d| Some(d) != under);
     if drag.start.is_some() && taken_now {
         drag.taken = true;
     }

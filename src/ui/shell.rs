@@ -2118,7 +2118,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // bar 自体が sheet の下にあるため扱わない。縦方向の swipe は上の
     // `bar_swipe::swipe` が従来どおり処理する (軸の確定で互いに譲り合う)。
     let track_dx = if sidebar_narrow(ui.ctx()) && !app.np_open && track.is_some() {
-        super::bar_swipe::track_swipe(app, ui.ctx(), full)
+        super::bar_swipe::track_swipe(app, ui.ctx(), full, "bar", None)
     } else {
         0.0
     };
