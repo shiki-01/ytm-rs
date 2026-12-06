@@ -45,6 +45,28 @@ fn looks_like_image(bytes: &[u8]) -> bool {
         || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP") // WebP
 }
 
+/// Whether a picture that passes the magic-byte check is nonetheless not a cover:
+/// (nearly) a single flat colour, white included. A relay or CDN sometimes
+/// answers a cover request with a blank image; kept, it would sit in the disk
+/// cache for good — reads touch its mtime, so trimming never drops it and the
+/// bytes are never fetched again — and the cover shows white forever. The bar
+/// is strict (the whole picture's per-channel range within a few values of one
+/// colour, read off a downscaled copy so a small mark on a plain field still
+/// spreads over enough pixels to count), so a genuinely minimal cover is not
+/// mistaken for a blank one.
+fn is_solid_image(bytes: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(bytes) else { return false };
+    let small = img.thumbnail(48, 48).to_rgb8();
+    let (mut lo, mut hi) = ([u8::MAX; 3], [0u8; 3]);
+    for p in small.pixels() {
+        for c in 0..3 {
+            lo[c] = lo[c].min(p[c]);
+            hi[c] = hi[c].max(p[c]);
+        }
+    }
+    (0..3).all(|c| hi[c] - lo[c] <= 8)
+}
+
 pub struct HttpImages {
     backend: Backend,
     cache: Arc<Mutex<HashMap<String, Entry>>>,
@@ -144,15 +166,15 @@ impl BytesLoader for HttpImages {
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
             if let Ok(bytes) = std::fs::read(&file) {
-                if looks_like_image(&bytes) {
+                if looks_like_image(&bytes) && !is_solid_image(&bytes) {
                     // Touch it, so trimming drops pictures that aren't used any more.
                     let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
                     store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
                     backend.wake();
                     return;
                 }
-                // 画像でない内容がキャッシュされている (過去に画像でない応答を
-                // 掴んだ等): そのまま出すとデコード失敗が固定化するため、捨てて
+                // 使えない内容がキャッシュされている (画像でない応答や、白一色等の
+                // 単色画像を掴んだ等): そのまま出すと表示が固定化するため、捨てて
                 // ネットワークから取り直す。
                 let _ = std::fs::remove_file(&file);
             }
@@ -169,16 +191,17 @@ impl BytesLoader for HttpImages {
             .await;
             let entry = match res {
                 Ok((bytes, mime)) => {
-                    if looks_like_image(&bytes) {
+                    if looks_like_image(&bytes) && !is_solid_image(&bytes) {
                         if bytes.len() <= DISK_MAX_FILE {
                             let _ = std::fs::write(&file, &bytes);
                         }
                         Entry::Ready(Arc::from(&bytes[..]), mime)
                     } else {
-                        // 画像でない応答 (中継のエラーページ等): 保持すると
-                        // デコード失敗が固定化するため、失敗として扱い、
-                        // RETRY_AFTER 後の再試行に委ねる。ディスクにも書かない。
-                        Entry::Failed("response was not an image".to_owned(), Instant::now())
+                        // 使えない応答 (中継のエラーページ等の画像でない本文や、
+                        // 白一色等の単色画像): 保持すると表示の失敗が固定化する
+                        // ため、失敗として扱い、RETRY_AFTER 後の再試行に委ねる。
+                        // ディスクにも書かない。
+                        Entry::Failed("response was not a usable image".to_owned(), Instant::now())
                     }
                 }
                 Err(e) => Entry::Failed(e.to_string(), Instant::now()),
