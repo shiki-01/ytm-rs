@@ -6,7 +6,9 @@
 //! solves or forges the challenge.
 //!
 //! Like the sign-in window, this runs in a child process (`ytm-rs --turnstile <dir>`)
-//! because tao and winit can't share a process.
+//! because tao and winit can't share a process. On iOS, where there is no child
+//! process, the Swift side runs the same page in an in-process `WKWebView` instead
+//! (see `mod ios` below).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -60,10 +62,114 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 "#;
 
-/// iOS has no child process to run a webview in, so this feature is unavailable there.
+/// iOS has no child process to run a webview in, so the challenge runs in the app's
+/// own process instead: a `WKWebView` presented by the Swift side (see `mod ios`).
+/// The profile dir is unused there; the webview's default data store keeps the
+/// challenge's cookies between runs, like the desktop profile does.
 #[cfg(target_os = "ios")]
 pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
-    anyhow::bail!("lyrics verification is not available in this build")
+    ios::obtain()
+}
+
+/// The iOS bridge to the Swift challenge sheet (`ios/Sources/TurnstileWebView.swift`),
+/// shaped like the sign-in one (`login::ios`): Swift registers an opener before the
+/// app starts, Rust calls it with a request id and blocks until Swift answers that id
+/// exactly once through `ytm_rs_ios_turnstile_result`. Blocking is safe here because
+/// `obtain` is only ever called on a blocking-pool thread (`spawn_blocking` in
+/// `lyrics::Client::token`), never on the UI or a runtime worker.
+#[cfg(target_os = "ios")]
+mod ios {
+    use std::ffi::{CStr, c_char};
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Sender, channel};
+
+    /// The Swift entry that runs the challenge for a request id; it must later call
+    /// `ytm_rs_ios_turnstile_result` with the same id exactly once.
+    type OpenFn = extern "C" fn(u64);
+
+    const STATUS_TOKEN: u8 = 0;
+    const STATUS_CANCELLED: u8 = 1;
+    const STATUS_FAILED: u8 = 2;
+
+    static OPEN: Mutex<Option<OpenFn>> = Mutex::new(None);
+    static PENDING: Mutex<Option<(u64, Sender<anyhow::Result<String>>)>> = Mutex::new(None);
+    static NEXT_ID: Mutex<u64> = Mutex::new(0);
+
+    pub fn obtain() -> anyhow::Result<String> {
+        let (tx, rx) = channel();
+        // The locks are released before `open` can run.
+        let id = {
+            let mut pending = PENDING.lock().unwrap();
+            if pending.is_some() {
+                anyhow::bail!("lyrics verification is already running");
+            }
+            let mut next = NEXT_ID.lock().unwrap();
+            *next += 1;
+            let id = *next;
+            *pending = Some((id, tx));
+            id
+        };
+        let open = *OPEN.lock().unwrap();
+        let Some(open) = open else {
+            PENDING.lock().unwrap().take();
+            anyhow::bail!("lyrics verification is not available in this build");
+        };
+        open(id);
+        match rx.recv_timeout(super::GIVE_UP_AFTER) {
+            Ok(res) => res,
+            Err(_) => {
+                // Give up; a late answer finds no pending request and is ignored.
+                let mut pending = PENDING.lock().unwrap();
+                if matches!(pending.as_ref(), Some((p, _)) if *p == id) {
+                    pending.take();
+                }
+                anyhow::bail!("timed out waiting for verification")
+            }
+        }
+    }
+
+    fn complete(id: u64, res: anyhow::Result<String>) {
+        // Taken under the lock, run outside it.
+        let tx = {
+            let mut pending = PENDING.lock().unwrap();
+            match pending.as_ref() {
+                Some((p, _)) if *p == id => pending.take().map(|(_, tx)| tx),
+                _ => None,
+            }
+        };
+        match tx {
+            Some(tx) => {
+                let _ = tx.send(res);
+            }
+            None => log::debug!("turnstile: ignoring a result for request {id}"),
+        }
+    }
+
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub extern "C" fn ytm_rs_register_ios_turnstile(open_fn: Option<OpenFn>) {
+        *OPEN.lock().unwrap() = open_fn;
+    }
+
+    /// # Safety
+    /// `payload` must be null or point to a valid NUL-terminated string, which is only
+    /// read during this call.
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub unsafe extern "C" fn ytm_rs_ios_turnstile_result(request_id: u64, status: u8, payload: *const c_char) {
+        let text = if payload.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(payload) }.to_string_lossy().into_owned()
+        };
+        let res = match status {
+            STATUS_TOKEN if !text.is_empty() => Ok(text),
+            STATUS_TOKEN => Err(anyhow::anyhow!("verification returned an empty token")),
+            STATUS_CANCELLED => Err(anyhow::anyhow!("verification cancelled")),
+            STATUS_FAILED if !text.is_empty() => Err(anyhow::anyhow!("lyrics verification failed: {text}")),
+            STATUS_FAILED => Err(anyhow::anyhow!("lyrics verification failed")),
+            other => Err(anyhow::anyhow!("unknown iOS verification status ({other})")),
+        };
+        complete(request_id, res);
+    }
 }
 
 /// Run the challenge in a child process; returns the Turnstile token.

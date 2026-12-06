@@ -70,4 +70,15 @@ void ytm_rs_register_ios_login(ytm_rs_ios_login_open_fn open_fn);
 // status: 0 = Cookie (payload = cookie string), 1 = Cancelled (payload = NULL), 2 = Failed (payload = error message)
 void ytm_rs_ios_login_result(uint64_t request_id, uint8_t status, const char *payload);
 
+// The Better Lyrics verification (Turnstile) WebView (src/turnstile.rs,
+// Sources/TurnstileWebView.swift). Swift registers `open_fn` once before calling
+// ytm_rs_main(), and answers every request_id exactly once with
+// ytm_rs_ios_turnstile_result. `payload` only needs to stay valid during that call.
+typedef void (*ytm_rs_ios_turnstile_open_fn)(uint64_t request_id);
+
+void ytm_rs_register_ios_turnstile(ytm_rs_ios_turnstile_open_fn open_fn);
+
+// status: 0 = Token (payload = Turnstile token), 1 = Cancelled (payload = NULL), 2 = Failed (payload = error message)
+void ytm_rs_ios_turnstile_result(uint64_t request_id, uint8_t status, const char *payload);
+
 #endif
