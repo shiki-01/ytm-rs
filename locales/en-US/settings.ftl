@@ -364,6 +364,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
+settings-jam-sharing = Jam sharing
+settings-jam-sharing-desc = For each device you've been in a jam with: whether your playback is sent to it, and whether its playback is followed here. The same settings are in the jam's list of people.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow ytm-rs on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.

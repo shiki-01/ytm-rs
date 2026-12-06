@@ -92,6 +92,13 @@ pub struct RoomState {
     /// (the source's and the ones listeners added, not the generated ones).
     #[serde(default)]
     pub at: usize,
+    /// Display names of members the host is not sharing playback with (the
+    /// host's per-device setting): a guest named here ignores the state.
+    /// The relay broadcasts to everyone, so this only holds between clients
+    /// that honour it; it keeps the state from being followed, not from
+    /// being delivered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
 }
 
 /// Where playback is, without the queue (the host's periodic heartbeat).

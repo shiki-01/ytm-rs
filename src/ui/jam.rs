@@ -27,6 +27,34 @@ const AFTER: usize = 100;
 /// 1人の guest が queue に同時に待機させられる曲数。
 const GUEST_WAITING: usize = 5;
 
+/// 端末 (相手) ごとの共有設定。相手の表示名を key に App へ保存される
+/// (member ID は接続ごとに変わるため、端末の識別には表示名を使う)。
+/// どちらも既定は on (共有する)。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ShareSetting {
+    /// 自分の再生状況をその端末へ送る (自分が host のとき)。
+    #[serde(default = "yes")]
+    pub send: bool,
+    /// その端末の再生状況をこちらへ反映する (相手が host のとき)。
+    #[serde(default = "yes")]
+    pub receive: bool,
+}
+
+impl Default for ShareSetting {
+    fn default() -> Self {
+        Self { send: true, receive: true }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// 相手 `name` への共有設定。未設定なら既定 (どちらも on)。
+pub fn share_for(app: &App, name: &str) -> ShareSetting {
+    app.jam_share.get(name).copied().unwrap_or_default()
+}
+
 /// host が jam の queue の順序を保つ方法 (#510)。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Order {
@@ -73,6 +101,9 @@ pub struct Session {
     sent_map: Vec<usize>,
 
     // guest 側
+    /// host がこちらと再生を共有していない (state の `exclude` に自側が含まれた)。
+    /// その間、tick も state も適用しない。
+    held: bool,
     /// host の最新の位置。
     last: Option<(Tick, Instant)>,
     /// room のために開始した曲と、それを要求した時刻。
@@ -117,6 +148,7 @@ impl Session {
     fn leave(&mut self) {
         // is_host() は conn がまだ存在することに依存する。
         let host = self.is_host();
+        self.held = false;
         if let Some(c) = self.conn.take() {
             if host {
                 c.end();
@@ -270,7 +302,19 @@ pub fn tick(app: &mut App) {
     }
 }
 
+/// 現在の host の表示名。
+fn host_name(app: &App) -> Option<String> {
+    app.jam.members.iter().find(|m| m.id == app.jam.host).map(|m| m.name.clone())
+}
+
+/// host の再生へ追従するか (端末ごとの設定で、その host からの受信が on)。
+fn follow_host(app: &App) -> bool {
+    host_name(app).map_or(true, |name| share_for(app, &name).receive)
+}
+
 fn on_event(app: &mut App, e: Event) {
+    // 受信が off の相手が host の間は、その state も tick も適用しない。
+    let follow = follow_host(app);
     let s = &mut app.jam;
     match e {
         Event::Welcome { you, host, control, queue, members } => {
@@ -307,13 +351,13 @@ fn on_event(app: &mut App, e: Event) {
             s.queue = queue;
         }
         Event::State(state, at) => {
-            if s.is_host() {
+            if s.is_host() || !follow {
                 return;
             }
             apply_state(app, state, at);
         }
         Event::Tick(t, at) => {
-            if s.is_host() {
+            if s.is_host() || !follow || s.held {
                 return;
             }
             app.jam.last = Some((t, at));
@@ -382,6 +426,10 @@ fn host_tick(app: &App) -> (Vec<usize>, usize, Tick, u64) {
         _ => {}
     }
     app.queue.fill.is_some().hash(&mut h);
+    // 端末ごとの共有設定 (送る相手) が変わっても送り直す。
+    for m in &app.jam.members {
+        share_for(app, &m.name).send.hash(&mut h);
+    }
     (sent, at, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
 }
 
@@ -402,7 +450,16 @@ fn host_state(app: &App, sent: &[usize], at: usize, tick: &Tick) -> RoomState {
         _ => false,
     };
     let index = sent.iter().position(|&i| i == index).unwrap_or(0);
-    RoomState { queue, index, by, owner, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, source, filling, at }
+    // 再生を共有しない相手 (端末ごとの設定で送信が off)。relay は全員へ送るため、
+    // 実際に効くのは相手の client が state を適用しないことによる。
+    let exclude: Vec<String> = app
+        .jam
+        .members
+        .iter()
+        .filter(|m| m.id != app.jam.you && !share_for(app, &m.name).send)
+        .map(|m| m.name.clone())
+        .collect();
+    RoomState { queue, index, by, owner, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, source, filling, at, exclude }
 }
 
 fn host_send(app: &mut App) {
@@ -678,6 +735,14 @@ fn set_control(app: &mut App, on: bool, queue: bool) {
 // ----------------------------------------------------------------------- guest 側
 
 fn apply_state(app: &mut App, state: RoomState, at: Instant) {
+    // host がこちらと再生を共有していない (端末ごとの設定で、こちらへの送信が
+    // off): state は届いても適用せず、tick も無視する (`held`)。共有される
+    // state が届いた時点で解除される。
+    if state.exclude.contains(&my_name(app)) {
+        app.jam.held = true;
+        return;
+    }
+    app.jam.held = false;
     let tick = Tick { vid: state.vid.clone(), pos: state.pos, playing: state.playing };
     app.jam.by = state.by;
     app.jam.owner = state.owner;
@@ -705,6 +770,9 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
 
 /// playback を host の位置に合わせる。
 fn sync(app: &mut App) {
+    if app.jam.held || !follow_host(app) {
+        return;
+    }
     let Some((tick, at)) = app.jam.last.clone() else { return };
     if tick.vid.is_empty() {
         return;
@@ -995,11 +1063,17 @@ fn room(app: &mut App, ui: &mut Ui) {
         });
     });
 
+    if !host && app.jam.held {
+        dim(ui, crate::tr!("jam-not-shared"));
+        ui.add_space(10.0);
+    }
+
     let n = app.jam.members.len();
     section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = n)));
     settings_card(ui, |ui| {
         ui.add_space(6.0);
-        for m in &app.jam.members {
+        // 共有設定は App 側 (jam_share) へ書くため、member は複製して回す。
+        for m in app.jam.members.clone() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             let is_host = m.id == app.jam.host;
             icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
@@ -1007,6 +1081,24 @@ fn room(app: &mut App, ui: &mut Ui) {
             ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
             if is_host {
                 ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
+            }
+            // 自分以外の端末には、端末ごとの共有設定 (送信 / 受信) を出す。設定は
+            // 表示名で保存され、次回一緒になったときにも効く。
+            if m.id != app.jam.you {
+                let mut setting = share_for(app, &m.name);
+                let before = setting;
+                ui.horizontal(|ui| {
+                    ui.add_space(34.0);
+                    ui.label(RichText::new(crate::tr!("jam-share-send")).font(theme::regular(12.5)).color(theme::text_dim()));
+                    toggle(ui, &mut setting.send, crate::tr!("jam-share-send")).on_hover_text(crate::tr!("jam-share-send-desc"));
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(crate::tr!("jam-share-receive")).font(theme::regular(12.5)).color(theme::text_dim()));
+                    toggle(ui, &mut setting.receive, crate::tr!("jam-share-receive")).on_hover_text(crate::tr!("jam-share-receive-desc"));
+                });
+                ui.add_space(4.0);
+                if setting != before {
+                    app.jam_share.insert(m.name.clone(), setting);
+                }
             }
         }
         ui.add_space(6.0);

@@ -878,6 +878,8 @@ pub struct App {
     recognizing: recognize::Recognizing,
     /// Listen together: 参加中の room (ある場合)。
     jam: jam::Session,
+    /// Listen together: 端末 (相手の表示名) ごとの共有設定。保存される。
+    jam_share: std::collections::HashMap<String, jam::ShareSetting>,
     signing_in: Arc<AtomicBool>,
     toast: Option<(String, f64)>,
     toast_after_unlike: Option<String>,
@@ -1363,6 +1365,7 @@ impl App {
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
             jam: Default::default(),
+            jam_share: get("jam_share").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             toast: None,
             toast_after_unlike: None,
             undo: None,
@@ -2826,6 +2829,7 @@ impl eframe::App for App {
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("jam_name", self.jam.name.clone());
+        storage.set_string("jam_share", serde_json::to_string(&self.jam_share).unwrap_or_default());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),

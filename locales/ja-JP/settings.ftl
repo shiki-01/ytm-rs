@@ -314,6 +314,8 @@ settings-app-icon-named = アプリアイコン：{ $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = この PC の Stream Deck プラグインから再生を操作できるようにします。
+settings-jam-sharing = 一緒に聴くの共有
+settings-jam-sharing-desc = 一緒に聴くで一緒になった端末ごとに、自分の再生を送るか、相手の再生を反映するかを決めます。同じ設定はセッションの参加者一覧でも変えられます。
 settings-lastfm-connected = 再生履歴を { $name } のプロフィールに Scrobble しています。
 settings-lastfm-allow = ブラウザーで開いた Last.fm のページで ytm-rs を許可してください。
 settings-lastfm-desc = 再生履歴を Last.fm のプロフィールに Scrobble します。

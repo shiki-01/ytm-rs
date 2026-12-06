@@ -3972,6 +3972,34 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         }
     });
     app.remote_enabled = remote_enabled;
+    // 一緒に聴くで一緒になった端末ごとの共有設定。room の参加者一覧でも同じ
+    // 設定を変えられる。相手がいない間も、次回のためにここで見直せる。
+    if !app.jam_share.is_empty() {
+        let mut names: Vec<String> = app.jam_share.keys().cloned().collect();
+        names.sort();
+        settings_section(ui, tr!("settings-jam-sharing"), None, Some(tr!("settings-jam-sharing-desc")), |ui| {
+            let last = names.len() - 1;
+            for (i, name) in names.iter().enumerate() {
+                let mut setting = app.jam_share.get(name).copied().unwrap_or_default();
+                let before = setting;
+                setting_row_wide(ui, name, None, 218.0, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(widgets::ui_text(tr!("jam-share-send"), theme::regular(12.5), theme::text_dim()));
+                        toggle(ui, &mut setting.send, tr!("jam-share-send")).on_hover_text(tr!("jam-share-send-desc"));
+                        ui.add_space(12.0);
+                        ui.label(widgets::ui_text(tr!("jam-share-receive"), theme::regular(12.5), theme::text_dim()));
+                        toggle(ui, &mut setting.receive, tr!("jam-share-receive")).on_hover_text(tr!("jam-share-receive-desc"));
+                    });
+                });
+                if setting != before {
+                    app.jam_share.insert(name.clone(), setting);
+                }
+                if i < last {
+                    divider(ui);
+                }
+            }
+        });
+    }
 }
 
 /// Settings › Updates です。
