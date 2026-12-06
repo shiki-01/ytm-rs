@@ -463,6 +463,9 @@ pub struct App {
     listened_at: u64,
     queue_checked: Option<f64>,
     was_focused: bool,
+    /// 前 frame の `shell::phone_layout`。横向き (`false`) から縦画面 (`true`) への
+    /// 遷移を検出してドロワー自動展開を行うために保持する。
+    was_phone_layout: Option<bool>,
     /// この frame の `shell::sidebar_narrow`。`ctx` を渡せない code (特に
     /// queue/playback layer) でも読めるよう cache される。例えば、
     /// 再生を開始したばかりの曲が Now Playing を開くべきかを判断するため (`playback::start_queue`)。
@@ -1078,6 +1081,7 @@ impl App {
             listenbrainz_result: Default::default(),
             queue_checked: None,
             was_focused: false,
+            was_phone_layout: None,
             narrow: false,
             page_back: false,
             queue_source: None,
@@ -1927,6 +1931,30 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
+/// 横向き (`!phone_layout`) から縦画面 (`phone_layout`) へ戻った際の遷移処理。
+/// 遷移を検出したときだけ状態を更新し、縦画面のまま毎 frame 上書きしない。
+fn sync_phone_layout_transition(
+    was_phone_layout: &mut Option<bool>,
+    phone_layout: bool,
+    has_current: bool,
+    np_open: &mut bool,
+    np_tab: &mut NpTab,
+    queue_open: &mut bool,
+    drawer_drag: &mut DragFollow,
+) {
+    let prev = was_phone_layout.replace(phone_layout);
+    if prev == Some(false) && phone_layout {
+        if !*np_open && *queue_open && has_current {
+            *queue_open = false;
+            *np_open = true;
+            *np_tab = NpTab::UpNext;
+            drawer_drag.reset();
+        } else if *np_open && *np_tab != NpTab::Art {
+            drawer_drag.reset();
+        }
+    }
+}
+
 /// シート／ドロワーの下ドラッグ追従の状態。指に同期するための原点と目標、
 /// 現在の追従量を保持する。状態は App のフィールドにだけ置き、追従量の
 /// 更新は `logic` の `App::update_drag_follow` が dt を使って行う。描画側
@@ -2105,6 +2133,18 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
         self.narrow = shell::sidebar_narrow(ctx);
+        if !self.mini.busy() {
+            let has_current = self.current().is_some();
+            sync_phone_layout_transition(
+                &mut self.was_phone_layout,
+                shell::phone_layout(ctx),
+                has_current,
+                &mut self.np_open,
+                &mut self.np_tab,
+                &mut self.queue_open,
+                &mut self.drawer_drag,
+            );
+        }
         // この frame で何かが timing される前: toasts と recognize window はここで期限切れになる。
         theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
@@ -2125,6 +2165,9 @@ impl eframe::App for App {
         }
         self.skip_segments(ctx, now);
         self.keep_looping(ctx);
+        if !self.hotkeys.capturing() {
+            dev::simulate_ios_rotate_toggle(ctx);
+        }
         hotkeys::poll(self, ctx, frame);
         #[cfg(debug_assertions)]
         dev::debug_inspection_toggle(ctx);
@@ -3428,6 +3471,56 @@ mod start_page_tests {
         assert_eq!(start_page(&Page::Explore, false, false), Page::Explore);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));
+    }
+
+    #[test]
+    fn landscape_to_portrait_expands_queue_or_preserves_drawer() {
+        let mut was = Some(false);
+        let mut np_open = false;
+        let mut np_tab = NpTab::Art;
+        let mut queue_open = true;
+        let mut drag = DragFollow { follow: 50.0, closing: true, ..DragFollow::default() };
+
+        // 横向き -> 縦画面で再生中の曲があり queue_open だった場合は NP の UpNext ドロワーへ遷移
+        sync_phone_layout_transition(&mut was, true, true, &mut np_open, &mut np_tab, &mut queue_open, &mut drag);
+        assert!(!queue_open);
+        assert!(np_open);
+        assert!(np_tab == NpTab::UpNext);
+        assert_eq!(drag.follow, 0.0);
+        assert!(!drag.closing);
+
+        // 縦画面のまま次 frame で queue_open になっても強制上書きしない
+        np_open = false;
+        np_tab = NpTab::Art;
+        queue_open = true;
+        sync_phone_layout_transition(&mut was, true, true, &mut np_open, &mut np_tab, &mut queue_open, &mut drag);
+        assert!(queue_open);
+        assert!(!np_open);
+
+        // 横向き -> 縦画面でも未再生 (has_current == false) なら np_open を立てない
+        was = Some(false);
+        np_open = false;
+        np_tab = NpTab::Art;
+        queue_open = true;
+        sync_phone_layout_transition(&mut was, true, false, &mut np_open, &mut np_tab, &mut queue_open, &mut drag);
+        assert!(queue_open);
+        assert!(!np_open);
+        assert!(np_tab == NpTab::Art);
+
+        // 横向き -> 縦画面で NP が開いていて Art 以外 (Lyrics / Comments 等) の場合は drawer_drag をリセット
+        for tab in [NpTab::Lyrics, NpTab::UpNext, NpTab::Comments] {
+            was = Some(false);
+            np_open = true;
+            np_tab = tab;
+            queue_open = false;
+            drag.follow = 80.0;
+            drag.closing = true;
+            sync_phone_layout_transition(&mut was, true, true, &mut np_open, &mut np_tab, &mut queue_open, &mut drag);
+            assert!(np_open);
+            assert!(np_tab == tab);
+            assert_eq!(drag.follow, 0.0);
+            assert!(!drag.closing);
+        }
     }
 }
 

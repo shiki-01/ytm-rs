@@ -427,6 +427,53 @@ pub(super) fn simulate_ios_touch(ctx: &egui::Context, raw: &mut egui::RawInput) 
     raw.events.extend(extra);
 }
 
+/// `simulate_ios_rotate_toggle` が回転後に設定する `(min_inner_size, inner_size)` を返す。
+/// 現在が横向き (`landscape == true`) なら縦向きへ、縦向きなら横向きへ反転する。
+fn simulate_ios_rotated_sizes(landscape: bool) -> (egui::Vec2, egui::Vec2) {
+    if landscape {
+        (egui::vec2(320.0, 480.0), egui::vec2(390.0, 844.0))
+    } else {
+        (egui::vec2(480.0, 320.0), egui::vec2(844.0, 390.0))
+    }
+}
+
+/// Dev フック: `YTM_SIMULATE_IOS` 有効時に `Ctrl+Shift+R` / `Cmd+Shift+R` で
+/// 画面の縦横（`390×844` ⇄ `844×390`）を切り替える。
+/// `Ctrl+R`（ページ再読み込み）との衝突とキーリピートによる連続回転を防ぐため、
+/// `repeat: false` のイベントを検出して消費する。
+pub(super) fn simulate_ios_rotate_toggle(ctx: &egui::Context) {
+    if !simulate_ios() {
+        return;
+    }
+    static LOGGED_HINT: AtomicBool = AtomicBool::new(false);
+    if !LOGGED_HINT.swap(true, Ordering::Relaxed) {
+        log::info!("YTM_SIMULATE_IOS: press Ctrl+Shift+R (Cmd+Shift+R on macOS) to rotate between portrait and landscape");
+    }
+    let triggered = ctx.input_mut(|i| {
+        let mut hit = false;
+        i.events.retain(|e| {
+            if let egui::Event::Key { key: egui::Key::R, pressed: true, repeat: false, modifiers, .. } = e
+                && modifiers.command
+                && modifiers.shift
+                && !modifiers.alt
+            {
+                hit = true;
+                return false;
+            }
+            true
+        });
+        hit
+    });
+    if triggered {
+        let was_landscape = super::shell::landscape(ctx);
+        let (min_size, inner_size) = simulate_ios_rotated_sizes(was_landscape);
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min_size));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(inner_size));
+        let next = if was_landscape { "portrait" } else { "landscape" };
+        log::info!("YTM_SIMULATE_IOS: rotated to {next} ({:.0}x{:.0})", inner_size.x, inner_size.y);
+    }
+}
+
 /// Dev フック (debug ビルドのみ): F12 で egui 自体の検査ウィンドウを切り替えます — widget の
 /// 境界、メモリ、スタイルです — 本アプリがブラウザの
 /// 「要素を検証」に最も近いものを持ちます。Web ページではないためです。
@@ -840,5 +887,16 @@ mod tests {
 
         assert!(parse_simulate_ios(Some("1"), Some("1")));
         assert!(parse_simulate_ios_landscape(Some("1"), Some("1")));
+    }
+
+    #[test]
+    fn simulate_ios_rotate_sizes_toggle() {
+        let (min_l, size_l) = super::simulate_ios_rotated_sizes(false);
+        assert_eq!(min_l, egui::vec2(480.0, 320.0));
+        assert_eq!(size_l, egui::vec2(844.0, 390.0));
+
+        let (min_p, size_p) = super::simulate_ios_rotated_sizes(true);
+        assert_eq!(min_p, egui::vec2(320.0, 480.0));
+        assert_eq!(size_p, egui::vec2(390.0, 844.0));
     }
 }

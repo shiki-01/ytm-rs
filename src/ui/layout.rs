@@ -186,7 +186,8 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
     }
     let track = app.current()?;
     // Lyrics sheet (`np_content` を参照): そちらと同様、Art が選ばれたものとして振る舞う。
-    let lyrics_sheet = app.look().now_playing.lyrics_sheet;
+    // ただし iOS 横向きでは PC パネルフロー（Up Next と同じ）に統一するため無効化する。
+    let lyrics_sheet = app.look().now_playing.lyrics_sheet && !super::shell::ios_landscape(ctx);
     let tab = if lyrics_sheet && app.np_tab == NpTab::Lyrics { NpTab::Art } else { app.np_tab };
     // video が cover の代わりに中央を占める。
     let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now, tab).art_vis };
@@ -1091,7 +1092,8 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     // 下に描画するため、cover 自体の layout は Art が選ばれたものとして算出する —
     // そうしないと `panel_motion` が、この preset では決して表示されない side panel のために
     // cover を縮小 / slide させ続けてしまう。
-    let lyrics_sheet = look.now_playing.lyrics_sheet;
+    // iOS 横向きでは歌詞も Up Next と同じ通常パネルフローに統一するため無効化する。
+    let lyrics_sheet = look.now_playing.lyrics_sheet && !super::shell::ios_landscape(ui.ctx());
     // スマートフォンでは、Lyrics / Up Next / Comments のいずれも下から出るドロワーで表示する。
     // テーマの `lyrics_sheet` はデスクトップで sheet overlay を使うかの選択であり、
     // スマートフォンでは全テーマ共通でドロワーにする。フィールドに依存させると、
@@ -1116,7 +1118,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
     // reCover: backdrop cover は左に座り、lyrics は右側を占める。
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
-    let centered = portrait || (lyrics_only && !beside_cover);
+    let centered = portrait || (lyrics_only && !narrow && !beside_cover);
     if drawer {
         // ドロワー内の歌詞の配置は、PC (wide) の side panel と同じ行ごとの配置
         // (`karaoke::build_block` の agent_align: 既定は左揃え、相手 singer は右、
@@ -1718,8 +1720,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // では hover の `cover_player` が使えず、列がないと評価・歌詞・seek・
     // transport の入口自体がなくなるため。デスクトップでは従来どおり
     // フィールドに従う。
-    let show_like = np.show_like_row || phone_np;
-    let show_transport = np.show_transport_row || phone_np;
+    let ios_land = super::shell::ios_landscape(ui.ctx()) && !app.fullscreen;
+    let show_like = (np.show_like_row || phone_np) && !ios_land;
+    // iOS 横向きでは下部プレイヤーバーと役割が重複するため NP 内の transport_row を非表示にする
+    // （ただしフルスクリーン時は下部プレイヤーバーが描画されないため残す）。
+    let show_transport = (np.show_transport_row || phone_np) && !ios_land;
     // ジャケットは 1:1 で、幅は画面幅 − 48 (左右 24 ずつ)。
     // ただし列の高さが足りない場合は、その分だけジャケットを縮めて全体を収める
     // (下端に固定した次の曲バーが transport に被るため)。ジャケット以外の要素の
@@ -1737,6 +1742,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         let by_h = (col.height() - need).max(96.0);
         (ui.ctx().viewport_rect().width() - 48.0).min(by_h).clamp(96.0, col.width())
+    } else if ios_land {
+        // iOS 横向きではタイトル・いいね・transport を置かないため、列内に収まるサイズに調整する。
+        let fit = col.width().min(col.height());
+        (fit * 0.92).clamp(96.0_f32.min(fit), fit)
     } else {
         side
     };
@@ -1766,7 +1775,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let window_h = ui.ctx().viewport_rect().height();
     let [pad_x, pad_y] = fs.padding.unwrap_or(cs.padding);
     let shift = (vec2(cs.offset_vh[0], cs.offset_vh[1]) * window_h + vec2(pad_x, pad_y)) * free;
-    let center_y = col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free;
+    let center_y = if ios_land { col.center().y } else { col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free };
     let art = Rect::from_center_size(pos2(col.center().x, center_y), Vec2::splat(side)).translate(shift);
     let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * side * (1.0 - opened), settling * window_h));
     // スマートフォン向け: ジャケットは列の上端 +13、横は中央に置く。
@@ -2007,7 +2016,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else if phone_np { 25.0 } else { 22.0 };
     let line = track.artist_line();
     // theme の card がある場合 (`np_content` がそれを corner に置く)、ここに title はない。
-    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
+    // iOS 横向き (非フルスクリーン) でも下部プレイヤーバーと重複するため非表示にする。
+    if !ios_land && !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
         let (title_font, artist_font) = if np.title_lyric_font {
             (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
         } else {
@@ -2940,7 +2950,8 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let mut own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, font: app.lyric_prefs.font.clone(), deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, edge_fade: None, follow: false, active_row: false };
+    let text_scale = if !drawer && super::shell::ios_landscape(ui.ctx()) { app.lyric_prefs.text_scale * 0.8 } else { app.lyric_prefs.text_scale };
+    let mut own = karaoke::Own { scale: text_scale, weight: app.lyric_prefs.weight, font: app.lyric_prefs.font.clone(), deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, edge_fade: None, follow: false, active_row: false };
     if drawer {
         // ドロワー表示時のみの値: 文字サイズはドロワー歌詞設定 (既定 25px)、
         // Bold。行ピッチはサイズ × 1.333 + padding で、padding はサイズの
@@ -3036,6 +3047,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics, drawer:
         let style = app.lyric_prefs.style(app.look());
         let font_name = theme::effective_lyric_font(&style.font, app.lyric_prefs.font.as_deref());
         let size = if drawer { app.lyric_prefs.drawer_size } else { style.plain_size().min(rect.width() / 14.0).max(18.0) };
+        let size = if !drawer && super::shell::ios_landscape(ui.ctx()) { (size * 0.8).max(14.0) } else { size };
         for l in &lyrics.lines {
             let font = theme::lyric_font_for_exact(&font_name, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
             let color = theme::with_alpha(Color32::WHITE, 0.85);

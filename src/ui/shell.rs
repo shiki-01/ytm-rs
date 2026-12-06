@@ -532,6 +532,11 @@ pub fn phone_layout(ctx: &egui::Context) -> bool {
     (sidebar_narrow(ctx) || cfg!(target_os = "ios")) && !landscape(ctx)
 }
 
+/// iOS（または `YTM_SIMULATE_IOS`）で横向きかどうか。
+pub(super) fn ios_landscape(ctx: &egui::Context) -> bool {
+    (cfg!(target_os = "ios") || super::dev::simulate_ios()) && landscape(ctx)
+}
+
 /// sidebar が rail として表示されるかどうか: リスナーの選択。rail として始まる theme では
 /// 反転するため、同じボタンでどちらの場合も開閉できる。
 pub fn is_rail(app: &App) -> bool {
