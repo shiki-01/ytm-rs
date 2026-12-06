@@ -2046,46 +2046,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().rect_filled(filled, progress_r, progress_color);
     }
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
+    // knob の描画は `player_bar` の最後まで遅らせる (`paint_seek_knob`)。
+    // ここで描くと、その後に描かれる bar 自身の内容 (ジャケットやボタン)
+    // に隠れてしまうため、ここでは位置と大きさだけを決めておく。
+    let knob_paint = if (h > 0.0 || always) && total > 0.0 && progress_thumb {
+        Some((pos2(filled.right(), line.center().y), if always { 1.0 } else { h }))
+    } else {
+        None
+    };
     if (h > 0.0 || always) && total > 0.0 {
-        if progress_thumb {
-            // knob は bar 本体と同じ painter で描く (同じ LayerId・同じ描画経路)。
-            // 以前は前面 layer に置いていたため、Now Playing の sheet の上に
-            // knob だけが漏れて見えていた。一方で `ctx.layer_painter` 経由では
-            // ページコンテンツより下の layer に落ち、ページ側のジャケットや
-            // テキストが knob より上に来てしまう。正しい順序は
-            // ページコンテンツ < ミニプレイヤー (knob を含む) < Now Playing。
-            // bar の clip には収まらないため、clip だけ画面全体へ広げる。
-            let over = ui.painter().clone().with_clip_rect(egui::Rect::EVERYTHING);
-            let k = if always { 1.0 } else { h };
-            let knob = pos2(filled.right(), line.center().y);
-            // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
-            // 白で、その周りに hairline がある。Windows の明るい slider と同様である。
-            let edge = (theme::light() && crate::preset::hex(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
-            let knob_c = match edge {
-                Some(_) => Color32::WHITE,
-                None if chrome.progress_thumb_color.is_empty() => progress_color,
-                None => crate::preset::paint(&chrome.progress_thumb_color, app.accent_color()),
-            };
-            match chrome.progress_thumb_pill {
-                Some([kw, kh]) => {
-                    let r = Rect::from_center_size(knob, vec2(kw, kh) * k);
-                    over.rect_filled(r, kw.min(kh) / 2.0, knob_c);
-                    if let Some(s) = edge {
-                        over.rect_stroke(r, kw.min(kh) / 2.0, s, egui::StrokeKind::Outside);
-                    }
-                }
-                None => {
-                    over.circle_filled(knob, chrome.progress_thumb_px * k, knob_c);
-                    if let Some(s) = edge {
-                        over.circle_stroke(knob, chrome.progress_thumb_px * k + 0.5, s);
-                    }
-                }
-            }
-            if chrome.progress_thumb_dot {
-                let dot_c = if chrome.progress_thumb_dot_color.is_empty() { theme::on_text() } else { crate::preset::paint(&chrome.progress_thumb_dot_color, app.accent_color()) };
-                over.circle_filled(knob, chrome.progress_thumb_px * chrome.progress_thumb_dot_frac * k, dot_c);
-            }
-        }
         if let Some(p) = at(egui::Response::hover_pos) {
             // 時刻の tip はすべての上に来る。再生中画面も含む。
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
@@ -2125,7 +2094,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // 全体の transport には狭すぎる (iPhone の幅で報告された): 曲だけ、
     // 再生 / 一時停止と次へ。残りは再生中画面で tap するか上へ swipe する距離にある。
     if sidebar_narrow(ui.ctx()) {
-        return narrow_player_row(app, ui, row, track, playing, track_dx);
+        narrow_player_row(app, ui, row, track, playing, track_dx);
+        if let Some((c, k)) = knob_paint {
+            paint_seek_knob(ui, c, k, chrome, progress_color, app.accent_color());
+        }
+        return;
     }
     let cy = row.center().y;
     let time_under = chrome.time_at == crate::preset::TimeAt::UnderTransport;
@@ -2648,6 +2621,49 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
         let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
         widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+    }
+    if let Some((c, k)) = knob_paint {
+        paint_seek_knob(ui, c, k, chrome, progress_color, app.accent_color());
+    }
+}
+
+/// seek knob の描画本体。bar 本体と同じ painter で描く (同じ LayerId・同じ
+/// 描画経路) が、`player_bar` の最後に呼ぶことで、bar 自身の内容
+/// (ジャケットやボタン) より後に描かれ、それらに隠れない。以前は前面
+/// layer に置いていたため Now Playing の sheet の上に knob だけが漏れて
+/// 見え、`ctx.layer_painter` 経由ではページコンテンツより下の layer に
+/// 落ちていた。正しい順序は ページコンテンツ < ミニプレイヤー (knob を
+/// 含む) < Now Playing で、それは bar 自身の layer が担う。bar の clip には
+/// 収まらないため、clip だけ画面全体へ広げ、bar の上端より上へはみ出す
+/// 部分も描く。
+fn paint_seek_knob(ui: &Ui, knob: Pos2, k: f32, chrome: &crate::preset::Chrome, progress_color: Color32, accent: Color32) {
+    let over = ui.painter().clone().with_clip_rect(egui::Rect::EVERYTHING);
+    // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
+    // 白で、その周りに hairline がある。Windows の明るい slider と同様である。
+    let edge = (theme::light() && crate::preset::hex(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
+    let knob_c = match edge {
+        Some(_) => Color32::WHITE,
+        None if chrome.progress_thumb_color.is_empty() => progress_color,
+        None => crate::preset::paint(&chrome.progress_thumb_color, accent),
+    };
+    match chrome.progress_thumb_pill {
+        Some([kw, kh]) => {
+            let r = Rect::from_center_size(knob, vec2(kw, kh) * k);
+            over.rect_filled(r, kw.min(kh) / 2.0, knob_c);
+            if let Some(s) = edge {
+                over.rect_stroke(r, kw.min(kh) / 2.0, s, egui::StrokeKind::Outside);
+            }
+        }
+        None => {
+            over.circle_filled(knob, chrome.progress_thumb_px * k, knob_c);
+            if let Some(s) = edge {
+                over.circle_stroke(knob, chrome.progress_thumb_px * k + 0.5, s);
+            }
+        }
+    }
+    if chrome.progress_thumb_dot {
+        let dot_c = if chrome.progress_thumb_dot_color.is_empty() { theme::on_text() } else { crate::preset::paint(&chrome.progress_thumb_dot_color, accent) };
+        over.circle_filled(knob, chrome.progress_thumb_px * chrome.progress_thumb_dot_frac * k, dot_c);
     }
 }
 
