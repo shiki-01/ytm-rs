@@ -2128,10 +2128,26 @@ impl HEdgeFade {
             Shape::Rect(r) => {
                 let rr = r.rect;
                 if self.touches_zone(rr.left(), rr.right()) {
+                    if r.angle != 0.0 {
+                        // 回転した矩形は fan 化では再現できないため、表示区間内の
+                        // 平均で近似する (テクスチャ付きでも tint の乗算として効く)。
+                        let k = self.k_avg(rr.left(), rr.right());
+                        r.fill = r.fill.gamma_multiply(k);
+                        r.stroke.color = r.stroke.color.gamma_multiply(k);
+                        return;
+                    }
                     // 角丸矩形は輪郭 mesh 化してから帯に切り、位置ごとの alpha に
                     // する。中心基準で全体を一様に暗くすると、カードの背景が
-                    // 段階的に消えて見えるため。
-                    let fill = Shape::Mesh(Arc::new(self.mesh(&rounded_rect_mesh(rr, r.corner_radius, r.fill))));
+                    // 段階的に消えて見えるため。テクスチャ付きの矩形
+                    // (`Image::paint_at` が出すジャケット画像はこちらで、fill は
+                    // テクスチャへの tint) は、テクスチャと UV を引き継がないと
+                    // 白いピクセルを全面に描く mesh に化けてしまうため、brush を
+                    // そのまま fan へ渡す。
+                    let fan = match &r.brush {
+                        Some(brush) => rounded_rect_mesh_uv(rr, r.corner_radius, r.fill, brush.fill_texture_id, brush.uv),
+                        None => rounded_rect_mesh(rr, r.corner_radius, r.fill),
+                    };
+                    let fill = Shape::Mesh(Arc::new(self.mesh(&fan)));
                     if r.stroke.width <= 0.0 || r.stroke.color == Color32::TRANSPARENT {
                         *shape = fill;
                     } else {
@@ -2250,6 +2266,13 @@ impl HEdgeFade {
 /// 角丸矩形の輪郭を中心からの fan で mesh 化したもの (塗りのみ)。
 /// fade zone に触れた矩形を、位置ごとの alpha で切れる形にするため。
 fn rounded_rect_mesh(rect: Rect, radius: egui::CornerRadius, fill: Color32) -> Mesh {
+    rounded_rect_mesh_uv(rect, radius, fill, egui::TextureId::default(), Rect::from_min_size(egui::epaint::WHITE_UV, Vec2::ZERO))
+}
+
+/// [`rounded_rect_mesh`] のテクスチャ付き版: fan の各頂点の UV を、矩形内の
+/// 位置から `uv` の範囲へ affine に決める。テクスチャ付き矩形 (画像) を
+/// テクスチャなしで mesh 化すると、白いピクセルを全面に描いてしまう。
+fn rounded_rect_mesh_uv(rect: Rect, radius: egui::CornerRadius, fill: Color32, tex: egui::TextureId, uv: Rect) -> Mesh {
     let max_r = (rect.width().min(rect.height()) / 2.0).max(0.0);
     let rad = |v: u8| (v as f32).min(max_r);
     let corners = [
@@ -2269,9 +2292,10 @@ fn rounded_rect_mesh(rect: Rect, radius: egui::CornerRadius, fill: Color32) -> M
             }
         }
     }
-    let mut mesh = Mesh::with_texture(egui::TextureId::default());
-    mesh.vertices.push(egui::epaint::Vertex { pos: rect.center(), uv: egui::epaint::WHITE_UV, color: fill });
-    mesh.vertices.extend(outline.iter().map(|pt| egui::epaint::Vertex { pos: *pt, uv: egui::epaint::WHITE_UV, color: fill }));
+    let uv_at = |p: Pos2| pos2(egui::remap(p.x, rect.x_range(), uv.x_range()), egui::remap(p.y, rect.y_range(), uv.y_range()));
+    let mut mesh = Mesh::with_texture(tex);
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.center(), uv: uv_at(rect.center()), color: fill });
+    mesh.vertices.extend(outline.iter().map(|pt| egui::epaint::Vertex { pos: *pt, uv: uv_at(*pt), color: fill }));
     for i in 1..=outline.len() as u32 {
         let next = if i == outline.len() as u32 { 1 } else { i + 1 };
         mesh.indices.extend([0, i, next]);
@@ -3157,5 +3181,97 @@ mod time_tests {
             assert!(cut.starts_with("التالي") && cut.ends_with('…'), "{cut}");
         });
         out.textures_delta.clear();
+    }
+}
+
+#[cfg(test)]
+mod edge_fade_tests {
+    use super::HEdgeFade;
+    use egui::epaint::{RectShape, Vertex};
+    use egui::{Color32, CornerRadius, Mesh, Rect, Shape, TextureId, pos2};
+
+    /// 幅 390 の棚 (端フェード 22px、両側に続きあり) のフェード。
+    fn fade() -> HEdgeFade {
+        HEdgeFade { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(490.0, 300.0)), zone: 22.0, left: true, right: true }
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() <= 0.02
+    }
+
+    /// 頂点色が「元の色 × k(x)」(各 channel ±1) になっているか。
+    fn color_is(v: &Vertex, base: Color32, k: f32) -> bool {
+        let want = base.gamma_multiply(k);
+        let (a, b) = (v.color, want);
+        (0..4).all(|i| (a[i] as i32 - b[i] as i32).abs() <= 1)
+    }
+
+    #[test]
+    fn a_textured_rect_keeps_its_texture_and_uvs_in_the_fade_zone() {
+        // `Image::paint_at` が出す形: テクスチャ付きの RectShape で、fill は
+        // テクスチャへ乗算される tint (ジャケットでは白)。
+        let img = Rect::from_min_max(pos2(80.0, 10.0), pos2(420.0, 350.0));
+        let uv = Rect::from_min_max(pos2(0.1, 0.2), pos2(0.9, 0.8));
+        let tex = TextureId::User(9);
+        let mut shape = Shape::Rect(RectShape::filled(img, CornerRadius::same(12), Color32::WHITE).with_texture(tex, uv));
+        let edge = fade();
+        edge.shape(&mut shape);
+        let Shape::Mesh(m) = &shape else { panic!("テクスチャ付き矩形は mesh 化されるはず: {shape:?}") };
+        assert_eq!(m.texture_id, tex, "フェード変換でテクスチャが失われた");
+        assert!(!m.vertices.is_empty() && !m.indices.is_empty());
+        for v in &m.vertices {
+            // uv は矩形内の位置から affine に決まるはず (全面 WHITE_UV ではない)。
+            let eu = egui::remap(v.pos.x, img.x_range(), uv.x_range());
+            let ev = egui::remap(v.pos.y, img.y_range(), uv.y_range());
+            assert!(close(v.uv.x, eu) && close(v.uv.y, ev), "頂点 {:?} の uv {:?} が位置から決まる値 ({eu}, {ev}) と違う", v.pos, v.uv);
+            assert!(color_is(v, Color32::WHITE, edge.k(v.pos.x)), "頂点 {:?} の色 {:?} が k による減衰になっていない", v.pos, v.color);
+        }
+    }
+
+    #[test]
+    fn a_plain_rect_still_fades_as_a_solid_fill() {
+        let r = Rect::from_min_max(pos2(80.0, 10.0), pos2(200.0, 100.0));
+        let fill = Color32::from_rgb(200, 40, 40);
+        let mut shape = Shape::Rect(RectShape::filled(r, CornerRadius::same(8), fill));
+        let edge = fade();
+        edge.shape(&mut shape);
+        let Shape::Mesh(m) = &shape else { panic!("矩形は mesh 化されるはず: {shape:?}") };
+        assert_eq!(m.texture_id, TextureId::default());
+        for v in &m.vertices {
+            assert!(color_is(v, fill, edge.k(v.pos.x)), "頂点 {:?} の色 {:?} が想定と違う", v.pos, v.color);
+        }
+    }
+
+    #[test]
+    fn an_image_mesh_is_only_dimmed_never_repainted() {
+        // paint_squircle_image 等が出す、テクスチャ付き quad mesh。
+        let (x0, x1, y0, y1) = (80.0_f32, 420.0_f32, 10.0_f32, 350.0_f32);
+        let mut mesh = Mesh::with_texture(TextureId::User(7));
+        mesh.vertices = vec![
+            Vertex { pos: pos2(x0, y0), uv: pos2(0.0, 0.0), color: Color32::WHITE },
+            Vertex { pos: pos2(x1, y0), uv: pos2(1.0, 0.0), color: Color32::WHITE },
+            Vertex { pos: pos2(x0, y1), uv: pos2(0.0, 1.0), color: Color32::WHITE },
+            Vertex { pos: pos2(x1, y1), uv: pos2(1.0, 1.0), color: Color32::WHITE },
+        ];
+        mesh.indices = vec![0, 1, 2, 2, 1, 3];
+        let mut shape = Shape::Mesh(std::sync::Arc::new(mesh));
+        let edge = fade();
+        edge.shape(&mut shape);
+        let Shape::Mesh(m) = &shape else { panic!() };
+        assert_eq!(m.texture_id, TextureId::User(7));
+        // 出力三角形の総面積 = quad ∩ [rect.left, rect.right] の面積。
+        let mut area = 0.0_f32;
+        for t in m.indices.as_chunks::<3>().0 {
+            let (a, b, c) = (m.vertices[t[0] as usize].pos, m.vertices[t[1] as usize].pos, m.vertices[t[2] as usize].pos);
+            area += ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0;
+        }
+        let want = (x1 - edge.rect.left()) * (y1 - y0);
+        assert!((area - want).abs() / want < 0.01, "面積 {area} が quad の可視部分 {want} と違う");
+        for v in &m.vertices {
+            let eu = (v.pos.x - x0) / (x1 - x0);
+            let ev = (v.pos.y - y0) / (y1 - y0);
+            assert!(close(v.uv.x, eu) && close(v.uv.y, ev), "頂点 {:?} の uv {:?} がずれた", v.pos, v.uv);
+            assert!(color_is(v, Color32::WHITE, edge.k(v.pos.x)), "頂点 {:?} の色 {:?} が k による減衰になっていない", v.pos, v.color);
+        }
     }
 }
