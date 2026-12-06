@@ -1902,6 +1902,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // ここではない)。
     let bottom_pad = if app.shows_nav_tabs(ui.ctx()) { 0.0 } else { super::safe_area::insets(ui.ctx()).bottom };
     let full = Rect::from_min_max(outer.min, pos2(outer.right(), outer.bottom() - bottom_pad));
+    // Now Playing の sheet 矩形 (`App::ui` が temp data で共有する)。seek knob の
+    // 描画を、sheet が bar の領域を覆っていない場合に限るために使う
+    // (`paint_seek_knob`)。
+    let np_sheet = ui.ctx().data(|d| d.get_temp::<Rect>(egui::Id::unique("np-sheet")));
     // この bar とその直下の tab bar の間の hairline: それがないと、
     // どちらも同じ不透明な黒であるため、2 つの bar ではなく 1 枚の chrome の板として読めてしまう。
     // ここに、この panel 自身のコンテンツとして描く (この panel は 2 番目に追加されるため、
@@ -2096,7 +2100,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if sidebar_narrow(ui.ctx()) {
         narrow_player_row(app, ui, row, track, playing, track_dx);
         if let Some((c, k)) = knob_paint {
-            paint_seek_knob(ui, c, k, chrome, progress_color, app.accent_color());
+            paint_seek_knob(ui, c, k, chrome, progress_color, app.accent_color(), np_sheet, full);
         }
         return;
     }
@@ -2623,7 +2627,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
     }
     if let Some((c, k)) = knob_paint {
-        paint_seek_knob(ui, c, k, chrome, progress_color, app.accent_color());
+        paint_seek_knob(ui, c, k, chrome, progress_color, app.accent_color(), np_sheet, full);
     }
 }
 
@@ -2635,13 +2639,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 /// `layer_painter` で描く (egui 0.37 に `Order::Panel` は存在せず、Panel 類は
 /// `Order::Middle` の layer を使う)。この layer は `player_bar` の中
 /// (パネルの表示後) で初めて触れられるため、同 Order 内の挿入順でパネル
-/// 自身の layer より後ろになり、Now Playing の layer はさらにその後で
-/// 触れられる。順序は ページコンテンツ < ミニプレイヤー本体 < knob <
-/// Now Playing になる。前面の layer に置かないため、Now Playing の
-/// sheet の上に knob だけが漏れることもない。
+/// 自身の layer より後ろになる (ページコンテンツ < ミニプレイヤー本体 <
+/// knob)。ただし挿入順だけでは Now Playing の sheet より下には収まらず、
+/// knob だけが sheet の上に漏れたため、描画自体を sheet 矩形との重なりで
+/// gate する: knob はミニプレイヤーの一部であり、sheet が bar の領域を
+/// 覆っている間は描かない。sheet がドラッグで退いた分だけ bar が見える
+/// 状態では、重なりが解けるため knob もそれに合わせて見える。
 /// `layer_painter` の clip は content rect (画面全体) が既定であり、
 /// パネルの clip には切り取られない。
-fn paint_seek_knob(ui: &Ui, knob: Pos2, k: f32, chrome: &crate::preset::Chrome, progress_color: Color32, accent: Color32) {
+fn paint_seek_knob(ui: &Ui, knob: Pos2, k: f32, chrome: &crate::preset::Chrome, progress_color: Color32, accent: Color32, np_sheet: Option<Rect>, bar: Rect) {
+    if np_sheet.is_some_and(|s| s.intersects(bar)) {
+        return;
+    }
     let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("seek-knob")));
     // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
     // 白で、その周りに hairline がある。Windows の明るい slider と同様である。
