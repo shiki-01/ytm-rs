@@ -633,10 +633,19 @@ impl OpenH264Backend {
     /// The picture as it is shown: full size, or shrunk in the conversion itself for
     /// an animated cover ([`scaled_image`]).
     fn image(&self, yuv: &openh264::decoder::DecodedYUV) -> egui::ColorImage {
-        match self.shrink {
-            Some(side) => scaled_image(yuv, (yuv.dimensions().0 / side as usize).max(1), self.colors),
-            None => to_image(yuv, self.colors),
-        }
+        backend_image(yuv, self.shrink, self.colors)
+    }
+}
+
+/// [`OpenH264Backend::image`] with the conversion's inputs as plain values. A frame
+/// out of the decoder still borrows the decoder, so while one is held the backend
+/// itself is out of reach: callers holding a frame convert it through copies of the
+/// fields instead of through `&self`.
+#[cfg(not(target_os = "ios"))]
+fn backend_image(yuv: &openh264::decoder::DecodedYUV, shrink: Option<u32>, colors: Colors) -> egui::ColorImage {
+    match shrink {
+        Some(side) => scaled_image(yuv, (yuv.dimensions().0 / side as usize).max(1), colors),
+        None => to_image(yuv, colors),
     }
 }
 
@@ -644,13 +653,20 @@ impl OpenH264Backend {
 impl DecoderBackend for OpenH264Backend {
     fn decode(&mut self, sample: &[u8], pts: f64, _dts: f64) -> Vec<Frame> {
         self.pending.push(Pts(pts));
+        // The frame out of the decoder borrows it, so the conversion works from
+        // copies of the fields it needs, not from `self`.
+        let (colors, shrink) = (self.colors, self.shrink);
         let Ok(Some(yuv)) = self.decoder.decode(&annex_b(sample, self.nal_len)) else { return Vec::new() };
         let Some(Pts(pts)) = self.pending.pop() else { return Vec::new() };
-        vec![Frame { pts, image: self.image(&yuv) }]
+        vec![Frame { pts, image: backend_image(&yuv, shrink, colors) }]
     }
 
     fn flush(&mut self) -> Vec<Frame> {
-        self.decoder.flush_remaining().unwrap_or_default().iter().filter_map(|yuv| self.pending.pop().map(|Pts(pts)| Frame { pts, image: self.image(yuv) })).collect()
+        // Converted first, while the frames still borrow the decoder; the times are
+        // paired up only once that borrow is over.
+        let (colors, shrink) = (self.colors, self.shrink);
+        let images: Vec<egui::ColorImage> = self.decoder.flush_remaining().unwrap_or_default().iter().map(|yuv| backend_image(yuv, shrink, colors)).collect();
+        images.into_iter().filter_map(|image| self.pending.pop().map(|Pts(pts)| Frame { pts, image })).collect()
     }
 }
 
