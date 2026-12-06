@@ -127,7 +127,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // drag している場合は除く。`body` の後に行うため、それらの drag が判明している。
             // スマートフォンのドロワー (歌詞 / 次の曲 / コメント) が開いている間は除く:
             // ドロワー上での下 swipe はドロワー側の操作であり、プレイヤー自体は閉じない。
-            let phone_drawer_open = look.now_playing.lyrics_sheet && app.np_tab != NpTab::Art && (super::shell::phone_layout(ctx));
+            let phone_drawer_open = app.np_tab != NpTab::Art && (super::shell::phone_layout(ctx));
             // シート自体の下ドラッグへの追従: 背景の受け皿がドラッグを取った場合
             // だけを対象とするため、seek line や lyrics 等が取ったドラッグには
             // 反応しない。原点と追従目標は App のフィールド (`np_drag`) に保持し、
@@ -1093,8 +1093,12 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     // cover を縮小 / slide させ続けてしまう。
     let lyrics_sheet = look.now_playing.lyrics_sheet;
     // スマートフォンでは、Lyrics / Up Next / Comments のいずれも下から出るドロワーで表示する。
+    // テーマの `lyrics_sheet` はデスクトップで sheet overlay を使うかの選択であり、
+    // スマートフォンでは全テーマ共通でドロワーにする。フィールドに依存させると、
+    // 既定テーマ以外のテーマではコメントへの入口がなく、歌詞も panel 方式の
+    // ままになって、ドロワー側の修正 (追従・角丸・余白設定) が届かない。
     let phone = super::shell::phone_layout(ui.ctx());
-    let drawer = lyrics_sheet && phone;
+    let drawer = phone;
     let effective_tab = if (lyrics_sheet && app.np_tab == NpTab::Lyrics) || (drawer && app.np_tab != NpTab::Art) { NpTab::Art } else { app.np_tab };
     if lyrics_sheet && !drawer {
         lyrics_sheet_overlay(app, ui.ctx(), content, now);
