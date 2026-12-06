@@ -812,6 +812,10 @@ pub struct App {
     /// 列のレイアウト (glide や info card の調整) で変わるため、コンテンツ
     /// 領域の下端から逆算せず、実際の描画位置をそのまま記録する。
     up_next_bar_top: Option<f32>,
+    /// スマートフォン向け Now Playing で最後に描画された transport 列の
+    /// 上端 (画面座標)。ビジュアライザーの見た目の下端はこの列で決まる
+    /// ため、その上端も基準として記録する (`up_next_bar_top` と同じ理由)。
+    transport_row_top: Option<f32>,
     /// 曲切り替え時の slide のヒント: 切り替え先の track id と方向
     /// (-1.0 = 次の曲、1.0 = 前の曲)。記録は切り替えの経路ではなく、
     /// `logic` の `watch_track_slide` が実際の曲の変化を観測して行い、
@@ -1323,6 +1327,7 @@ impl App {
             np_drag: DragFollow::default(),
             drawer_drag: DragFollow::default(),
             up_next_bar_top: None,
+            transport_row_top: None,
             track_slide: None,
             slide_watch: None,
             drag_prev_open: false,
