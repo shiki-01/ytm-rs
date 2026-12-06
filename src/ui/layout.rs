@@ -319,21 +319,21 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     }
 }
 
+/// ビジュアライザーの下端を「次の曲」バーの上端から持ち上げる量 (単位は px)。
+/// この値を増やすとビジュアライザーは上へ移動し、減らすと下へ移動する。
+/// 実機で見ながら調整する前提の値で、位置の調整はこの定数だけで行う。
+const VISUALIZER_LIFT: f32 = 40.0;
+
 /// Settings › Appearance › Visualizer: 下端に沿って band ごとに1本の bar を、accent
 /// colour で、その上の lyrics や art に対して十分に薄く描く。
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let bars = app.audio.status.spectrum();
-    // スマートフォン向けレイアウトでは下端に固定する。基準は transport 列の
-    // 上端で、その 16 上を下端とする。棒は backdrop (列の背面) に描かれる
-    // ため、下端が列の縦範囲内にあると列に隠れて見た目の下端にならない。
-    // 以前の基準 (次の曲バーの上端 -16) は列の範囲の内側にあった: 列の下端
-    // はバーの上端の 9 上まで来ており、見た目の下端は列の下端で決まり、
-    // 間隔は 16 ではなく 9 しか取れていなかった。下端を列の範囲内で
-    // 動かしても見た目が変わらないため、基準そのものを列の上端へ移す。
-    // 列が実際に描かれた上端 (`App::transport_row_top`、前 frame に
-    // `cover_column` が記録) を基準にし、未記録の場合のみ次の曲バーの
-    // 上端から逆算する。transport 列が表示されない theme では、従来どおり
-    // 次の曲バーの上端 -16 を下端とする。
+    // スマートフォン向けレイアウトでは下端を固定する。基準は「次の曲」
+    // バーの上端 (`App::up_next_bar_top`、前 frame に `cover_column` が記録
+    // した実際の描画位置。未記録の場合のみコンテンツ領域の下端から逆算
+    // する) で、そこから `VISUALIZER_LIFT` だけ持ち上げた位置を下端と
+    // する。棒は backdrop (列の背面) に描かれるため、下端が transport 列
+    // の縦範囲内にあると列に隠れて見た目の下端にならない点に注意。
     // 幅の判定は `cover_column` 側と同じくコンテンツ幅で行う: シート全体の幅で
     // 判定すると、幅 560 前後でバーだけ固定配置・ビジュアライザーだけ通常配置に
     // なり、間隔がずれる。
@@ -341,11 +341,7 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     // content の下端上: player bar がその下の backdrop を覆う。
     let bottom = if phone_np {
         let bar_top = app.up_next_bar_top.map_or(content.bottom() - 60.0, |top| top);
-        if app.look().now_playing.show_transport_row {
-            app.transport_row_top.map_or(bar_top - 16.0, |top| top - 16.0)
-        } else {
-            bar_top - 16.0
-        }
+        bar_top - VISUALIZER_LIFT
     } else if app.fullscreen {
         rect.bottom()
     } else {
@@ -2111,11 +2107,6 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         // デスクトップは (34 + 38 + 60 + 38 + 34) + 14 * 4 = 260。
         let row_w = if phone_np { 254.0 } else { 260.0 };
         let r = Rect::from_center_size(pos2(col.center().x, extra_y + 30.0), vec2(row_w, 46.0));
-        if phone_np {
-            // ビジュアライザーの下端の基準として、実際の描画位置を記録する
-            // (`visualizer` が前 frame の値を読む)。
-            app.transport_row_top = Some(r.top());
-        }
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         transport_row(app, &mut rui, phone_np);
         extra_y += 60.0;
