@@ -41,21 +41,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // シートの下ドラッグへの追従目標。ドラッグ処理 (Area 内、body の後) が data に
     // 残し、ここで読み取ってシート位置へ足す。
     let drag_target_id = egui::Id::unique("np-drag-target");
-    // 開く操作のたびにドラッグ追従の残留状態を初期化する。閉じ切った後は
-    // overlay 自体が呼ばれなくなる (呼び出し側は np > 0.001 の間だけ呼ぶ) ため、
-    // 下の `t <= 0.001` の初期化だけでは、ドラッグで閉じた場合の目標が残り
-    // 続け、次に開いたときにシートが前回の追従位置までしか上がらなかった。
-    let was_open_id = egui::Id::unique("np-drag-was-open");
-    let was_open = ctx.data(|d| d.get_temp::<bool>(was_open_id)).unwrap_or(false);
-    if app.np_open && !was_open {
-        ctx.data_mut(|d| {
-            d.insert_temp(drag_target_id, 0.0);
-            d.remove::<f32>(egui::Id::unique("np-drag-origin"));
-        });
-        // 追従量のアニメーション値自体も 0 に戻す。
-        ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), 0.0, 0.0);
-    }
-    ctx.data_mut(|d| d.insert_temp(was_open_id, app.np_open));
+    // 開く操作のたびの初期化は logic 側 (`drag_reset_on_open`) を正とする
+    // (ここは np > 0.001 の間しか呼ばれず、遷移の検出には使えない)。
+    // ここでは閉じ切った時点の後始末だけを行う。
     if t <= 0.001 {
         // 閉じ切ったらドラッグ追従の状態を初期化する。
         ctx.data_mut(|d| d.insert_temp(drag_target_id, 0.0));
@@ -859,17 +847,9 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
     // 下ドラッグへの追従目標。ドラッグ処理 (Area 内) が data に残し、ここで
     // 読み取って slide へ足す。
     let drag_target_id = egui::Id::unique("lyrics-drawer-drag-target");
-    // 開く操作のたびにドラッグ追従の残留状態を初期化する (シート側と同様)。
-    let was_open_id = egui::Id::unique("lyrics-drawer-drag-was-open");
-    let was_open = ctx.data(|d| d.get_temp::<bool>(was_open_id)).unwrap_or(false);
-    if open && !was_open {
-        ctx.data_mut(|d| {
-            d.insert_temp(drag_target_id, 0.0);
-            d.remove::<f32>(egui::Id::unique("lyrics-drawer-drag-origin"));
-        });
-        ctx.animate_value_with_time(egui::Id::unique("lyrics-drawer-drag-follow"), 0.0, 0.0);
-    }
-    ctx.data_mut(|d| d.insert_temp(was_open_id, open));
+    // 開く操作のたびの初期化は logic 側 (`drag_reset_on_open`) を正とする
+    // (ここは NP が開いている間しか呼ばれず、遷移の検出には使えない)。
+    // ここでは閉じ切った時点の後始末だけを行う。
     if e <= 0.001 {
         // 閉じ切ったらドラッグ追従の状態を初期化する。追従量のアニメーション
         // 値自体も 0 に戻す: 目標だけ戻しても値が残っていると、次に開いた

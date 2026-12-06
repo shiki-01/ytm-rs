@@ -1867,6 +1867,51 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
+/// NP シートのドラッグ追従の残留状態を初期化する (目標・原点と、追従量の
+/// アニメーション値そのもの)。
+fn reset_np_drag(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique("np-drag-target"), 0.0);
+        d.remove::<f32>(egui::Id::unique("np-drag-origin"));
+    });
+    ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), 0.0, 0.0);
+}
+
+/// 歌詞ドロワー側のドラッグ追従の残留状態を初期化する (同上)。
+fn reset_drawer_drag(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique("lyrics-drawer-drag-target"), 0.0);
+        d.remove::<f32>(egui::Id::unique("lyrics-drawer-drag-origin"));
+    });
+    ctx.animate_value_with_time(egui::Id::unique("lyrics-drawer-drag-follow"), 0.0, 0.0);
+}
+
+/// 開く操作への遷移を検出し、ドラッグ追従の残留状態を初期化する。前 frame
+/// の状態は temp data に保持する。NP を開くときはドロワー側も初期化する:
+/// ドロワーは NP が閉じている間は描かれず、その追従状態が凍結したまま
+/// 残るため。NP を閉じるときもドロワー側を初期化し、次に開く操作が
+/// 前回の追従位置を引き継がないようにする。ドロワーを開く遷移
+/// (Art から他のタブへ) でもドロワー側を初期化する。
+fn drag_reset_on_open(ctx: &egui::Context, np_open: bool, np_tab: NpTab) {
+    let open_id = egui::Id::unique("drag-reset-prev-open");
+    let tab_id = egui::Id::unique("drag-reset-prev-tab");
+    let prev_open = ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let prev_tab = ctx.data(|d| d.get_temp::<NpTab>(tab_id)).unwrap_or(NpTab::Art);
+    if np_open && !prev_open {
+        reset_np_drag(ctx);
+        reset_drawer_drag(ctx);
+    } else if !np_open && prev_open {
+        reset_drawer_drag(ctx);
+    }
+    if np_open && prev_tab == NpTab::Art && np_tab != NpTab::Art {
+        reset_drawer_drag(ctx);
+    }
+    ctx.data_mut(|d| {
+        d.insert_temp(open_id, np_open);
+        d.insert_temp(tab_id, np_tab);
+    });
+}
+
 impl eframe::App for App {
     /// window material がある場合、pages の下にはそれらが描くもの以外何もない。
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1952,6 +1997,16 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
+        // ドラッグ追従の残留状態の初期化はここを正とする。開閉の遷移は
+        // overlay / lyrics_drawer の中でも検出していたが、それらは描かれる
+        // 条件に依存する (overlay は np > 0.001 の間だけ呼ばれ、drawer は
+        // NP が開いている間だけ呼ばれる) ため、閉じている間に NP / drawer
+        // の状態が凍結すると、次に開いたときに前回の追従位置までしか
+        // 上がらなかった。logic は毎 frame 必ず通り、action 適用の直後で
+        // ui より前に走るため、ここで遷移を見て目標・原点・追従量の
+        // アニメーション値をすべて初期化すれば、開く操作は必ず完全な
+        // 開位置から始まる。
+        drag_reset_on_open(ctx, self.np_open, self.np_tab);
         jam::tick(self);
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
