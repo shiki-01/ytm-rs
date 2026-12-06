@@ -1738,7 +1738,11 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     ui.interact(r, ui.scope_id().with("bar-back"), Sense::click());
     let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
     widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
-    let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
+    // floating bar は透過が売りの chrome だが、背面のコンテンツがそのまま
+    // 読めるほどは透かさない: テーマ自身の表面色で高めの alpha を下限とし、
+    // 背面は glass の frost でぼかす (直後の frost 描画)。NP を開いた状態の
+    // 塗り (bar_np_alpha) も同じ下限を適用する。
+    let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0).max(0.88);
     let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light());
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
@@ -1746,7 +1750,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     // 本物の blur がない場合: その art の色が透ける。ページの blur が表示するもの。
     let fill = if glass.is_some() { bar_fill(look, bar_alpha) } else { bar_fill(look, (bar_alpha + 0.07).min(1.0)) };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
-        Some(a) => theme::shade(a),
+        Some(a) => theme::shade(a.max(0.88)),
         None => fill,
     };
     ui.painter().rect_filled(r, radius, fill);

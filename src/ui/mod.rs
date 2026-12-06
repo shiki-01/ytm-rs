@@ -2445,12 +2445,17 @@ impl eframe::App for App {
             // look である — 狭い window の opaque な
             // tab bar のすぐ上では、代わりに2つが重なる箇所の seam として読める。
             let bar_alpha = if self.shows_nav_tabs(&ctx) { 1.0 } else { app_style.bar_alpha.clamp(0.0, 1.0) };
+            // バーを完全透過に指定したテーマ (bar_alpha 0) では、背面がそのまま
+            // 読めて seek knob やボタンが埋もれるため、テーマの表面色の高めの
+            // alpha で描く。部分的な透過 (既定テーマの 0.55 等) はテーマの
+            // 意図としてそのまま残す。
+            let bar_alpha = if bar_alpha <= 0.0 { 0.88 } else { bar_alpha };
             let frame = if floating {
                 let [x, y] = look.chrome.bar_margin;
                 egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 })
             } else {
                 let fill = match look.chrome.bar_np_alpha.filter(|_| self.np_open) {
-                    Some(a) => theme::shade(a),
+                    Some(a) => theme::shade(a.max(0.88)),
                     None => shell::bar_fill(look, bar_alpha),
                 };
                 let mut f = egui::Frame::new().fill(fill);
@@ -2577,8 +2582,12 @@ impl eframe::App for App {
                 bottom: 16_i8.saturating_add(safe_bottom_i8),
             };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
+            // glass の sidebar を完全透過 (alpha 0) に指定したテーマでは、背面に
+            // ナビのラベルがそのまま重なって読めなくなるため、テーマの表面色の
+            // 高めの alpha で描く (部分的な透過はテーマの意図として残す)。
+            let side_fill_alpha = if side_alpha <= 0.0 { 0.88 } else { side_alpha };
             let side_frame = match app_style.sidebar {
-                SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
+                SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_fill_alpha)).inner_margin(side_margin),
                 SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
                 SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).stroke(border).inner_margin(side_margin),
                 SidebarStyle::Floating => egui::Frame::new()
@@ -2613,6 +2622,15 @@ impl eframe::App for App {
                             let b = &look.background;
                             bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                             shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
+                        }
+                        if side_alpha <= 0.0
+                            && matches!(app_style.sidebar, SidebarStyle::Glass)
+                            && let Some(g) = look.app.glass.top_bar.filter(|_| crate::shader::glass_ready() && !theme::light())
+                        {
+                            // 完全透過だった sidebar の背面を、テーマの glass でぼかす。
+                            // frame 側の塗り (panel(0.88)) は、frost が使えない場合の受け皿。
+                            let r = ui.max_rect().expand2(egui::vec2(14.0, 16.0));
+                            crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: 0.0, opacity: 1.0, fade: 0.0 });
                         }
                         shell::sidebar(self, ui)
                     });
