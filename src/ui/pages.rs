@@ -39,13 +39,15 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         let clip = ui.max_rect();
         let dx = clip.width() * (1.0 - t) * if app.page_back { -1.0 } else { 1.0 };
         if app.page == Page::Settings {
-            // 設定ページの土台は画面の端まで届かせる。page 領域は
+            // 設定ページの土台は左右の端まで届かせる。page 領域は
             // CentralPanel の frame 余白 (狭い幅では左 16 等) の内側から
-            // 始まるため、`settings_page` が自領域だけを塗ると左端と上端に
-            // 通常の背景が帯状に残る。ここで viewport 全体を、page の
-            // slide 量だけずらして同じ色で先に塗る (clip は viewport)。
+            // 始まるため、`settings_page` が自領域だけを塗ると左右に
+            // 通常の背景が帯状に残る。ここで page の縦範囲内に限って、
+            // viewport の左右いっぱいを page の slide 量だけずらして
+            // 同じ色で先に塗る (clip は viewport)。上方向は従来どおり
+            // 塗らない: page の上端より上 (検索ヘッダー部分) には侵食しない。
             let full = ui.ctx().viewport_rect();
-            let bg = egui::Rect::from_min_max(pos2(full.left() + dx, full.top()), pos2(full.right() + dx, clip.bottom()));
+            let bg = egui::Rect::from_min_max(pos2(full.left() + dx, clip.top()), pos2(full.right() + dx, clip.bottom()));
             let frame = super::notes::surface();
             let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
             egui::Painter::new(ui.ctx().clone(), ui.layer_id(), full).rect_filled(bg, 0.0, Color32::from_rgb(r, g, b));
