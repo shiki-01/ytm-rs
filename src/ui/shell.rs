@@ -1827,7 +1827,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 /// swipe して開く (これは実行される前に、上で既に接続されている)。
 /// 音量コントロールはスマートフォン表示では置かない (アプリ内音量の値と設定画面側の
 /// 音量 / ブースト設定はそのまま残る)。
-fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate::model::Track>, playing: bool) {
+/// `dx` は横 swipe による曲移動の追従量で、カバーと曲名だけがずれ、
+/// 前へ / 再生・一時停止 / 次へ のボタンは動かない。
+fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate::model::Track>, playing: bool, dx: f32) {
     let cy = row.center().y;
     // size + 16 (`icon_button` 自身の halo) で tap target が正確にこれになる。
     const TAP: f32 = 44.0;
@@ -1854,7 +1856,7 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     }
     let Some(t) = track else { return };
     let art_side = row.height().clamp(32.0, 44.0);
-    let art = Rect::from_center_size(pos2(row.left() + art_side / 2.0, cy), Vec2::splat(art_side));
+    let art = Rect::from_center_size(pos2(row.left() + art_side / 2.0 + dx, cy), Vec2::splat(art_side));
     paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
     let x = art.right() + 10.0;
     let w = (cluster_left - 12.0 - x).max(10.0);
@@ -2096,10 +2098,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     let [pad_x, pad_top] = chrome.bar_pad.unwrap_or([16.0, 6.0]);
     let row = Rect::from_min_max(pos2(full.left() + pad_x, full.top() + pad_top), pos2(full.right() - pad_x, full.bottom()));
+    // 狭い bar での横 swipe による曲移動の追従量。Now Playing が開いている間は
+    // bar 自体が sheet の下にあるため扱わない。縦方向の swipe は上の
+    // `bar_swipe::swipe` が従来どおり処理する (軸の確定で互いに譲り合う)。
+    let track_dx = if sidebar_narrow(ui.ctx()) && !app.np_open && track.is_some() {
+        super::bar_swipe::track_swipe(app, ui.ctx(), full)
+    } else {
+        0.0
+    };
     // 全体の transport には狭すぎる (iPhone の幅で報告された): 曲だけ、
     // 再生 / 一時停止と次へ。残りは再生中画面で tap するか上へ swipe する距離にある。
     if sidebar_narrow(ui.ctx()) {
-        return narrow_player_row(app, ui, row, track, playing);
+        return narrow_player_row(app, ui, row, track, playing, track_dx);
     }
     let cy = row.center().y;
     let time_under = chrome.time_at == crate::preset::TimeAt::UnderTransport;

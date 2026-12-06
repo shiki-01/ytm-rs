@@ -81,6 +81,173 @@ pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, u
     }
 }
 
+/// 横 swipe で曲移動を確定する移動量。単位は point。
+const TRACK_DISTANCE: f32 = 72.0;
+/// 横か縦かの軸を確定するまでの移動量。これ未満ではどちらの drag でもない。
+const TRACK_LOCK: f32 = 12.0;
+/// 横方向が縦方向の何倍で横 drag とするか。縦が優勢な drag は従来の
+/// 上下 swipe (`swipe`) のものであり、こちらでは扱わない。
+const TRACK_STEEP: f32 = 1.5;
+/// 滑り出しと滑り込みの時間。単位は秒。
+const TRACK_OUT_SECS: f64 = 0.12;
+const TRACK_IN_SECS: f64 = 0.18;
+
+/// ミニプレイヤーでの横 drag の追従状態。Now Playing / 歌詞ドロワーと同じ
+/// DragFollow の方式: 原点と目標を持ち、追従量は frame ごとに更新され、
+/// 解放時は結果に応じて破棄 (確定) か減衰 (元の位置へ戻る) する。
+#[derive(Clone, Copy, Default)]
+struct TrackDrag {
+    /// bar に touch down した位置。
+    start: Option<Pos2>,
+    /// 軸の確定: `Some(true)` = 横 drag、`Some(false)` = 縦方向に譲った。
+    locked: Option<bool>,
+    /// bar 上の何かが drag を取り込んだ (seek line、knob)。
+    taken: bool,
+    /// 現在の追従量 (px、符号付き)。
+    follow: f32,
+    /// 解放後の減衰速度 (px/秒)。解放時点の `follow` から決まる。
+    decay: f32,
+}
+
+/// 曲が切り替わる際の slide: 滑り出しの途中で曲を切り替え、新しい内容が
+/// 反対側から滑り込む。
+#[derive(Clone, Copy)]
+struct TrackAnim {
+    /// 内容が滑り出る方向 (-1.0 = 左へ = 次の曲、1.0 = 右へ = 前の曲)。
+    dir: f32,
+    /// 開始時刻。
+    t0: f64,
+    /// 滑り出しの開始位置 (解放時点の追従量)。
+    from: f32,
+    /// 曲の切り替え済みかどうか。
+    fired: bool,
+}
+
+fn track_anim_offset(a: &TrackAnim, now: f64, width: f32) -> f32 {
+    let t = now - a.t0;
+    if t < TRACK_OUT_SECS {
+        let k = (t / TRACK_OUT_SECS) as f32;
+        a.from + (a.dir * width - a.from) * k * k
+    } else {
+        let k = (((t - TRACK_OUT_SECS) / TRACK_IN_SECS) as f32).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - k).powi(3);
+        -a.dir * width * (1.0 - e)
+    }
+}
+
+/// ミニプレイヤー (狭い bar) での横 swipe による曲移動。戻り値は、この frame で
+/// bar の内容 (ジャケットと曲名) に適用する横方向の追従量。縦方向が優勢な
+/// drag には一切関与しない。しきい値を超えて離すと曲が切り替わり、内容は
+/// 移動方向へ滑り出て新しい内容が反対側から入る。未満なら元の位置へ戻る。
+pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect) -> f32 {
+    let drag_id = egui::Id::unique("track-swipe");
+    let anim_id = egui::Id::unique("track-swipe-anim");
+    let (events, now, dt) = ctx.input(|i| (i.events.clone(), i.time, i.unstable_dt.min(0.1)));
+    let mut drag: TrackDrag = ctx.data(|d| d.get_temp(drag_id)).unwrap_or_default();
+    let mut anim: Option<TrackAnim> = ctx.data(|d| d.get_temp(anim_id));
+    let taken_now = ctx.dragged_id().is_some();
+    if drag.start.is_some() && taken_now {
+        drag.taken = true;
+    }
+    for e in &events {
+        let Event::Touch { phase, pos, .. } = e else { continue };
+        match phase {
+            TouchPhase::Start => {
+                if area.contains(*pos) {
+                    // slide の最中に触れたら、その位置から drag を引き継ぐ。
+                    if let Some(a) = anim.take() {
+                        drag.follow = track_anim_offset(&a, now, area.width());
+                    } else if drag.start.is_none() {
+                        drag.follow = 0.0;
+                    }
+                    drag.start = Some(*pos);
+                    drag.locked = None;
+                    drag.taken = taken_now;
+                    drag.decay = 0.0;
+                }
+            }
+            TouchPhase::Move => {
+                if let Some(from) = drag.start
+                    && !drag.taken
+                {
+                    let d = *pos - from;
+                    if drag.locked.is_none() && d.length() > TRACK_LOCK {
+                        drag.locked = Some(d.x.abs() >= TRACK_STEEP * d.y.abs());
+                    }
+                    if drag.locked == Some(true) {
+                        drag.follow = d.x.clamp(-area.width(), area.width());
+                    }
+                }
+            }
+            TouchPhase::End => {
+                if drag.start.take().is_some() {
+                    if drag.locked == Some(true) && !drag.taken && drag.follow.abs() >= TRACK_DISTANCE {
+                        anim = Some(TrackAnim { dir: drag.follow.signum(), t0: now, from: drag.follow, fired: false });
+                    } else if drag.follow != 0.0 {
+                        // 元の位置へ戻る: 追従量を 0.22 秒で減衰させる。
+                        drag.decay = drag.follow.abs() / 0.22;
+                    }
+                    drag.locked = None;
+                }
+            }
+            TouchPhase::Cancel => {
+                if drag.start.take().is_some() {
+                    if drag.follow != 0.0 {
+                        drag.decay = drag.follow.abs() / 0.22;
+                    }
+                    drag.locked = None;
+                }
+            }
+        }
+    }
+    // 追従量の更新: drag 中は指に即時に追いつき (Move で更新済み)、解放後は
+    // 減衰速度で 0 へ戻る。
+    if drag.start.is_none() && anim.is_none() && drag.follow != 0.0 {
+        let step = drag.decay * dt;
+        drag.follow = if drag.follow.abs() <= step { 0.0 } else { drag.follow - drag.follow.signum() * step };
+        if drag.follow != 0.0 {
+            ctx.request_repaint();
+        }
+    }
+    // 滑り出しの終わりで曲を切り替える (1回だけ)。
+    if let Some(a) = &mut anim
+        && !a.fired
+        && now - a.t0 >= TRACK_OUT_SECS
+    {
+        a.fired = true;
+        if a.dir < 0.0 {
+            app.next();
+        } else {
+            app.prev();
+        }
+    }
+    let mut finish = false;
+    let offset = match &anim {
+        Some(a) => {
+            if now - a.t0 >= TRACK_OUT_SECS + TRACK_IN_SECS {
+                finish = true;
+                0.0
+            } else {
+                ctx.request_repaint();
+                track_anim_offset(a, now, area.width())
+            }
+        }
+        None => drag.follow,
+    };
+    if finish {
+        anim = None;
+        drag.follow = 0.0;
+    }
+    ctx.data_mut(|d| {
+        d.insert_temp(drag_id, drag);
+        match anim {
+            Some(a) => d.insert_temp(anim_id, a),
+            None => d.remove::<TrackAnim>(anim_id),
+        }
+    });
+    offset
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
