@@ -78,6 +78,20 @@ pub struct RoomState {
     /// Position in ms at `ts`.
     pub pos: u64,
     pub playing: bool,
+    /// The album or playlist the host's queue was started from, when it was one.
+    /// The playlist itself is shared this way, not just the songs around the
+    /// current one: guests take it as their own queue source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::model::Target>,
+    /// The host's queue is still being filled from `source`, so more of its
+    /// songs are still to come (in later states, as the window moves).
+    #[serde(default)]
+    pub filling: bool,
+    /// Where the current song sits in the host's whole shared queue: `index`
+    /// counts only the window in `queue`, this counts every determined song
+    /// (the source's and the ones listeners added, not the generated ones).
+    #[serde(default)]
+    pub at: usize,
 }
 
 /// Where playback is, without the queue (the host's periodic heartbeat).
@@ -271,6 +285,11 @@ impl RoomState {
             return None;
         }
         self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
+        // Only a collection is a queue source a guest may take over; anything
+        // else a host sent (a song, an artist) is dropped, not trusted.
+        if !matches!(self.source, None | Some(crate::model::Target::Album(_) | crate::model::Target::Playlist(_))) {
+            self.source = None;
+        }
         Some(self)
     }
 }
@@ -564,6 +583,17 @@ mod tests {
         let req = |track| In::Req { from: "a".into(), name: "Sam".into(), cmd: Cmd::Add { track } };
         assert!(req(song("../../x", ok)).checked().is_none());
         assert!(req(song("dQw4w9WgXcQ", ok)).checked().is_some());
+    }
+
+    #[test]
+    fn a_states_source_is_only_a_collection() {
+        let base = RoomState { vid: "dQw4w9WgXcQ".into(), ..Default::default() };
+        let with = |source| RoomState { source, ..base.clone() }.checked().map(|s| s.source);
+        assert_eq!(with(Some(crate::model::Target::Playlist("PLx".into()))), Some(Some(crate::model::Target::Playlist("PLx".into()))));
+        assert_eq!(with(Some(crate::model::Target::Album("MPREx".into()))), Some(Some(crate::model::Target::Album("MPREx".into()))));
+        assert_eq!(with(Some(crate::model::Target::Song(Track::default()))), Some(None));
+        assert_eq!(with(Some(crate::model::Target::Artist("UCx".into()))), Some(None));
+        assert_eq!(with(None), Some(None));
     }
 
     #[test]

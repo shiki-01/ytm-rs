@@ -20,7 +20,8 @@ use crate::theme::{self, icon};
 const MAX_DRIFT: Duration = Duration::from_millis(350);
 /// host は再生中にこの間隔で位置を再送する。drift が補正されるためである。
 const TICK_EVERY: Duration = Duration::from_secs(15);
-/// guest へ送る現在の曲の前後の曲 (liked-songs の queue は非常に大きい)。
+/// guest へ送る、確定した曲のうち現在の曲の前後の数 (liked-songs の queue は
+/// 非常に大きいため、確定した曲すべてではなく範囲で送る)。
 const BEFORE: usize = 20;
 const AFTER: usize = 100;
 /// 1人の guest が queue に同時に待機させられる曲数。
@@ -67,8 +68,9 @@ pub struct Session {
     /// 最後に送信した state の fingerprint と、その時点の playback の位置。
     sent_sig: u64,
     sent: Option<(Tick, Instant)>,
-    /// 送信した最初の曲の、自側 queue 内の index (guest の index はこれを基準とする)。
-    sent_from: usize,
+    /// 送信した各曲の、自側 queue 内の index (guest の index はこれを基準とする)。
+    /// 送るのは確定した曲だけなので、連続した範囲にはならない。
+    sent_map: Vec<usize>,
 
     // guest 側
     /// host の最新の位置。
@@ -340,36 +342,67 @@ fn on_event(app: &mut App, e: Event) {
 
 // ------------------------------------------------------------------------ host 側
 
-/// room が見る queue の部分、再生中の曲の位置、送信される内容の signature。
-/// 毎 frame 実行されるため、state 自体は signature が変わった場合にのみ構築される
-/// (`host_state`)。
-fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
+/// room へ送る queue の部分 (host の queue 内の index の並び)、確定した queue
+/// 全体における再生中の曲の位置、再生中の曲の位置、送信される内容の signature。
+/// 送られるのは確定した曲だけである: 開始元の曲とユーザーが加えた曲で、
+/// アプリが自動で生成した曲 (autoplay の radio、Smart shuffle) は含まない。
+/// ただし再生中の曲自身は、生成されたものであっても guest が追従できるよう
+/// 常に含む。毎 frame 実行されるため、state 自体は signature が変わった場合
+/// にのみ構築される (`host_state`)。
+fn host_tick(app: &App) -> (Vec<usize>, usize, Tick, u64) {
     let index = app.queue.index.unwrap_or(0);
-    let from = index.saturating_sub(BEFORE);
-    let to = (index + AFTER).min(app.queue.tracks.len()).max(from);
+    let all: Vec<usize> = app
+        .queue
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| *i == index || !app.queue.is_generated(&t.id))
+        .map(|(i, _)| i)
+        .collect();
+    let at = all.iter().position(|&i| i == index).unwrap_or(0);
+    let from = at.saturating_sub(BEFORE);
+    let to = (at + AFTER).min(all.len()).max(from);
+    let sent: Vec<usize> = all.get(from..to).unwrap_or_default().to_vec();
     let vid = app.current().map(|t| t.id.clone()).unwrap_or_default();
     let (pos, playing) = match app.resume_at {
         Some(at) => (at, false),
         None => (app.audio.status.position(), app.playing()),
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for t in app.queue.tracks.get(from..to).unwrap_or_default() {
-        t.id.hash(&mut h);
+    for &i in &sent {
+        app.queue.tracks[i].id.hash(&mut h);
     }
-    (index - from).hash(&mut h);
+    (at - from).hash(&mut h);
     vid.hash(&mut h);
     playing.hash(&mut h);
     app.generation.hash(&mut h);
-    (from..to, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
+    // 開始元 (playlist) や、その読み込みが続いているかどうかが変わっても送り直す。
+    match &app.queue_source {
+        Some(Target::Album(id) | Target::Playlist(id)) => id.hash(&mut h),
+        _ => {}
+    }
+    app.queue.fill.is_some().hash(&mut h);
+    (sent, at, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
 }
 
-fn host_state(app: &App, range: std::ops::Range<usize>, tick: &Tick) -> RoomState {
-    let index = app.queue.index.unwrap_or(0) - range.start;
-    let queue = app.queue.tracks.get(range).map(<[_]>::to_vec).unwrap_or_default();
+fn host_state(app: &App, sent: &[usize], at: usize, tick: &Tick) -> RoomState {
+    let index = app.queue.index.unwrap_or(0);
+    let queue: Vec<crate::model::Track> = sent.iter().map(|&i| app.queue.tracks[i].clone()).collect();
     let ids: std::collections::HashSet<&str> = queue.iter().map(|t| t.id.as_str()).collect();
     let pick = |m: &HashMap<String, String>| m.iter().filter(|(id, _)| ids.contains(id.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     let (by, owner) = (pick(&app.jam.by), pick(&app.jam.owner));
-    RoomState { queue, index, by, owner, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing }
+    // 開始元の album / playlist 自体も共有する: guest はそれを自側の開始元とし、
+    // その中の位置 (`at`) と合わせて再生 queue を再現できる。
+    let source = match &app.queue_source {
+        Some(t @ (Target::Album(_) | Target::Playlist(_))) => Some(t.clone()),
+        _ => None,
+    };
+    let filling = match (&source, &app.queue.fill) {
+        (Some(Target::Album(id) | Target::Playlist(id)), Some(fill)) => &fill.id == id,
+        _ => false,
+    };
+    let index = sent.iter().position(|&i| i == index).unwrap_or(0);
+    RoomState { queue, index, by, owner, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, source, filling, at }
 }
 
 fn host_send(app: &mut App) {
@@ -377,12 +410,12 @@ fn host_send(app: &mut App) {
     if app.buffering {
         return;
     }
-    let (range, tick, sig) = host_tick(app);
+    let (sent, at, tick, sig) = host_tick(app);
     let now = Instant::now();
     if app.jam.conn.is_none() {
         return;
     }
-    let state = (sig != app.jam.sent_sig).then(|| host_state(app, range, &tick));
+    let state = (sig != app.jam.sent_sig).then(|| host_state(app, &sent, at, &tick));
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
     if let Some(state) = state {
@@ -396,7 +429,7 @@ fn host_send(app: &mut App) {
         );
         conn.send_state(&state);
         s.sent_sig = sig;
-        s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
+        s.sent_map = sent;
         s.sent = Some((tick, now));
         return;
     }
@@ -478,7 +511,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Prev => app.prev(),
         Cmd::Seek { pos } => app.apply(Action::Seek(pos as f32 / 1000.0)),
         Cmd::Jump { index } => {
-            if let Some(i) = jump_target(app.jam.sent_from, index, app.queue.tracks.len()) {
+            if let Some(i) = jump_target(&app.jam.sent_map, index, app.queue.tracks.len()) {
                 app.queue.index = Some(i);
                 app.queue.drop_explicit();
                 app.play_current();
@@ -625,11 +658,12 @@ pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
     });
 }
 
-/// guest の jump が host の queue のどこへ行くか。`index` は guest へ送信した最初の曲から数える
-/// (`sent_from`)。queue の末尾を超える場合は None。追加できないほど大きい index も含む。guest の app が
-/// 任意に送る可能性があるためである。
-fn jump_target(sent_from: usize, index: usize, len: usize) -> Option<usize> {
-    sent_from.checked_add(index).filter(|&i| i < len)
+/// guest の jump が host の queue のどこへ行くか。`index` は guest へ送信した
+/// queue の中の位置で、`sent_map` が自側 queue の index への対応である。対応が
+/// ない場合や queue の末尾を超える場合は None。guest の app が任意に送る可能性
+/// があるためである。
+fn jump_target(sent_map: &[usize], index: usize, len: usize) -> Option<usize> {
+    sent_map.get(index).copied().filter(|&i| i < len)
 }
 
 /// Host: guest ができること (playback の操作、曲の追加)。
@@ -647,7 +681,10 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     let tick = Tick { vid: state.vid.clone(), pos: state.pos, playing: state.playing };
     app.jam.by = state.by;
     app.jam.owner = state.owner;
-    app.queue_source = None;
+    // host の開始元 (album / playlist) を自側の開始元にする: 共有されるのは
+    // 現在の曲の前後だけではなく、その playlist 自体である。続きの曲は
+    // host からの次の state で届くため、自側では補充しない (`fill` は持たない)。
+    app.queue_source = state.source.clone();
     app.queue.fill = None;
     // host の queue。host の順序のまま。
     app.queue.clear_shuffle();
@@ -1029,9 +1066,13 @@ mod order_tests {
 mod jump_tests {
     #[test]
     fn a_jump_lands_in_the_queue_or_nowhere() {
-        assert_eq!(super::jump_target(3, 2, 10), Some(5));
-        assert_eq!(super::jump_target(3, 7, 10), None);
-        assert_eq!(super::jump_target(3, usize::MAX, 10), None);
+        // 送ったのは確定した曲だけ: guest の位置は対応表で自側の位置になる。
+        let map = [3, 4, 7];
+        assert_eq!(super::jump_target(&map, 0, 10), Some(3));
+        assert_eq!(super::jump_target(&map, 2, 10), Some(7));
+        assert_eq!(super::jump_target(&map, 3, 10), None);
+        assert_eq!(super::jump_target(&map, 2, 7), None);
+        assert_eq!(super::jump_target(&map, usize::MAX, 10), None);
     }
 }
 
