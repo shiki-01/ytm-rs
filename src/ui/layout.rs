@@ -878,15 +878,20 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         let sink = ui.interact(sheet, ui.scope_id().with("drawer-sink"), Sense::click_and_drag());
         // ベース側の追加暗転。ドロワー面より暗くする。
         ui.painter().rect_filled(sheet, 0.0, theme::with_alpha(Color32::BLACK, 0.40 * e));
-        // 上部: ドロワー専用のミニプレイヤーバー。
-        let bar = Rect::from_min_max(pos2(sheet.left(), top), pos2(sheet.right(), top + 86.0));
-        ui.painter().rect_filled(bar, 0.0, super::shell::base_color(app));
+        // 上部: ドロワー専用のミニプレイヤーバー。展開し切った状態では
+        // シートの上端が画面の上端に一致するため、そのままだとミニプレイヤーが
+        // Dynamic Island の領域に入り込む。下端の余白 (tab bar 側) と同じ
+        // 考え方で、上端にも safe area と同量の余白を確保し、ミニプレイヤーを
+        // その分だけ下げる。余白の帯もバーの背景として一緒に塗る。
+        let top_pad = super::safe_area::insets(ctx).top;
+        let bar = Rect::from_min_max(pos2(sheet.left(), top + top_pad), pos2(sheet.right(), top + top_pad + 86.0));
+        ui.painter().rect_filled(Rect::from_min_max(pos2(sheet.left(), top), pos2(sheet.right(), top + top_pad + 86.0)), 0.0, super::shell::base_color(app));
         if let Some(track) = &track {
             drawer_mini_player(app, ui, bar, track);
         }
-        // ドロワー本体。ミニプレイヤーバーの下端 (top + 86) に隙間なく接する
+        // ドロワー本体。ミニプレイヤーバーの下端に隙間なく接する
         // (以前は 1px 空いており、背面が細い横線として見えていた)。
-        let drawer = Rect::from_min_max(pos2(sheet.left(), top + 86.0), pos2(sheet.right(), sheet.bottom() + slide));
+        let drawer = Rect::from_min_max(pos2(sheet.left(), top + top_pad + 86.0), pos2(sheet.right(), sheet.bottom() + slide));
         let corners = egui::CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 };
         // 不透明な土台 (角丸の形状はここで決まる)。
         ui.painter().rect_filled(drawer, corners, bg);
