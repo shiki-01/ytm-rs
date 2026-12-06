@@ -78,13 +78,27 @@ void main() {
   vec2 w = clamp(uv, 0.0, 1.0);
   if (u_intensity != 0.0) {
     float t = u_time * 0.05;
-    float centerWeight = 1.0 - smoothstep(0.0, 0.7, length(uv - 0.5));
-    float n1 = snoise(uv * 0.35 + vec2(t, t * 0.7));
-    float n2 = snoise(uv * 0.35 + vec2(-t * 0.8, t * 0.5) + vec2(50.0, 50.0));
-    float n3 = snoise(uv * 0.9 + vec2(t * 1.2, -t) + vec2(100.0, 0.0));
-    float n4 = snoise(uv * 0.9 + vec2(-t, t * 1.1) + vec2(0.0, 100.0));
+    // The warp field used to be built in raw UV space, where one step across
+    // is the rect's whole width and one step up is its whole height: on a
+    // portrait rect the field's features stand tall in pixels and the
+    // displacement gradient bites ~aspect× harder sideways, so pictured
+    // content reads squeezed horizontally (a square cover has no true shape
+    // to lose; a video frame does). Build the field in an aspect-corrected
+    // space — x measured in units of the rect's height — and bring the
+    // displacement back by the same factor. `u_resolution` is this draw's
+    // own rect in pixels, so the correction follows the rect, not the window.
+    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+    vec2 cuv = (uv - 0.5) * vec2(aspect, 1.0);
+    // Centre falloff over the corrected radius, normalised so a square rect
+    // keeps the old 0.7 reach (corner distance 0.5·√2 ≈ 0.7071).
+    float corner = 0.5 * sqrt(aspect * aspect + 1.0);
+    float centerWeight = 1.0 - smoothstep(0.0, 0.7, length(cuv) / corner * 0.7071);
+    float n1 = snoise(cuv * 0.35 + vec2(t, t * 0.7));
+    float n2 = snoise(cuv * 0.35 + vec2(-t * 0.8, t * 0.5) + vec2(50.0, 50.0));
+    float n3 = snoise(cuv * 0.9 + vec2(t * 1.2, -t) + vec2(100.0, 0.0));
+    float n4 = snoise(cuv * 0.9 + vec2(-t, t * 1.1) + vec2(0.0, 100.0));
     vec2 warp = vec2(n1 * 0.65 + n3 * 0.35, n2 * 0.65 + n4 * 0.35) * centerWeight;
-    w = clamp(uv + warp * u_intensity, 0.0, 1.0);
+    w = clamp(uv + vec2(warp.x / aspect, warp.y) * u_intensity, 0.0, 1.0);
   }
 
   vec3 color = mix(TEX(u_b, w).rgb, TEX(u_a, w).rgb, u_blend);
@@ -189,13 +203,19 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
   var w = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
   if (u.intensity != 0.0) {
     let t = u.time * 0.05;
-    let centerWeight = 1.0 - smoothstep(0.0, 0.7, length(uv - 0.5));
-    let n1 = snoise(uv * 0.35 + vec2<f32>(t, t * 0.7));
-    let n2 = snoise(uv * 0.35 + vec2<f32>(-t * 0.8, t * 0.5) + vec2<f32>(50.0, 50.0));
-    let n3 = snoise(uv * 0.9 + vec2<f32>(t * 1.2, -t) + vec2<f32>(100.0, 0.0));
-    let n4 = snoise(uv * 0.9 + vec2<f32>(-t, t * 1.1) + vec2<f32>(0.0, 100.0));
+    // Same aspect correction as the GLSL twin: the warp field is built in a
+    // space whose x is measured in units of the rect's height, so its
+    // features and its displacement stay isotropic in pixels on any rect.
+    let aspect = u.resolution.x / max(u.resolution.y, 1.0);
+    let cuv = (uv - 0.5) * vec2<f32>(aspect, 1.0);
+    let corner = 0.5 * sqrt(aspect * aspect + 1.0);
+    let centerWeight = 1.0 - smoothstep(0.0, 0.7, length(cuv) / corner * 0.7071);
+    let n1 = snoise(cuv * 0.35 + vec2<f32>(t, t * 0.7));
+    let n2 = snoise(cuv * 0.35 + vec2<f32>(-t * 0.8, t * 0.5) + vec2<f32>(50.0, 50.0));
+    let n3 = snoise(cuv * 0.9 + vec2<f32>(t * 1.2, -t) + vec2<f32>(100.0, 0.0));
+    let n4 = snoise(cuv * 0.9 + vec2<f32>(-t, t * 1.1) + vec2<f32>(0.0, 100.0));
     let warp = vec2<f32>(n1 * 0.65 + n3 * 0.35, n2 * 0.65 + n4 * 0.35) * centerWeight;
-    w = clamp(uv + warp * u.intensity, vec2<f32>(0.0), vec2<f32>(1.0));
+    w = clamp(uv + vec2<f32>(warp.x / aspect, warp.y) * u.intensity, vec2<f32>(0.0), vec2<f32>(1.0));
   }
 
   var color = mix(textureSample(tex_b, samp, w).rgb, textureSample(tex_a, samp, w).rgb, u.blend);

@@ -2585,6 +2585,19 @@ fn overwrite(tex: &mut egui::TextureHandle, image: egui::ColorImage) {
 /// video の色。最新の frame の色へ easing され、Now playing 全体に及ぶ。
 fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
     let dim_bright = app.dim_bright;
+    // glow の格子は frame を 32×18 の block 平均にしたもので、色の配置は
+    // frame の形そのままである。その縦横比は現在 frame のテクスチャから
+    // 取る (無ければ格子自体の比で代用する)。
+    let frame_aspect = app.video_frame.as_ref().map_or_else(
+        || {
+            let [w, h] = crate::video::GLOW_SIZE;
+            w as f32 / h as f32
+        },
+        |t| {
+            let [w, h] = t.size();
+            w as f32 / (h as f32).max(1.0)
+        },
+    );
     let Some(Glow { current, target, tex }) = &mut app.glow else { return };
     let k = (ui.input(|i| i.stable_dt) * 2.5).clamp(0.0, 1.0);
     for (c, t) in current.iter_mut().zip(target.iter()) {
@@ -2597,7 +2610,18 @@ fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
     overwrite(tex, egui::ColorImage { size: [w, h], source_size: vec2(w as f32, h as f32), pixels });
     // view より大きくし、その粗い端が見えないようにする。
     let full = rect.expand2(rect.size() * 0.08);
-    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    // 格子を全面へそのまま貼ると色配置が rect の形に引き伸ばされ、縦長
+    // 画面では映像が横に圧縮されて見える。rect の縦横比に合う中央部分
+    // だけを切り取って貼る (cover-fit)。背景 art 側で `art::from_frame`
+    // が行う切り出しと同じ考え方。
+    let rect_aspect = full.width() / full.height().max(1.0);
+    let uv = if frame_aspect > rect_aspect {
+        let f = rect_aspect / frame_aspect;
+        Rect::from_min_max(pos2((1.0 - f) / 2.0, 0.0), pos2((1.0 + f) / 2.0, 1.0))
+    } else {
+        let f = frame_aspect / rect_aspect;
+        Rect::from_min_max(pos2(0.0, (1.0 - f) / 2.0), pos2(1.0, (1.0 + f) / 2.0))
+    };
     let painter = ui.painter_at(clip);
     // 150/255 で、quarter の shade の下に描画する。明るい picture ではさらに暗くする。
     const LEVEL: f32 = 150.0 / 255.0 * 0.75;
