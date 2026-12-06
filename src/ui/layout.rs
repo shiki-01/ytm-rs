@@ -409,10 +409,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, sheet: Rect) {
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, extras_row, content) = np_rects(ui.ctx(), area, app.fullscreen);
-    // 毎 frame 決定する。video の場合も同様で、resize 前のものが残ることはない。
-    let wide = content_wide(ui.ctx(), content);
-    let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
-    let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
+    // 動画モードでも曲モードと同じレイアウトを通すため、歌詞の有無も曲モードと
+    // 同じ判定にする (以前の動画 + 歌詞の分割表示は廃止)。
+    let no_lyrics = app.no_lyrics();
     // 一部の themes では full screen の header は pointer が動くまで退場する。即座に戻り、keyboard でも戻る。
     let hide = look.now_playing.header_autohide && app.fullscreen;
     let moved_id = egui::Id::unique("np-pointer-moved");
@@ -433,7 +432,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, sheet: Rect) {
     if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
         fullscreen_progress(app, ui, ui.ctx().viewport_rect(), look.now_playing.fullscreen_progress_px);
     }
-    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now, sheet);
+    np_content(app, ui, content, &track, video.as_ref(), no_lyrics, now, sheet);
     // 曲の music video が見つかった (または再生中の) 時点で、その曲にも switch が付く。曲であって
     // music videos ではなく、videos が off の場合: 曲に switch はなく、その曲の music video も
     // 検索されない。music video は自前のものを保持する: その曲から video へ戻る唯一の手段であるため。
@@ -1058,30 +1057,21 @@ fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect) {
     }
 }
 
-/// header の下にあるもの: video、または cover とその横の panel。
+/// header の下にあるもの: cover (動画モードではその領域に video) とその横の panel。
 #[allow(clippy::too_many_arguments)]
-fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64, sheet: Rect) {
+fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, no_lyrics: bool, now: f64, sheet: Rect) {
     use crate::preset::{Layout, Side};
     let look = app.look();
     let cs = &look.cover;
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
+    // 動画モードでも曲モードのレイアウトを通す: ジャケットの 1:1 領域への描画は
+    // `cover_column` が動画へ差し替える。panel に隠れて `cover_column` が呼ばれない
+    // frame でも decoder を進めるため、ここで一度フレームを取得しておく。
     if let Some(video) = video {
-        // video の横に lyrics。video が view の残りを保持する。
-        if video_lyrics && app.np_tab == NpTab::Lyrics {
-            let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
-            let split = content.left() + content.width() * share;
-            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
-            let r = Rect::from_min_max(pos2(split, content.top()), content.max);
-            let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            rui.set_clip_rect(r.intersect(ui.clip_rect()));
-            lyrics_panel(app, &mut rui, r, now, false, false);
-        } else {
-            video_stage(app, ui, content, video);
-        }
-        return;
+        video_frame(app, ui.ctx(), video);
     }
-    if app.video.take().is_some() {
+    if video.is_none() && app.video.take().is_some() {
         app.video_frame = None;
         app.glow = None;
         app.restore_art();
@@ -1143,7 +1133,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, video);
         }
         if art_vis < 0.999 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
@@ -1161,7 +1151,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if art_vis > 0.001 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, video);
         } else {
             // lyrics の背後に隠れている: それらが off になった時のために loaded にしておく。
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
@@ -1177,7 +1167,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_alone.min.lerp(col_panel.min, glide), col_alone.max.lerp(col_panel.max, glide));
         let side_now = egui::lerp(side_alone..=side_panel, glide);
         let px = (side_alone.max(side_panel) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)));
+        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)), video);
         // card は cover とともに動く: 単独の間は corner に (それにより card の
         // 余地が生まれる)、stacked になったらその横に。移動ではなく両者の間で fade させる。そうしないと
         // 入ってくる panel と交差してしまう。
@@ -1200,7 +1190,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_art.min.lerp(col_panel.min, glide), col_art.max.lerp(col_panel.max, glide));
         // glide 全体で1つの image size。両端のうち大きい方。
         let px = (art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w)) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, None);
+        cover_column(app, ui, col, track, no_lyrics, now, px, None, video);
         card_at = col;
         if cover_side == Side::Right {
             Rect::from_min_max(content.min, pos2(col_panel.left() - 28.0, content.bottom()))
@@ -1692,9 +1682,9 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
 
 /// `col` 内に配置された artwork と、その下の title と artists。`px`: image を取得する
 /// size (column の animation 中は固定)。`stacked`: stacked portrait layout 用の
-/// `(side, glide)`。
+/// `(side, glide)`。`video`: 動画モードの間は、artwork の 1:1 領域に動画を描く。
 #[allow(clippy::too_many_arguments)]
-fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>) {
+fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>, video: Option<&crate::model::Track>) {
     use crate::preset::Shape;
     let look = app.look();
     let cs = &look.cover;
@@ -1783,7 +1773,28 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
     let brightness = fs.brightness.unwrap_or(cs.brightness);
     let tint = Color32::from_gray((brightness.clamp(0.1, 1.0) * 255.0) as u8);
-    if round {
+    // 動画モード: ジャケットの 1:1 領域はそのまま確保し、その中央に動画を
+    // 縦横比維持で配置する (レターボックス)。領域の余りは黒で埋め、静止画 cover
+    // 側の描画 (disc / cover / animated cover) は行わない。
+    let video_picture = video.map(|vtrack| {
+        let frame = video_frame(app, ui.ctx(), vtrack);
+        let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
+        let scale = (art.width() / w.max(1.0)).min(art.height() / h.max(1.0));
+        let fit = vec2(w * scale, h * scale);
+        let picture = Rect::from_center_size(art.center(), fit);
+        let vradius = egui::CornerRadius::same(np.video_radius.unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8);
+        ui.painter().rect_filled(art, cr, Color32::BLACK);
+        match &frame {
+            Some(tex) => {
+                egui::Image::from_texture((tex.id(), fit)).corner_radius(vradius).paint_at(ui, picture);
+            }
+            None => video_placeholder(ui, picture, vtrack, vradius.nw as f32),
+        }
+        picture
+    });
+    if video_picture.is_some() {
+        // 動画を描画済み: 下の静止画 cover 側の分岐はどちらも通らない。
+    } else if round {
         if cs.shape == Shape::Record && (app.playing() || cs.spin_when_paused) {
             // 前 frame からの実時間: egui の平滑化された推定では、不均一な frames が step 状になる。
             let last_id = egui::Id::unique("record-last-frame");
@@ -1856,7 +1867,27 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let grown = if np.cover_play_hover != 1.0 && ui.rect_contains_pointer(Rect::from_center_size(art.center(), Vec2::splat(np.cover_play_px))) { np.cover_play_hover } else { 1.0 };
         widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
     }
-    if cover.clicked() && on_art { app.actions.push(Action::TogglePlay); }
+    if video.is_some() && cover.double_clicked() && on_art {
+        // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
+        app.actions.push(Action::TogglePlay);
+        app.set_video_fullscreen(ui.ctx(), true);
+    } else if cover.clicked() && on_art {
+        app.actions.push(Action::TogglePlay);
+    }
+    // 動画モード: pointer が動画の上にある間は、右上に picture in picture、右下に
+    // full screen の隅ボタンを出す (従来の動画専用ステージと同じ操作)。
+    if let Some(picture) = video_picture
+        && ui.rect_contains_pointer(picture)
+    {
+        let pip = pos2(picture.right() - 30.0, picture.top() + 30.0);
+        if corner_button(ui, pip, icon::PICTURE_IN_PICTURE, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), 1.0).clicked() {
+            app.actions.push(Action::Mini(true));
+        }
+        let full = pos2(picture.right() - 30.0, picture.bottom() - 30.0);
+        if corner_button(ui, full, icon::EXPAND, &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-screen"), key = "F"), 1.0).clicked() {
+            app.set_video_fullscreen(ui.ctx(), true);
+        }
+    }
     if player {
         cover_player(app, ui, track, art, hit, (cr, radius), round, on_art, now);
     }
@@ -2247,89 +2278,6 @@ fn video_glyph(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
     ui.painter().add(egui::Shape::convex_polygon(tri, color, egui::Stroke::NONE));
 }
 
-/// view 全体としての video。それが開いている場合はその横に Up next または Comments。
-fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
-    let frame = video_frame(app, ui.ctx(), track);
-    // Up next または Comments: video の横、または余地がない場合はその下。
-    let comments = app.np_tab == NpTab::Comments && app.show_comments;
-    let side = app.np_tab == NpTab::UpNext || comments;
-    let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
-    let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
-    let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
-    let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
-    let room_w = match app.look().now_playing.video_max_frac.filter(|_| app.fullscreen) {
-        Some(f) => stage.width() * f,
-        None => stage.width(),
-    };
-    let scale = (room_w / w.max(1.0)).min((stage.height() - 64.0).max(120.0) / h.max(1.0));
-    let fit = vec2(w * scale, h * scale);
-    // 残りの中央に置き、その下に title を置く (そのために 64 を確保): video の幅より背の高い
-    // window では上下に余地が残り、すべてが下に寄ることはない。
-    let top = stage.top() + ((stage.height() - 64.0 - fit.y) / 2.0).max(0.0);
-    let picture = Rect::from_center_size(pos2(stage.center().x, top + fit.y / 2.0), fit);
-    let look = app.look();
-    let radius = egui::CornerRadius::same(look.now_playing.video_radius.unwrap_or(look.cover.radius_pct.map_or(look.cover.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8);
-    match &frame {
-        Some(tex) => {
-            egui::Image::from_texture((tex.id(), fit)).corner_radius(radius).paint_at(ui, picture);
-        }
-        None => video_placeholder(ui, picture, track, radius.nw as f32),
-    }
-    let cover = named(ui.interact(picture, ui.scope_id().with(("video-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = theme::anim_bool(ui.ctx(), ("video-playback-hover", &track.id), cover.hovered(), 0.16);
-    if hover > 0.0 {
-        ui.painter().circle_filled(picture.center(), 38.0, theme::shade(0.58 * hover));
-        widgets::icon_at(ui, picture.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, 37.0, theme::with_alpha(Color32::WHITE, hover));
-    }
-    if cover.double_clicked() {
-        // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
-        app.actions.push(Action::TogglePlay);
-        app.set_video_fullscreen(ui.ctx(), true);
-    } else if cover.clicked() {
-        app.actions.push(Action::TogglePlay);
-    }
-    // pointer を合わせている間は video の右上に picture in picture、右下に
-    // full screen。
-    if ui.rect_contains_pointer(picture) || hover > 0.0 {
-        let over = if ui.rect_contains_pointer(picture) { 1.0 } else { hover };
-        let pip = pos2(picture.right() - 30.0, picture.top() + 30.0);
-        if corner_button(ui, pip, icon::PICTURE_IN_PICTURE, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), over).clicked() {
-            app.actions.push(Action::Mini(true));
-        }
-        let full = pos2(picture.right() - 30.0, picture.bottom() - 30.0);
-        if corner_button(ui, full, icon::EXPAND, &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-screen"), key = "F"), over).clicked() {
-            app.set_video_fullscreen(ui.ctx(), true);
-        }
-    }
-    let y = picture.bottom() + 12.0;
-    let np = &look.now_playing;
-    let (title_px, artist_px) = (np.title_px.min(22.0), np.artist_px.min(15.0));
-    let line = track.artist_line();
-    if np.shows_title(app.fullscreen) {
-        let x_of = |text: &str, font: egui::FontId, ui: &Ui| match np.title_align {
-            crate::preset::Align::Left => picture.left(),
-            crate::preset::Align::Center => picture.center().x - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x / 2.0,
-            crate::preset::Align::Right => picture.right() - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x,
-        };
-        let tx = x_of(&track.title, theme::bold(title_px), ui);
-        let ax = x_of(&line, theme::regular(artist_px), ui);
-        widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
-        widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
-    }
-    if look.now_playing.video_pill {
-        video_line_pill(app, ui, picture);
-    }
-    if side {
-        let r = if queue_w > 0.0 { Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
-        let mut q = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        q.set_clip_rect(r.intersect(ui.clip_rect()));
-        if comments {
-            super::comments::panel(app, &mut q);
-        } else {
-            super::shell::queue_list(app, &mut q, "np");
-        }
-    }
-}
 
 /// video の上の round button。`shown` の明るさで表示する (pointer が video の上にある)。
 fn corner_button(ui: &Ui, c: egui::Pos2, glyph: char, name: &str, shown: f32) -> egui::Response {
@@ -2578,56 +2526,6 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
         if let Some(big) = crate::model::ytimg_max(&t.url) {
             widgets::paint_when_ready(ui, &big, picture, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
         }
-    }
-}
-
-/// video の下部に重ねて歌われている line。小さな frosted pill 内に表示する。
-fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
-    let Some((id, set)) = app.lyrics.as_ref() else { return };
-    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-    // lyrics panel と同様: 聞こえるもの、listener の timing で。
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
-    let pill = |size: Vec2| {
-        let r = Rect::from_center_size(pos2(picture.center().x, picture.bottom() - 34.0), size + vec2(24.0, 12.0));
-        if let Some(look) = app.look().app.glass.resume {
-            crate::shader::frost(ui.painter(), r, crate::shader::Frost { look, radius: r.height() / 2.0, opacity: 1.0, fade: 0.0 });
-        }
-        ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
-        r.center() - size / 2.0
-    };
-    if let Some(line) = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.start + l.dur) {
-        let g = widgets::galley(ui, &line.text, theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
-        ui.painter().galley(pill(g.size()), g, Color32::WHITE);
-        return;
-    }
-    // 最後の line の後、lyrics panel がその下に持つのと同様に、Unison の credit。
-    let Some(c) = &lyrics.unison else { return };
-    if !lyrics.lines.iter().rev().find(|l| !l.instrumental).is_some_and(|l| t >= l.end()) {
-        return;
-    }
-    let parts = karaoke::unison_parts(c);
-    let (color, dim) = (theme::with_alpha(Color32::WHITE, 0.85), theme::with_alpha(Color32::WHITE, 0.55));
-    let parts: Vec<_> = parts.into_iter().map(|(text, url)| (widgets::galley(ui, &text, theme::regular(11.0), color, f32::INFINITY), url)).collect();
-    let mut at = pill(vec2(parts.iter().map(|(g, _)| g.size().x).sum(), parts[0].0.size().y));
-    for (n, (g, url)) in parts.into_iter().enumerate() {
-        let r = Rect::from_min_size(at, g.size());
-        at.x += g.size().x;
-        let mut tint = dim;
-        if let Some(url) = url {
-            let resp = ui.interact(r, ui.scope_id().with(("pill-unison", n)), Sense::click());
-            // link であることが告知される。lyrics panel のものと同様。
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
-            if resp.hovered() {
-                tint = color;
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
-            }
-            if resp.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
-        }
-        ui.painter().galley_with_override_text_color(r.min, g, tint);
     }
 }
 
