@@ -1858,8 +1858,13 @@ fn narrow_player_row(app: &mut App, ui: &mut Ui, row: Rect, track: Option<crate:
     paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
     let x = art.right() + 10.0;
     let w = (cluster_left - 12.0 - x).max(10.0);
-    widgets::title_at_elided(ui, pos2(x, cy - 9.0), &t.title, t.explicit, theme::semibold(14.0), theme::text(), w);
-    text_at(ui, pos2(x, cy + 8.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), w);
+    // タイトルとアーティストは2行をひとまとまりとして、バー (ジャケットや
+    // ボタンと同じ `cy`) の上下中央に置く。行間の 17 は従来の見た目を保つ。
+    let artist_font = theme::regular(12.0);
+    let artist_h = widgets::galley(ui, &t.artist_line(), artist_font.clone(), theme::text_dim(), w).size().y;
+    let title_top = cy - (17.0 + artist_h) / 2.0;
+    widgets::title_at_elided(ui, pos2(x, title_top), &t.title, t.explicit, theme::semibold(14.0), theme::text(), w);
+    text_at(ui, pos2(x, title_top + 17.0), &t.artist_line(), artist_font, theme::text_dim(), w);
     let song_area = Rect::from_min_max(art.left_top(), pos2(x + w, art.bottom()));
     let resp = ui.interact(song_area, ui.scope_id().with("np-song-narrow"), Sense::click());
     if resp.clicked() {
