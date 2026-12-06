@@ -166,15 +166,22 @@ pub fn soften(art: &mut Art, passes: u32) {
 }
 
 /// A video frame as background art: sampled small and blurred, cheap enough a few times a second.
+///
+/// The backdrop texture is square, so the frame is cover-fitted into it: scaled
+/// until it covers the square with its aspect kept (the short side decides the
+/// scale), and the overflow is cropped away at the centre. Squashing the whole
+/// frame into the square instead would squeeze it sideways.
 pub fn from_frame(frame: &egui::ColorImage) -> Option<Art> {
     let ([w, h], n) = (frame.size, SIZE as usize);
     if w == 0 || h == 0 {
         return None;
     }
+    let side = w.min(h);
+    let (x0, y0) = ((w - side) / 2, (h - side) / 2);
     let mut px = Vec::with_capacity(n * n);
     for y in 0..n {
         for x in 0..n {
-            let c = frame.pixels[(y * h / n) * w + x * w / n];
+            let c = frame.pixels[(y0 + y * side / n) * w + (x0 + x * side / n)];
             px.push([c.r() as f32, c.g() as f32, c.b() as f32]);
         }
     }
