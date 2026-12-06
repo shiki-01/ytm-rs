@@ -1535,6 +1535,16 @@ impl App {
         }
     }
 
+    /// 設定ボタンのトグル動作です。設定ページを開いている場合は
+    /// `leave_settings` で遷移元へ戻り、それ以外は設定ページを開きます。
+    fn toggle_settings(&mut self) {
+        if self.page == Page::Settings {
+            self.leave_settings();
+        } else {
+            self.go(Page::Settings);
+        }
+    }
+
     /// 設定ページを閉じ、遷移元へ戻る (header の閉じるボタンと Esc 用)。
     /// back stack がない場合は何もしない。
     fn leave_settings(&mut self) {

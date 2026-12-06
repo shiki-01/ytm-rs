@@ -851,7 +851,14 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     });
     let mut restart = false;
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+        // 設定はトグルです: 設定を開いているときに押すと閉じて遷移元へ戻ります
+        // (header の gear と同じ `toggle_settings`)。
+        let before = go_to.clone();
         nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.page == Page::Settings, &mut go_to);
+        if go_to == Some(Page::Settings) && before != go_to && app.page == Page::Settings {
+            app.toggle_settings();
+            go_to = None;
+        }
         if transferring {
             super::transfer::sidebar_card(app, ui, collapsed, a, icon_x);
         }
@@ -979,7 +986,8 @@ pub fn settings_button(app: &mut App, ui: &mut Ui) {
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     icon_at(ui, r.center(), icon::SETTINGS, 18.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
     if resp.clicked() {
-        app.actions.push(Action::Go(Page::Settings));
+        // トグルです: 設定を開いているときに押すと閉じて遷移元へ戻ります。
+        app.toggle_settings();
     }
 }
 
