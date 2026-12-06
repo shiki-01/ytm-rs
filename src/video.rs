@@ -31,7 +31,7 @@ use std::ptr::NonNull;
 #[cfg(not(target_os = "ios"))]
 use openh264::OpenH264API;
 #[cfg(target_os = "ios")]
-use objc2_core_foundation::{CFRetained, OSStatus};
+use objc2_core_foundation::CFRetained;
 #[cfg(target_os = "ios")]
 use objc2_core_media::{CMTime, CMVideoFormatDescription};
 #[cfg(target_os = "ios")]
@@ -744,7 +744,7 @@ impl VtBackend {
         // BGRA out: the hardware converts the colours itself, so what is left
         // here is swapping two channels on the way into a `ColorImage`.
         let bgra = CFNumber::new_i32(0x4247_5241);
-        let key: &CFType = kCVPixelBufferPixelFormatTypeKey.as_ref();
+        let key: &CFType = unsafe { kCVPixelBufferPixelFormatTypeKey.as_ref() };
         let value: &CFType = bgra.as_ref();
         let attributes = CFDictionary::<CFType, CFType>::from_slices(&[key], &[value]);
         let out = Arc::new(VtOut { frames: Mutex::new(VecDeque::new()) });
@@ -786,7 +786,7 @@ impl VtBackend {
     /// caller reads as a frame that never comes.
     fn sample(&self, sample: &[u8], pts: f64, dts: f64) -> Option<CFRetained<objc2_core_media::CMSampleBuffer>> {
         use objc2_core_media::{
-            CMBlockBuffer, CMBlockBufferFlags, CMSampleBuffer, CMSampleTimingInfo,
+            CMBlockBuffer, CMSampleBuffer, CMSampleTimingInfo,
         };
         let mut block: *mut CMBlockBuffer = std::ptr::null_mut();
         let status = unsafe {
@@ -798,7 +798,7 @@ impl VtBackend {
                 std::ptr::null(),
                 0,
                 sample.len(),
-                CMBlockBufferFlags::empty(),
+                0,
                 NonNull::new(&mut block).expect("the out pointer"),
             )
         };
@@ -893,7 +893,7 @@ impl Drop for VtBackend {
 unsafe extern "C-unwind" fn vt_output(
     ref_con: *mut c_void,
     _source_frame: *mut c_void,
-    status: OSStatus,
+    status: i32,
     _flags: VTDecodeInfoFlags,
     image: *mut CVImageBuffer,
     pts: CMTime,
@@ -923,7 +923,7 @@ fn bgra_frame(buffer: &CVPixelBuffer, pts: f64) -> Option<Frame> {
     if CVPixelBufferGetPixelFormatType(buffer) != 0x4247_5241 {
         return None;
     }
-    if CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) != 0 {
+    if unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) } != 0 {
         return None;
     }
     let (w, h) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer));
@@ -948,7 +948,7 @@ fn bgra_frame(buffer: &CVPixelBuffer, pts: f64) -> Option<Frame> {
             pixels,
         }
     });
-    CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly);
+    unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
     image.map(|image| Frame { pts, image })
 }
 
