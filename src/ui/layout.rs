@@ -2720,7 +2720,7 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         // picture に従う background。1秒に数回。
         if app.look().background.video_backdrop && ctx.input(|i| i.time) - app.video_art_at > 0.25 {
             app.video_art_at = ctx.input(|i| i.time);
-            if let (Some(bg), Some(mut art)) = (&app.bg, crate::art::from_frame(&frame.image)) {
+            if let (Some(bg), Some(mut art)) = (&app.bg, crate::art::from_frame(&frame.image, { let v = ctx.viewport_rect(); v.width() / v.height().max(1.0) })) {
                 let v = crate::preset::active().background.video;
                 // `from_frame` は art の通常の6回とほぼ同じくらい soft。
                 crate::art::soften(&mut art, v.blur_passes.map_or(0, |n| n.saturating_sub(6)));

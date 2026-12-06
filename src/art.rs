@@ -167,21 +167,28 @@ pub fn soften(art: &mut Art, passes: u32) {
 
 /// A video frame as background art: sampled small and blurred, cheap enough a few times a second.
 ///
-/// The backdrop texture is square, so the frame is cover-fitted into it: scaled
-/// until it covers the square with its aspect kept (the short side decides the
-/// scale), and the overflow is cropped away at the centre. Squashing the whole
-/// frame into the square instead would squeeze it sideways.
-pub fn from_frame(frame: &egui::ColorImage) -> Option<Art> {
+/// The backdrop texture is square, but it is not shown square: the background
+/// shader stretches it over the whole viewport. So the frame is cover-fitted
+/// to the viewport's aspect (`target`, width / height) first — the largest
+/// centred region of the frame with that aspect — and only then squashed
+/// into the square texture. The display stretch restores the aspect, so the
+/// picture reads true. Cropping to the frame's own centre square instead
+/// would leave the display stretch squeezing the picture sideways.
+pub fn from_frame(frame: &egui::ColorImage, target: f32) -> Option<Art> {
     let ([w, h], n) = (frame.size, SIZE as usize);
     if w == 0 || h == 0 {
         return None;
     }
-    let side = w.min(h);
-    let (x0, y0) = ((w - side) / 2, (h - side) / 2);
+    let target = if target.is_finite() && target > 0.0 { target } else { 1.0 };
+    let (fw, fh) = (w as f32, h as f32);
+    let (cw, ch) = if fw / fh > target { (fh * target, fh) } else { (fw, fw / target) };
+    let (x0, y0) = ((fw - cw) / 2.0, (fh - ch) / 2.0);
     let mut px = Vec::with_capacity(n * n);
     for y in 0..n {
         for x in 0..n {
-            let c = frame.pixels[(y0 + y * side / n) * w + (x0 + x * side / n)];
+            let sx = ((x0 + (x as f32 + 0.5) * cw / n as f32) as usize).min(w - 1);
+            let sy = ((y0 + (y as f32 + 0.5) * ch / n as f32) as usize).min(h - 1);
+            let c = frame.pixels[sy * w + sx];
             px.push([c.r() as f32, c.g() as f32, c.b() as f32]);
         }
     }
