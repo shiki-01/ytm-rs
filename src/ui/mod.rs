@@ -2373,12 +2373,6 @@ impl eframe::App for App {
         // 塗られた状態にならないようにする。追従量は App フィールド
         // (`np_drag`) を読むだけ (更新は logic 側)。
         let covered = !self.fullscreen && np >= 1.0 && self.np_drag.follow <= 0.5;
-        // Now Playing の sheet 矩形 (`layout::overlay` と同じ計算: sheet は
-        // 画面と同じ大きさで、開閉アニメーション値とドラッグ追従量の分だけ
-        // 下へずれる)。player bar の seek knob が sheet に覆われているかの
-        // 判定に使うため、temp data で共有する。
-        let np_sheet = screen.translate(egui::vec2(0.0, screen.height() * (1.0 - np) + self.np_drag.follow));
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-sheet"), np_sheet));
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         // mini player への切り替え途中、またはそこからの切り替え途中は、frame はそのまま。
