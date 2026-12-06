@@ -1756,11 +1756,28 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let radius = if round { side / 2.0 } else { fs.radius.or(fs.radius_pct.map(|p| p * side)).unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * side)).clamp(0.0, (side / 2.0).max(0.0)) };
     let top_only = cs.top_only || fs.top_only;
     let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
+    // 動画モード: ジャケットの 1:1 領域はそのまま確保し、その中央に動画を
+    // 縦横比維持で配置する (レターボックス)。動画自体の矩形を先に確定させ、
+    // 影もこの矩形に合わせる (1:1 領域の四角ではない)。領域の余りは塗らず、
+    // 背面が透けて見える。静止画 cover 側の描画 (disc / cover / animated
+    // cover) は行わない。
+    let video_fit = video.map(|vtrack| {
+        let frame = video_frame(app, ui.ctx(), vtrack);
+        let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
+        let scale = (art.width() / w.max(1.0)).min(art.height() / h.max(1.0));
+        let fit = vec2(w * scale, h * scale);
+        let picture = Rect::from_center_size(art.center(), fit);
+        let vradius = egui::CornerRadius::same(np.video_radius.unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8);
+        (vtrack, frame, picture, vradius)
+    });
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
     if shadow_a > 0.0 {
         // Corner radii は 255 で止まる: それより大きい disc の rounded-rectangle shadow は正方形として見える。
         // offset のある theme はその置き場所を指定している。ない場合は通常の drop。
-        if round && art.width() / 2.0 > 255.0 {
+        if let Some((_, _, picture, vradius)) = &video_fit {
+            // 動画モード: 影は 1:1 領域ではなく動画自体の矩形に合わせる。
+            widgets::soft_shadow(ui, *picture, vradius.nw as f32, cs.shadow_blur, shadow_a.min(1.0));
+        } else if round && art.width() / 2.0 > 255.0 {
             widgets::disc_shadow(ui, art.center(), art.width() / 2.0, cs.shadow_blur, shadow_a.min(1.0));
         } else if cs.shadow_offset != 0.0 {
             widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, cs.shadow_offset)), radius.min(255.0), cs.shadow_blur, shadow_a.min(1.0));
@@ -1769,27 +1786,21 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
     }
     for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten() {
-        widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, y)), radius.min(255.0), blur, a);
+        match &video_fit {
+            Some((_, _, picture, vradius)) => widgets::soft_shadow_placed(ui, picture.translate(vec2(0.0, y)), vradius.nw as f32, blur, a),
+            None => widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, y)), radius.min(255.0), blur, a),
+        }
     }
     if cs.opacity < 1.0 {
         ui.multiply_opacity(cs.opacity);
     }
     let brightness = fs.brightness.unwrap_or(cs.brightness);
     let tint = Color32::from_gray((brightness.clamp(0.1, 1.0) * 255.0) as u8);
-    // 動画モード: ジャケットの 1:1 領域はそのまま確保し、その中央に動画を
-    // 縦横比維持で配置する (レターボックス)。領域の余りは黒で埋め、静止画 cover
-    // 側の描画 (disc / cover / animated cover) は行わない。
-    let video_picture = video.map(|vtrack| {
-        let frame = video_frame(app, ui.ctx(), vtrack);
-        let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
-        let scale = (art.width() / w.max(1.0)).min(art.height() / h.max(1.0));
-        let fit = vec2(w * scale, h * scale);
-        let picture = Rect::from_center_size(art.center(), fit);
-        let vradius = egui::CornerRadius::same(np.video_radius.unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8);
-        ui.painter().rect_filled(art, cr, Color32::BLACK);
+    // 動画の描画: レターボックスの余りは塗らない (背面が透ける)。
+    let video_picture = video_fit.map(|(vtrack, frame, picture, vradius)| {
         match &frame {
             Some(tex) => {
-                egui::Image::from_texture((tex.id(), fit)).corner_radius(vradius).paint_at(ui, picture);
+                egui::Image::from_texture((tex.id(), picture.size())).corner_radius(vradius).paint_at(ui, picture);
             }
             None => video_placeholder(ui, picture, vtrack, vradius.nw as f32),
         }
