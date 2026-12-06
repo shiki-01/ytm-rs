@@ -517,6 +517,22 @@ pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
     ctx.viewport_rect().width() < NARROW_W || super::dev::simulate_ios()
 }
 
+/// 横向き (幅が高さより大きい) かどうか。
+pub fn landscape(ctx: &egui::Context) -> bool {
+    let r = ctx.viewport_rect();
+    r.width() > r.height()
+}
+
+/// レイアウト分岐でスマートフォン向けとして扱うかどうか: 狭い window か
+/// iOS で、かつ縦向きのときだけ。横向きでは幅や OS によらず PC 版と同じ
+/// レイアウト経路に倒し、スマホ用と PC 用の要素が混在しないようにする。
+/// 状態 (np_tab 等) 自体は変えず、分岐の解釈だけを切り替えるため、縦向きで
+/// 開いた歌詞ドロワーは横向きでは PC 側の歌詞 panel として表示され、縦へ
+/// 戻すとドロワーに戻る。
+pub fn phone_layout(ctx: &egui::Context) -> bool {
+    (sidebar_narrow(ctx) || cfg!(target_os = "ios")) && !landscape(ctx)
+}
+
 /// sidebar が rail として表示されるかどうか: リスナーの選択。rail として始まる theme では
 /// 反転するため、同じボタンでどちらの場合も開閉できる。
 pub fn is_rail(app: &App) -> bool {

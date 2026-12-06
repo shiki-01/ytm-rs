@@ -124,7 +124,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // drag している場合は除く。`body` の後に行うため、それらの drag が判明している。
             // スマートフォンのドロワー (歌詞 / 次の曲 / コメント) が開いている間は除く:
             // ドロワー上での下 swipe はドロワー側の操作であり、プレイヤー自体は閉じない。
-            let phone_drawer_open = look.now_playing.lyrics_sheet && app.np_tab != NpTab::Art && (super::shell::sidebar_narrow(ctx) || cfg!(target_os = "ios"));
+            let phone_drawer_open = look.now_playing.lyrics_sheet && app.np_tab != NpTab::Art && (super::shell::phone_layout(ctx));
             // シート自体の下ドラッグへの追従: 背景の受け皿がドラッグを取った場合
             // だけを対象とするため、seek line や lyrics 等が取ったドラッグには
             // 反応しない。原点と追従目標は App のフィールド (`np_drag`) に保持し、
@@ -330,7 +330,7 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     // 幅の判定は `cover_column` 側と同じくコンテンツ幅で行う: シート全体の幅で
     // 判定すると、幅 560 前後でバーだけ固定配置・ビジュアライザーだけ通常配置に
     // なり、間隔がずれる。
-    let phone_np = (super::shell::sidebar_narrow(painter.ctx()) || cfg!(target_os = "ios")) && content.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
+    let phone_np = (super::shell::phone_layout(painter.ctx())) && content.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
     // content の下端上: player bar がその下の backdrop を覆う。
     let bottom = if phone_np {
         app.up_next_bar_top.map_or(content.bottom() - 60.0 - 16.0, |top| top - 16.0)
@@ -408,7 +408,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, sheet: Rect) {
     let look = app.look();
     let area = ui.max_rect();
     // スマートフォン向けレイアウトかどうか。header の構成と chip 列の有無を切り替える。
-    let phone = (super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios")) && area.width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
+    let phone = (super::shell::phone_layout(ui.ctx())) && area.width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, extras_row, content) = np_rects(ui.ctx(), area, app.fullscreen);
@@ -470,7 +470,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, sheet: Rect) {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
-    let always_extras = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let always_extras = super::shell::phone_layout(ui.ctx());
     let id = egui::Id::unique("np-header-extras-state");
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
@@ -1085,7 +1085,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     // cover を縮小 / slide させ続けてしまう。
     let lyrics_sheet = look.now_playing.lyrics_sheet;
     // スマートフォンでは、Lyrics / Up Next / Comments のいずれも下から出るドロワーで表示する。
-    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let phone = super::shell::phone_layout(ui.ctx());
     let drawer = lyrics_sheet && phone;
     let effective_tab = if (lyrics_sheet && app.np_tab == NpTab::Lyrics) || (drawer && app.np_tab != NpTab::Art) { NpTab::Art } else { app.np_tab };
     if lyrics_sheet && !drawer {
@@ -1623,7 +1623,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
 
     // volume: pointer の下で内側へ広がる細い bar。外側の端は
     // 固定され、下から満たされる。スマートフォン表示では音量コントロールを置かない。
-    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let phone = super::shell::phone_layout(ui.ctx());
     if !phone {
         cover_volume(app, ui, &ctx, bar, vol_id, vol_x, mute_at, s);
     }
@@ -1694,7 +1694,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let np = &look.now_playing;
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().viewport_rect().width()), |(s, _)| s);
     // スマートフォン向けレイアウト (Figma 指定) かどうか。この列の各所で使う。
-    let phone_np = (super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios")) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
+    let phone_np = (super::shell::phone_layout(ui.ctx())) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
     // ジャケットは 1:1 で、幅は画面幅 − 48 (左右 24 ずつ)。
     // ただし列の高さが足りない場合は、その分だけジャケットを縮めて全体を収める
     // (下端に固定した次の曲バーが transport に被るため)。ジャケット以外の要素の
@@ -1874,7 +1874,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // 切り替えない。デスクトップでは従来どおり切り替える。動画モードの
     // ダブルクリックでの全画面化はスマホ版でも残すため、その打ち消しの
     // TogglePlay はデスクトップでのみ積む。
-    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let phone = super::shell::phone_layout(ui.ctx());
     if video.is_some() && cover.double_clicked() && on_art {
         if !phone {
             // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
@@ -1995,7 +1995,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         // cover の横に座る。狭い / iOS window では side-by-side column がなく、それに揃える
         // 対象がないため、残った indentation のように読めてしまう — そこでは theme 自体の
         // 設定にかかわらず中央揃えにする。stock の YTM mobile app と同様。
-        let narrow = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+        let narrow = super::shell::phone_layout(ui.ctx());
         let align = if phone_np { crate::preset::Align::Left } else if narrow { crate::preset::Align::Center } else { np.title_align };
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
@@ -2033,7 +2033,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // (touch screen では決して hover しない) や `⋯` menu の背後ではなく、常に表示する。
     let mut extra_y = title_y + title_px * 1.4 + artist_px * 1.6 + if phone_np { 22.0 } else { 10.0 };
     // スマートフォン向けレイアウト: 歌詞ボタンは like の行へ、次の曲ボタンは最下部の帯へ置く。
-    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let phone = super::shell::phone_layout(ui.ctx());
     if np.show_like_row {
         let liked = app.heard_liked();
         // 列の実幅で中央に置く。`top_down(Center)` に横方向の列を入れると列が利用可能幅
@@ -2209,7 +2209,7 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
     // スマートフォン向け (Figma 指定): アイコンのみの切替。コンテナ 170×34 (白 9%、角丸 17)、
     // 選択中のチップは 81×30 の白ソリッド (角丸 15) で、グリフは濃色。非選択側はグリフのみ。
-    let phone = (super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios")) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
+    let phone = (super::shell::phone_layout(ui.ctx())) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
     if phone && !look.at_corner {
         let rect = Rect::from_center_size(header.center(), vec2(170.0, 34.0));
         ui.painter().rect_filled(rect, 17.0, theme::glass(0.09));
@@ -2456,7 +2456,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
         app.next();
     }
     // 音量ボタンと slider はデスクトップ表示のみ (スマートフォン表示では置かない)。
-    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let phone = super::shell::phone_layout(ui.ctx());
     if !phone {
         let vol = app.audio.volume();
         let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
