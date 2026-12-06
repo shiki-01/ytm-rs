@@ -7,7 +7,7 @@ use egui::layers::ShapeIdx;
 use egui::{Align2, Color32, CornerRadius, Mesh, Pos2, Rect, Response, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::Action;
-use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
+use crate::model::{Card, Link, Shelf, ShelfKind, Target, Thumb, Track, pick_thumb, sized};
 use crate::theme::{self, icon};
 use crate::ytm::SongRating;
 
@@ -826,6 +826,38 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
     let px = fetch_px(px);
     if let Some(t) = pick_thumb(thumbs, px.min(544)) {
         let _ = egui::Image::new(sized(&t.url, px)).load_for_size(ctx, Vec2::splat(px as f32));
+    }
+}
+
+/// 一覧の track すべてのカバーの読み込みを、描かずに開始します。描画側の
+/// 可視判定 (`art_visible`) に頼る発火はやめ、データ側 (backend の応答を
+/// 適用する時点) からこれを呼び、一覧が届いた時点でその全 track 分を
+/// 発火させます。可視範囲は問いません。px は行のサムネイルの描画サイズ
+/// (高さ約56) に合わせ、paint 側が要求する fetch 段と一致させます。
+pub fn preload_tracks(ctx: &egui::Context, tracks: &[Track]) {
+    let px = (56.0 * ctx.pixels_per_point()) as u32;
+    for t in tracks {
+        preload_cover(ctx, &t.thumbs, px);
+    }
+}
+
+/// 一覧の card すべてのカバーの読み込みを、描かずに開始します (データ側用、
+/// [`preload_tracks`] を参照)。px は棚の card の描画幅 (180) に合わせます。
+pub fn preload_cards(ctx: &egui::Context, cards: &[Card]) {
+    let px = (180.0 * ctx.pixels_per_point()) as u32;
+    for c in cards {
+        preload_cover(ctx, &c.thumbs, px);
+    }
+}
+
+/// 棚の一覧 (card の列と曲の列グリッドの両方) のカバーの読み込みを、
+/// 描かずに開始します (データ側用、[`preload_tracks`] を参照)。
+pub fn preload_shelves(ctx: &egui::Context, shelves: &[Shelf]) {
+    for s in shelves {
+        match &s.kind {
+            ShelfKind::Cards(cards) => preload_cards(ctx, cards),
+            ShelfKind::Songs { tracks, .. } => preload_tracks(ctx, tracks),
+        }
     }
 }
 

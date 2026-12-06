@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::audio::{AudioCmd, AudioEvent};
-use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
+use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchResults, SearchSection};
 use crate::link::Link;
 use crate::media::MediaControlEvent;
 use crate::model::{ShelfKind, Target, Track};
@@ -13,6 +13,19 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, dev_var};
+
+/// 検索結果1件分 (曲・動画・episode の track 列と、album・artist・playlist
+/// 等の card 列) のカバー取得を、データ側で開始する。
+fn preload_search(ctx: &egui::Context, r: &SearchResults) {
+    super::widgets::preload_tracks(ctx, &r.tracks);
+    super::widgets::preload_tracks(ctx, &r.videos);
+    super::widgets::preload_tracks(ctx, &r.episodes);
+    super::widgets::preload_cards(ctx, &r.albums);
+    super::widgets::preload_cards(ctx, &r.artists);
+    super::widgets::preload_cards(ctx, &r.playlists);
+    super::widgets::preload_cards(ctx, &r.community);
+    super::widgets::preload_cards(ctx, &r.podcasts);
+}
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -210,8 +223,15 @@ impl App {
 
     fn on_resp(&mut self, ctx: &egui::Context, r: Resp, now: f64) {
         match r {
-            Resp::Home(page) => self.on_home(page),
+            Resp::Home(page) => {
+                // 一覧が届いた時点で、その全 shelf のカバー取得をデータ側で
+                // 開始する (描画側の可視判定には頼らない)。
+                super::widgets::preload_shelves(ctx, &page.shelves);
+                self.on_home(page);
+            }
             Resp::HomeMore(page) => {
+                // 追加読み込みされた shelf も、その都度データ側で開始する。
+                super::widgets::preload_shelves(ctx, &page.shelves);
                 if let Some(h) = &mut self.home {
                     h.shelves.extend(page.shelves);
                     h.continuation = page.continuation;
@@ -219,6 +239,9 @@ impl App {
                 }
             }
             Resp::Explore(e) => {
+                super::widgets::preload_cards(ctx, &e.new_albums);
+                super::widgets::preload_cards(ctx, &e.charts);
+                super::widgets::preload_tracks(ctx, &e.top);
                 self.explore = Some(e);
                 self.loading = false;
             }
@@ -226,6 +249,7 @@ impl App {
                 if self.page == Page::Mood(m.params.clone()) {
                     self.loading = false;
                 }
+                super::widgets::preload_shelves(ctx, &m.shelves);
                 self.mood = Some(m);
             }
             Resp::VideoStream { video_id, max_height, stream } => {
@@ -257,6 +281,7 @@ impl App {
                         self.play_list(r.tracks.clone(), 0);
                     }
                 }
+                preload_search(ctx, &r);
                 self.search = Some(r);
                 self.loading = false;
             }
@@ -265,12 +290,13 @@ impl App {
                 if self.scope_for(&r.query) == r.scope {
                     self.loading = false;
                 }
+                preload_search(ctx, &r);
                 self.scoped.retain(|s| s.scope != r.scope);
                 self.scoped.push(r);
             }
             Resp::SearchIn(_) => {}
             Resp::SearchMore { query, scope, section, token, tracks, continuation } => {
-                self.more_search(query, scope, section, token, tracks, continuation);
+                self.more_search(ctx, query, scope, section, token, tracks, continuation);
             }
             Resp::SearchForgotten => {
                 // その間に破棄された応答により list が入力内容より遅れた: 再度求める。
@@ -284,6 +310,7 @@ impl App {
                     // 明示的な曲は、それらが非表示の間は除外する。(Episode は podcast を表示した場合にのみ
                     // 含まれる: `ytm::suggestions` を参照。)
                     hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.hide_explicit && t.explicit));
+                    super::widgets::preload_cards(ctx, &hits);
                     self.suggestions = (query, terms, hits);
                     self.suggest_sel = None;
                 }
@@ -293,6 +320,10 @@ impl App {
                 let id = c.id.clone();
                 let rows = |app: &Self| app.opened(&id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
                 let before = rows(&*self);
+                // 一覧が届いた時点で、その全 track と header のカバー取得を
+                // データ側で開始する。
+                super::widgets::preload_tracks(ctx, &c.tracks);
+                super::widgets::preload_cover(ctx, &c.thumbs, (200.0 * ctx.pixels_per_point()) as u32);
                 self.collection_in(load, c, more);
                 // この読み込みから得る順序を待っている sort (古いものは保持しない)。
                 let sorted = self.lists.get(&id).filter(|o| o.load == load).zip(self.sorting.get_mut(&id)).is_some_and(|(o, w)| w.arrived(&o.c.sorts, now));
@@ -305,6 +336,8 @@ impl App {
             }
             Resp::CollectionMore { id, load, tracks, set_ids, more, failed } => {
                 let failed = failed.then(|| id.clone());
+                // 追加読み込みされた分も、その都度データ側で開始する。
+                super::widgets::preload_tracks(ctx, &tracks);
                 self.collection_more(id, load, tracks, set_ids, more);
                 // その後: その終了により、すべて揃ったものとして数えられた。
                 if let Some(id) = failed {
@@ -323,6 +356,12 @@ impl App {
                 if let Some(channel) = &a.channel_id {
                     a.subscribed = self.subscriptions.shown(channel, a.subscribed, a.asked);
                 }
+                super::widgets::preload_tracks(ctx, &a.top);
+                super::widgets::preload_cards(ctx, &a.albums);
+                super::widgets::preload_cards(ctx, &a.videos);
+                super::widgets::preload_cards(ctx, &a.library);
+                super::widgets::preload_cards(ctx, &a.playlists);
+                super::widgets::preload_cards(ctx, &a.similar);
                 self.artist = Some(a);
             }
             Resp::Library(mut l) => {
@@ -344,6 +383,10 @@ impl App {
                 }).collect();
                 // ここで削除され、Undo を待っているものは除外したままにする。
                 l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
+                super::widgets::preload_cards(ctx, &l.playlists);
+                super::widgets::preload_cards(ctx, &l.albums);
+                super::widgets::preload_cards(ctx, &l.podcasts);
+                super::widgets::preload_cards(ctx, &l.artists);
                 self.library = Some(l);
                 for id in edited {
                     self.sync_card_count(&id);
@@ -351,14 +394,17 @@ impl App {
                 self.loading = false;
             }
             Resp::History(h) => {
+                super::widgets::preload_tracks(ctx, &h);
                 self.history = Some(h);
                 self.loading = false;
             }
             Resp::UploadDeleted(t) => {
+                super::widgets::preload_tracks(ctx, &t);
                 self.uploads = Some(t);
                 self.toast(crate::tr!("status-upload-deleted"));
             }
             Resp::Uploads(t) => {
+                super::widgets::preload_tracks(ctx, &t);
                 self.uploads = Some(t);
                 if self.page == Page::Library(LibTab::Uploads) {
                     self.loading = false;
@@ -570,6 +616,8 @@ impl App {
             }
             Resp::SongRating { video_id, round, rating } => self.ratings.finish(video_id, round, rating, now),
             Resp::QuickPicksMore { seed, tracks } => {
+                // 追加された分も、その都度データ側で開始する。
+                super::widgets::preload_tracks(ctx, &tracks);
                 if let Some(h) = &mut self.home {
                     h.picks_loading = false;
                     if let Some(shelf) = crate::model::quick_picks(&h.shelves, self.locale.hl).map(|i| &mut h.shelves[i])
@@ -767,7 +815,9 @@ impl App {
 
     /// 検索の次の page: 求められた結果にのみ追加し、その section が同じ token をまだ待っている場合にのみ
     /// 追加する (その後に refresh や別の query があった場合は古い)。
-    fn more_search(&mut self, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
+    fn more_search(&mut self, ctx: &egui::Context, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
+        // 追加読み込みされた分も、その都度データ側で開始する。
+        super::widgets::preload_tracks(ctx, &tracks);
         let found = match scope {
             Scope::Everywhere => self.search.as_mut().filter(|r| r.query == query),
             _ => self.scoped.iter_mut().find(|r| r.query == query && r.scope == scope),
