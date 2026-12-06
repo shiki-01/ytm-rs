@@ -801,6 +801,16 @@ pub struct App {
     // now playing
     np_open: bool,
     np_tab: NpTab,
+    /// Now Playing シートの下ドラッグ追従。状態はこのフィールドにだけ保持し、
+    /// 追従量の更新は `logic` の `update_drag_follow` が担う。描画側
+    /// (overlay) は原点と目標を書き込み、`follow` を読むだけ。
+    np_drag: DragFollow,
+    /// 歌詞ドロワーの下ドラッグ追従。同上 (描画側は lyrics_drawer)。
+    drawer_drag: DragFollow,
+    /// 前 frame の開閉状態。開閉の遷移検出用 (`update_drag_follow`) で、
+    /// temp data ではなくフィールドに保持する。
+    drag_prev_open: bool,
+    drag_prev_tab: NpTab,
     queue_open: bool,
     /// 側面の Up next の width。左端が最後に drag された位置のとおり。
     queue_w: f32,
@@ -1293,6 +1303,10 @@ impl App {
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            np_drag: DragFollow::default(),
+            drawer_drag: DragFollow::default(),
+            drag_prev_open: false,
+            drag_prev_tab: NpTab::Art,
             queue_open: false,
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
@@ -1871,49 +1885,107 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
-/// NP シートのドラッグ追従の残留状態を初期化する (目標・原点と、追従量の
-/// アニメーション値そのもの)。
-fn reset_np_drag(ctx: &egui::Context) {
-    ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::unique("np-drag-target"), 0.0);
-        d.remove::<f32>(egui::Id::unique("np-drag-origin"));
-    });
-    ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), 0.0, 0.0);
+/// シート／ドロワーの下ドラッグ追従の状態。指に同期するための原点と目標、
+/// 現在の追従量を保持する。状態は App のフィールドにだけ置き、追従量の
+/// 更新は `logic` の `App::update_drag_follow` が dt を使って行う。描画側
+/// (overlay / lyrics_drawer) は入力から原点と目標を書き込み、`follow` を
+/// 読むだけ。以前は egui の temp data と `animate_value_with_time` の保存値に
+/// 状態が分散し、破棄の経路が描画条件に依存して残留が再発したため、この形に
+/// 置き換えた。
+#[derive(Default)]
+struct DragFollow {
+    /// ドラッグ開始時点の pointer の y。ドラッグ中のみ `Some`。
+    origin: Option<f32>,
+    /// 原点からの下方向の移動量 (0 以上)。ドラッグ中のみ意味を持つ。
+    target: f32,
+    /// 現在の追従量 (シート／ドロワーを下げる px)。
+    follow: f32,
+    /// 解放後の減衰速度 (px/秒)。解放時点の `follow` から決まる。
+    decay: f32,
 }
 
-/// 歌詞ドロワー側のドラッグ追従の残留状態を初期化する (同上)。
-fn reset_drawer_drag(ctx: &egui::Context) {
-    ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::unique("lyrics-drawer-drag-target"), 0.0);
-        d.remove::<f32>(egui::Id::unique("lyrics-drawer-drag-origin"));
-    });
-    ctx.animate_value_with_time(egui::Id::unique("lyrics-drawer-drag-follow"), 0.0, 0.0);
+impl DragFollow {
+    /// ドラッグ開始: 原点を記録する。
+    fn begin(&mut self, y: f32) {
+        self.origin = Some(y);
+    }
+
+    /// ドラッグ中: 目標を pointer の位置から更新する。
+    fn drag_to(&mut self, y: f32) {
+        if let Some(y0) = self.origin {
+            self.target = (y - y0).max(0.0);
+        }
+    }
+
+    /// ドラッグ中かどうか (原点がある間)。
+    fn active(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    /// 現在の目標 (解放時の閉じる判定に使う)。
+    fn target(&self) -> f32 {
+        self.target
+    }
+
+    /// 解放: 原点と目標はその場で破棄する。追従量は現在値から 0 へ 0.22 秒で
+    /// 減衰させる (従来の `animate_value_with_time` の戻りと同じ速さ)。
+    fn release(&mut self) {
+        self.origin = None;
+        self.target = 0.0;
+        self.decay = if self.follow > 0.0 { self.follow / 0.22 } else { 0.0 };
+    }
+
+    /// 全状態を初期値に戻す (開く操作のたび、閉じる遷移のたび)。
+    fn reset(&mut self) {
+        self.origin = None;
+        self.target = 0.0;
+        self.follow = 0.0;
+        self.decay = 0.0;
+    }
+
+    /// 追従量の更新。`logic` から毎 frame、dt (秒) で呼ぶ。ドラッグ中は目標へ
+    /// 即時に追いつき、解放後は減衰速度で 0 へ戻る。
+    fn update(&mut self, dt: f32) {
+        if self.origin.is_some() {
+            self.follow = self.target;
+        } else if self.follow > 0.0 {
+            self.follow = (self.follow - self.decay * dt).max(0.0);
+        }
+    }
 }
 
-/// 開く操作への遷移を検出し、ドラッグ追従の残留状態を初期化する。前 frame
-/// の状態は temp data に保持する。NP を開くときはドロワー側も初期化する:
-/// ドロワーは NP が閉じている間は描かれず、その追従状態が凍結したまま
-/// 残るため。NP を閉じるときもドロワー側を初期化し、次に開く操作が
-/// 前回の追従位置を引き継がないようにする。ドロワーを開く遷移
-/// (Art から他のタブへ) でもドロワー側を初期化する。
-fn drag_reset_on_open(ctx: &egui::Context, np_open: bool, np_tab: NpTab) {
-    let open_id = egui::Id::unique("drag-reset-prev-open");
-    let tab_id = egui::Id::unique("drag-reset-prev-tab");
-    let prev_open = ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-    let prev_tab = ctx.data(|d| d.get_temp::<NpTab>(tab_id)).unwrap_or(NpTab::Art);
-    if np_open && !prev_open {
-        reset_np_drag(ctx);
-        reset_drawer_drag(ctx);
-    } else if !np_open && prev_open {
-        reset_drawer_drag(ctx);
+impl App {
+    /// ドラッグ追従の開閉遷移の検出と、追従量の更新。前 frame の開閉状態は
+    /// App フィールド (`drag_prev_open` / `drag_prev_tab`) に保持する。
+    /// `logic` は毎 frame 必ず通り、action 適用の直後で ui より前に走るため、
+    /// ここで検出すればどの経路で開閉しても取りこぼさない。開く操作では
+    /// 追従の全フィールドを初期化し、開くときは必ず完全な開位置から始まる。
+    /// NP を開くときはドロワー側も初期化する: ドロワーは NP が閉じている間は
+    /// 描かれず、その追従状態が凍結したまま残るため。ドロワーを開く遷移
+    /// (Art から他のタブへ) と閉じる遷移でもドロワー側を初期化する。
+    fn update_drag_follow(&mut self, ctx: &egui::Context) {
+        if self.np_open && !self.drag_prev_open {
+            self.np_drag.reset();
+            self.drawer_drag.reset();
+        } else if !self.np_open && self.drag_prev_open {
+            self.drawer_drag.reset();
+        }
+        if self.np_open && self.drag_prev_tab == NpTab::Art && self.np_tab != NpTab::Art {
+            self.drawer_drag.reset();
+        }
+        if self.np_tab == NpTab::Art && self.drag_prev_tab != NpTab::Art {
+            self.drawer_drag.reset();
+        }
+        self.drag_prev_open = self.np_open;
+        self.drag_prev_tab = self.np_tab;
+        let dt = ctx.input(|i| i.unstable_dt).min(0.1);
+        self.np_drag.update(dt);
+        self.drawer_drag.update(dt);
+        // 減衰の途中では、次の frame でも更新と再描画が要る。
+        if self.np_drag.follow > 0.0 || self.drawer_drag.follow > 0.0 {
+            ctx.request_repaint();
+        }
     }
-    if np_open && prev_tab == NpTab::Art && np_tab != NpTab::Art {
-        reset_drawer_drag(ctx);
-    }
-    ctx.data_mut(|d| {
-        d.insert_temp(open_id, np_open);
-        d.insert_temp(tab_id, np_tab);
-    });
 }
 
 impl eframe::App for App {
@@ -2001,13 +2073,10 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
-        // ドラッグ追従の残留状態の破棄は、解放時点 (overlay の drag_stopped /
-        // drawer の settle_drag) が本筋で、閉じ切った時点の後始末 (overlay /
-        // lyrics_drawer / ui の閉じ切り分岐) がそれを補う。ここは保険: logic は
-        // 毎 frame 必ず通り、action 適用の直後で ui より前に走るため、開閉の
-        // 遷移を見て目標・原点・追従量のアニメーション値をすべて初期化すれば、
-        // どの経路で閉じても開く操作は必ず完全な開位置から始まる。
-        drag_reset_on_open(ctx, self.np_open, self.np_tab);
+        // ドラッグ追従の状態は App フィールドにだけあり、遷移検出と追従量の
+        // 更新はここで行う。解放時点の破棄 (overlay の drag_stopped / drawer
+        // の settle_drag) が本筋で、開閉の遷移を見た初期化がそれを補う。
+        self.update_drag_follow(ctx);
         jam::tick(self);
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
@@ -2199,10 +2268,9 @@ impl eframe::App for App {
         // bar 以外すべてを隠すため、その下の pages と full-screen background は描画されない。
         // ただしドラッグでシートが下がっている間は覆われていない: 追従量が
         // 残っている間は pages と background を通常どおり描き、背面が黒く
-        // 塗られた状態にならないようにする。追従量の計算は overlay 側と同じ。
-        let np_drag_target = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("np-drag-target"))).unwrap_or(0.0);
-        let np_follow = ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), np_drag_target, if np_drag_target > 0.0 { 0.0 } else { 0.22 });
-        let covered = !self.fullscreen && np >= 1.0 && np_follow <= 0.5;
+        // 塗られた状態にならないようにする。追従量は App フィールド
+        // (`np_drag`) を読むだけ (更新は logic 側)。
+        let covered = !self.fullscreen && np >= 1.0 && self.np_drag.follow <= 0.5;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         // mini player への切り替え途中、またはそこからの切り替え途中は、frame はそのまま。
@@ -2551,15 +2619,9 @@ impl eframe::App for App {
             theme::set_mode(&ctx, false);
             layout::overlay(self, &ctx, now);
         } else {
-            // 閉じ切った状態では overlay は呼ばれないため、ドラッグ追従の残留
-            // 状態はここで破棄する (目標・原点と、追従量のアニメーション値)。
-            // overlay 内の後始末 (t <= 0.001) は、overlay が np > 0.001 の間
-            // しか呼ばれないため到達しない。
-            ctx.data_mut(|d| {
-                d.insert_temp(egui::Id::unique("np-drag-target"), 0.0);
-                d.remove::<f32>(egui::Id::unique("np-drag-origin"));
-            });
-            ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), 0.0, 0.0);
+            // 閉じ切った状態では overlay は呼ばれない。ドラッグ追従の状態は
+            // App フィールド側で遷移検出 (logic) と解放時点の破棄により
+            // 残らないため、ここでの後始末は不要。
             if self.cover_clip.is_some() || self.video.is_some() {
                 // Now playing は閉じられ、その自身の cleanup は描画されている間のみ動作する。
                 self.drop_cover_clip(now);
