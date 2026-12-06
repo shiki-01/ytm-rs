@@ -51,6 +51,12 @@ pub enum AudioCmd {
     /// The output device failed (unplugged, headphones disconnected): sent by the
     /// device's error callback so the audio thread reopens one.
     DeviceLost,
+    /// The OS took the audio session (an iOS interruption by another app or a
+    /// call, or media services resetting): the device's stream is stopped by the
+    /// system without erroring, so it's let go of here, for the next play to open
+    /// a fresh one once the session is this app's again. Sent by the iOS media
+    /// session, not by the device.
+    SessionInterrupted,
     /// Play there: a sound card whenever it's connected (Windows' default otherwise), or
     /// network speakers whenever they're found.
     SetDestination(Destination),
@@ -2084,6 +2090,19 @@ fn run(
                 log::debug!("audio: resume (generation {current})");
                 if current != 0 {
                     output.remote_retry = true;
+                    // iOS: an audio session interruption stops the device's audio
+                    // unit without the stream erroring, so it still looks open and
+                    // nothing would ever pull the mixer again: no sound, and the
+                    // position (counted from what the device takes) never moves.
+                    // `SessionInterrupted` lets go of it when it happens; should
+                    // that have been missed, a resume from a pause drops the local
+                    // device here instead, so it's built afresh below, with the
+                    // session being reactivated around the same transition.
+                    #[cfg(target_os = "ios")]
+                    if player.is_paused() && output.remote.is_none() && output.sink.is_some() {
+                        output.sink = None;
+                        output.device = None;
+                    }
                     // Headphones may have come back (or gone) while paused.
                     if !output.is_open() || output.default_changed() {
                         output.open(tx.clone(), &status);
@@ -2265,6 +2284,17 @@ fn run(
                 }
                 if !output.is_open() && output.open(tx.clone(), &status) {
                     idle_since = idle_since.map(|_| Instant::now());
+                }
+            }
+            // The OS stopped the device without it erroring (see the command):
+            // let go of it, so playing again opens a fresh one. Not `DeviceLost`,
+            // which would reopen at once, into the middle of the interruption,
+            // while the session isn't this app's. While playing (media services
+            // resetting under a song), the device check below reopens it.
+            Ok(AudioCmd::SessionInterrupted) => {
+                if output.sink.take().is_some() {
+                    log::info!("audio: session interrupted, letting go of the output device");
+                    output.device = None;
                 }
             }
             Ok(AudioCmd::DeviceLost) => {

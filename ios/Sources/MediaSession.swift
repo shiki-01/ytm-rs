@@ -16,6 +16,7 @@ final class IosMediaSession {
     private static let eventNext: UInt32 = 3
     private static let eventPrevious: UInt32 = 4
     private static let eventSetPosition: UInt32 = 6
+    private static let eventSessionInterrupted: UInt32 = 9
 
     private static var launchObserver: NSObjectProtocol?
 
@@ -248,6 +249,11 @@ final class IosMediaSession {
             wasPlayingBeforeInterruption = isPlaying
             applyOptimisticPlaybackState(false)
             ytm_rs_ios_media_event(IosMediaSession.eventPause, 0)
+            // The system stops this app's audio unit without the Rust output
+            // stream erroring, so it would look open forever while nothing
+            // pulls it: the engine lets go of the device for this, and the
+            // next play opens a fresh one against the reactivated session.
+            ytm_rs_ios_media_event(IosMediaSession.eventSessionInterrupted, 0)
 
         case .ended:
             let shouldResume = wasPlayingBeforeInterruption
@@ -279,6 +285,10 @@ final class IosMediaSession {
     }
 
     private func handleMediaServicesWereReset() {
+        // A reset kills the audio unit behind the Rust output stream the same
+        // way an interruption does: the engine lets go of the device, and
+        // reopens it itself if a song is playing.
+        ytm_rs_ios_media_event(IosMediaSession.eventSessionInterrupted, 0)
         // Only restores a session this app had actually activated; otherwise this
         // app hasn't asked to play anything yet, and shouldn't start now either.
         if sessionActivated {

@@ -55,7 +55,8 @@ void ytm_rs_register_ios_media(
 
 // kind:
 //   0=Play, 1=Pause, 2=Toggle, 3=Next, 4=Previous, 5=Stop,
-//   6=SetPosition(arg_secs), 7=SeekForward(arg_secs), 8=SeekBackward(arg_secs)
+//   6=SetPosition(arg_secs), 7=SeekForward(arg_secs), 8=SeekBackward(arg_secs),
+//   9=SessionInterrupted
 void ytm_rs_ios_media_event(uint32_t kind, double arg_secs);
 
 // The sign-in WebView modal (src/login.rs, Sources/LoginWebView.swift). Swift registers

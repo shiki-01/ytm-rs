@@ -59,6 +59,12 @@ pub enum MediaControlEvent {
     SetVolume(f64),
     SetShuffle(bool),
     SetLoopStatus(LoopStatus),
+    /// The audio session was interrupted (another app or a call taking the
+    /// output, media services resetting): not something the listener did, and
+    /// not forwarded to the UI — the engine lets go of the output device for it
+    /// (see `AudioCmd::SessionInterrupted`), and hears the pause that comes with
+    /// it as its own event.
+    SessionInterrupted,
 }
 
 /// How far a seek from the OS without an amount of its own goes (fast forward and rewind).
@@ -122,6 +128,15 @@ impl Direct {
         log::debug!("media controls: {ev:?} straight to the player");
         self.audio.send(cmd);
         true
+    }
+
+    /// The iOS audio session was interrupted: the player lets go of the output
+    /// device, so the next play opens it afresh (see
+    /// `AudioCmd::SessionInterrupted`).
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub fn interrupt(&self) {
+        log::debug!("media controls: session interrupted, telling the player");
+        self.audio.send(crate::audio::AudioCmd::SessionInterrupted);
     }
 }
 
@@ -202,6 +217,13 @@ impl Media {
             let _ = hwnd;
             let ios_direct = direct.clone();
             ios::attach(move |ev| {
+                // An interruption isn't a control event and isn't the UI's: the
+                // player lets go of the output device for it, and hears the
+                // pause that comes with it as its own event.
+                if matches!(ev, MediaControlEvent::SessionInterrupted) {
+                    ios_direct.interrupt();
+                    return;
+                }
                 if !ios_direct.handle(&ev) {
                     let _ = tx.send(ev);
                 }
@@ -502,6 +524,7 @@ fn decode_ios_event(kind: u32, arg_secs: f64) -> Option<MediaControlEvent> {
         6 => secs().map(|d| MediaControlEvent::SetPosition(MediaPosition(d))),
         7 => seek(SeekDirection::Forward),
         8 => seek(SeekDirection::Backward),
+        9 => Some(MediaControlEvent::SessionInterrupted),
         _ => None,
     }
 }
@@ -766,9 +789,10 @@ mod tests {
         assert_eq!(decode_ios_event(8, 15.0), Some(MediaControlEvent::SeekBy(SeekDirection::Backward, s(15))));
         assert_eq!(decode_ios_event(7, 0.0), Some(MediaControlEvent::Seek(SeekDirection::Forward)));
         assert_eq!(decode_ios_event(8, 0.0), Some(MediaControlEvent::Seek(SeekDirection::Backward)));
+        assert_eq!(decode_ios_event(9, 0.0), Some(MediaControlEvent::SessionInterrupted));
 
         // Reject invalid codes and non-finite / negative / overflowing positions.
-        assert_eq!(decode_ios_event(9, 0.0), None);
+        assert_eq!(decode_ios_event(10, 0.0), None);
         assert_eq!(decode_ios_event(u32::MAX, 0.0), None);
         assert_eq!(decode_ios_event(6, -1.0), None);
         assert_eq!(decode_ios_event(6, f64::NAN), None);
