@@ -932,7 +932,11 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui, painted: Rect) {
     let label_ink_h = labels.iter().map(|l| ink_h(ui, l, label_font.clone())).fold(0.0f32, f32::max);
     let gap = 3.0;
     let group_h = icon_ink_h + gap + label_ink_h;
-    let group_top = painted.top() + (painted.height() - group_h) / 2.0;
+    // 中身は `painted` の下端に safe area と同量の余白を残した領域の中央に置く。
+    // 塗り自体は画面の真の下端まで届くが、アイコンとラベルはその余白には
+    // 入らない (panel 側でも同じ量が余白として足されており、全体が持ち上がる)。
+    let content_bottom = painted.bottom() - super::safe_area::insets(ui.ctx()).bottom;
+    let group_top = painted.top() + ((content_bottom - painted.top()) - group_h) / 2.0;
     let icon_cy = group_top + icon_ink_h / 2.0;
     let label_cy = group_top + icon_ink_h + gap + label_ink_h / 2.0;
     let mut tab = |ui: &mut Ui, i: usize, glyph: char, label: &str, selected: bool| -> bool {

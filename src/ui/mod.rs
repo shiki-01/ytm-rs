@@ -1811,8 +1811,12 @@ impl App {
 
     /// tab bar 自身の height。home-indicator の余白を含む (その場合は window の真の
     /// bottom edge にあるものであり、player bar ではない)。tab bar がない場合は 0。
+    /// 余白は2つ分ある: safe area 分そのもの (panel 側では egui が差し引いて
+    /// いない分だけが `extra` として現れるため、予約としては全量を見込む) と、
+    /// 下端に確保する追加の余白 (safe area と同量。player bar と tab bar の
+    /// 全体をその分だけ持ち上げるためのもの)。
     fn nav_tabs_height(&self, ctx: &egui::Context) -> f32 {
-        if self.shows_nav_tabs(ctx) { shell::NAV_TABS_H + safe_area::insets(ctx).bottom } else { 0.0 }
+        if self.shows_nav_tabs(ctx) { shell::NAV_TABS_H + safe_area::insets(ctx).bottom * 2.0 } else { 0.0 }
     }
 
     /// screen の safe area のための `ctx`: player bar は window の bottom edge まで届き、
@@ -2300,7 +2304,11 @@ impl eframe::App for App {
                 // なく、その塗り領域を矩形とする独立した Area で行う (下記)。
                 let egui_bottom = (screen.bottom() - ctx.content_rect().bottom()).max(0.0);
                 let extra = (safe_area::insets(&ctx).bottom - egui_bottom).max(0.0);
-                let tabs_h = shell::NAV_TABS_H + extra;
+                // 下端の余白として safe area と同量をさらに足す: panel 全体が
+                // その分だけ高くなり、player bar と tab bar が持ち上がる。
+                // tab bar の中身は、その余白を除いた領域を基準に置かれる
+                // (`shell::bottom_tab_bar`)。
+                let tabs_h = shell::NAV_TABS_H + extra + safe_area::insets(&ctx).bottom;
                 egui::Panel::bottom("chrome").resizable(false)
                     .exact_size(self.player_bar_height(&ctx) + tabs_h)
                     .frame(egui::Frame::new())
