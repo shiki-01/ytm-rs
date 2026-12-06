@@ -2500,7 +2500,16 @@ impl eframe::App for App {
                         }
                         if floating {
                             // それが frost するために、page が下がった後にその上に描画される。
-                            floating_slot = Some(player_r);
+                            // 角丸の浮いたバーが画面の左右端や tab bar に接しないよう、
+                            // テーマの bar_margin を左右と下に適用する (広い window では
+                            // Panel の frame が同じ余白を付けている)。slot の高さには
+                            // 下余白が既に含まれている (player_bar_height)。seek knob の
+                            // 位置はバーの矩形から導かれるため、この余白に自動で整合する。
+                            let [mx, my] = look.chrome.bar_margin;
+                            floating_slot = Some(egui::Rect::from_min_max(
+                                egui::pos2(player_r.left() + mx, player_r.top()),
+                                egui::pos2(player_r.right() - mx, player_r.bottom() - my),
+                            ));
                         } else {
                             let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(player_r));
                             // player bar の背景は不透明に塗る: frame の塗りだけに頼ると、
