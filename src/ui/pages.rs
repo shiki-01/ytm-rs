@@ -2663,6 +2663,15 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
 /// Settings › Sound です。
 fn settings_sound(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-sound"), None, None, |ui| {
+        // マスター音量です。player bar の slider と同じ値 (`audio` の volume) を
+        // 読み書きするため、どちらで変えても相互に反映されます。
+        setting_row(ui, tr!("settings-master-volume"), None, |ui| {
+            let mut v = (app.audio.volume() * 100.0).round();
+            if step_slider_home(ui, &mut v, (0.0, 100.0, 1.0), Some(0.0), None, |v| format!("{v}%"), tr!("settings-master-volume")).changed() {
+                app.audio.set_volume((v / 100.0).clamp(0.0, 1.0));
+            }
+        });
+        divider(ui);
         let desc = normalization_desc(app);
         setting_row(ui, tr!("settings-volume-normalization"), Some(&desc), |ui| {
             use crate::audio::Normalize;

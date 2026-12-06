@@ -98,6 +98,7 @@ settings-ratings-hold-to-remove = Hold to remove like
 ## Sound
 
 settings-sound = Sound
+settings-master-volume = Master volume
 settings-volume-normalization = Volume normalization
 settings-logarithmic-volume = Logarithmic volume
 settings-logarithmic-volume-desc = Space the volume slider out the way ears hear loudness, so quiet levels aren't squeezed into its first few pixels.

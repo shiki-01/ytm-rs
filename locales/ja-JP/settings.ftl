@@ -82,6 +82,7 @@ settings-ratings-hold-to-remove = 長押しで高評価を取り消す
 ## Sound
 
 settings-sound = サウンド
+settings-master-volume = マスター音量
 settings-volume-normalization = 音量の正規化
 settings-logarithmic-volume = 対数スケールの音量
 settings-logarithmic-volume-desc = 人の聴覚に合わせて音量スライダーの目盛りを配分し、小さい音量を細かく調整できるようにします。
