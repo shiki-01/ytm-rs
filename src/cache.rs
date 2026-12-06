@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 const DIRS: &[&str] = &[
     // Covers and thumbnails, kept so the next launch shows them at once.
     "thumbs",
+    // Streams that arrived whole while playing, kept for instant replays.
+    crate::stream_cache::DIR,
     // Romanized and translated lyrics.
     "translations",
     // The browser profile the lyrics check runs in (its token, `lyrics_jwt`, stays).

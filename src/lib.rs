@@ -64,6 +64,7 @@ mod remote;
 mod shader;
 mod sponsorblock;
 mod stream;
+mod stream_cache;
 mod theme;
 mod transfer;
 mod translate;

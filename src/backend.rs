@@ -2479,6 +2479,14 @@ impl Backend {
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));
         }
+        // A stream an earlier play buffered whole was promoted to the disk
+        // stream cache: play from that, ahead of resolving a fresh URL (which
+        // also keeps a replay going with no network at all).
+        let (dir, id) = (self.data_dir.clone(), video_id.to_owned());
+        if let Some(shared) = tokio::task::spawn_blocking(move || crate::stream_cache::load(&dir, &id)).await? {
+            log::debug!("stream {video_id}: using the disk stream cache");
+            return Ok(Found::Saved(shared));
+        }
         let (source, s) = self.resolve(video_id, Want::Play).await?;
         Ok(Found::Url(source, s))
     }
@@ -2497,9 +2505,19 @@ impl Backend {
             shared.mark_after_bot_check();
         }
         let refresh = Some(self.refresher(source, video_id, &s));
-        let (this, buffer) = (self.clone(), shared.clone());
+        let (this, buffer, id) = (self.clone(), shared.clone(), video_id.to_owned());
         self.rt.spawn(async move {
             stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh).await;
+            // A stream that arrived whole is promoted to the disk stream
+            // cache, so its next play starts from disk (and survives a brief
+            // loss of network). File streams only: an HLS buffer's blocks are
+            // segments, not one file, and a feed's file is the podcast's own.
+            if buffer.segments.is_none() && !buffer.feed && buffer.error().is_none() {
+                if let Some(bytes) = buffer.bytes() {
+                    let (dir, duration_ms, loudness_db) = (this.data_dir.clone(), buffer.duration_ms, buffer.loudness_db);
+                    let _ = tokio::task::spawn_blocking(move || crate::stream_cache::store(&dir, &id, &bytes, duration_ms, loudness_db)).await;
+                }
+            }
             // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
             // here, past the first MiB. Its HLS segments play without one; the song
             // reopens where it stopped, and the rest of the session goes that way.
