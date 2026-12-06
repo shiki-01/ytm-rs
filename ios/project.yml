@@ -79,8 +79,11 @@ targets:
     dependencies:
       - sdk: AVFoundation.framework
       - sdk: AudioToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
       - sdk: MediaPlayer.framework
       - sdk: UniformTypeIdentifiers.framework
+      - sdk: VideoToolbox.framework
       - sdk: WebKit.framework
     preBuildScripts:
       - name: Build Rust static library (build-rust.sh)

@@ -1,33 +1,43 @@
-//! Music videos as moving pictures: YouTube's H.264 in fragmented MP4, decoded on the CPU
-//! with OpenH264 and handed to the UI in time with the audio.
+//! Music videos as moving pictures: YouTube's H.264 in fragmented MP4, decoded and
+//! handed to the UI in time with the audio. The decoding itself is a backend behind
+//! one trait (see [`DecoderBackend`]): OpenH264 on the CPU everywhere but iOS, and
+//! VideoToolbox's hardware there.
 //!
 //! The audio engine stays the clock: a thread here fetches one fragment at a time from
 //! where the song is, decodes it, and keeps a few frames ready. The UI takes whichever frame
 //! is due. Nothing runs unless the listener turned video on.
 //!
-//! None of this builds for iOS: `openh264` is a `cfg(not(target_os = "ios"))` dependency
-//! (Cargo.toml), so every bit of this file that touches it is gated the same way. What
-//! stays unconditional is the generic MP4 box parsing (`be32`/`be64`/`boxes`/`find`), which
-//! `src/stream.rs` and `src/m4a.rs` (audio, not video) need on every platform, plus
-//! [`Frame`] and the public [`Player`]/[`Loop`]/[`GLOW_SIZE`]/[`glow_colors`]/[`content_uv`]
-//! surface the UI calls — on iOS these are no-op stubs with the same signatures, so
+//! Only the backends are platform-gated: `openh264` is a `cfg(not(target_os = "ios"))`
+//! dependency (Cargo.toml) and the VideoToolbox bindings are iOS-only, so each backend
+//! builds where its decoder does. Everything else is shared — the MP4 box parsing
+//! (`be32`/`be64`/`boxes`/`find`, which `src/stream.rs` and `src/m4a.rs` need on every
+//! platform), the fragment fetching, the clock-keeping [`Player`] and [`Loop`] — so
 //! `src/ui/{mod,layout,responses}.rs` need no `#[cfg]` of their own.
 
-use std::sync::Arc;
-
-#[cfg(not(target_os = "ios"))]
 use std::cell::RefCell;
-#[cfg(not(target_os = "ios"))]
-use std::collections::{BinaryHeap, VecDeque};
-#[cfg(not(target_os = "ios"))]
+use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::Mutex;
-#[cfg(not(target_os = "ios"))]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(target_os = "ios"))]
 use std::time::Duration;
 
 #[cfg(not(target_os = "ios"))]
+use std::collections::BinaryHeap;
+#[cfg(target_os = "ios")]
+use std::ffi::{c_int, c_void};
+#[cfg(target_os = "ios")]
+use std::ptr::NonNull;
+
+#[cfg(not(target_os = "ios"))]
 use openh264::OpenH264API;
+#[cfg(target_os = "ios")]
+use objc2_core_foundation::{CFRetained, OSStatus};
+#[cfg(target_os = "ios")]
+use objc2_core_media::{CMTime, CMVideoFormatDescription};
+#[cfg(target_os = "ios")]
+use objc2_core_video::{CVImageBuffer, CVPixelBuffer};
+#[cfg(target_os = "ios")]
+use objc2_video_toolbox::{VTDecodeInfoFlags, VTDecompressionSession};
 #[cfg(not(target_os = "ios"))]
 use openh264::decoder::{Decoder, DecoderConfig, Flush};
 #[cfg(not(target_os = "ios"))]
@@ -37,13 +47,10 @@ use crate::audio::AudioStatus;
 use crate::innertube::VideoStream;
 
 /// Frames kept ready: under half a second, about 30 MB at 720p.
-#[cfg(not(target_os = "ios"))]
 const READY: usize = 12;
 /// Decoded this far behind the clock, a frame isn't worth converting: it would never show.
-#[cfg(not(target_os = "ios"))]
 const LATE: f64 = 0.05;
 /// The clock this far before what's waiting to show is a seek back.
-#[cfg(not(target_os = "ios"))]
 const SEEK_BACK: f64 = 0.5;
 
 // ---------------------------------------------------------------------------- MP4
@@ -76,7 +83,6 @@ pub(crate) fn find<'a>(b: &'a [u8], path: &[&str]) -> Option<&'a [u8]> {
 }
 
 /// What the start of the file says about all of it.
-#[cfg(not(target_os = "ios"))]
 #[derive(Debug, PartialEq)]
 pub struct Track {
     /// The decoder's setup, as length-prefixed-free NAL units with start codes.
@@ -98,7 +104,6 @@ pub struct Track {
 /// How a picture's numbers turn into colours, as its stream's header says: the range black
 /// and white are at, and the matrix. A stream that doesn't say gets YouTube's own: TV range
 /// (black at 16, white at 235) and BT.709, which its H.264 is at every size.
-#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Colors {
     full_range: bool,
@@ -143,7 +148,6 @@ impl ToRgb {
 
 /// What a sequence parameter set (an SPS NAL unit, header byte and all) says of colours, from
 /// its video usability information; `None` if it's cut short.
-#[cfg(not(target_os = "ios"))]
 fn sps_colors(nal: &[u8]) -> Option<Colors> {
     if nal.first()? & 0x1f != 7 {
         return None;
@@ -238,13 +242,11 @@ fn sps_colors(nal: &[u8]) -> Option<Colors> {
 }
 
 /// Reads an SPS bit by bit.
-#[cfg(not(target_os = "ios"))]
 struct Bits<'a> {
     b: &'a [u8],
     at: usize,
 }
 
-#[cfg(not(target_os = "ios"))]
 impl Bits<'_> {
     fn bit(&mut self) -> Option<u32> {
         let byte = *self.b.get(self.at / 8)?;
@@ -275,7 +277,6 @@ impl Bits<'_> {
     }
 }
 
-#[cfg(not(target_os = "ios"))]
 fn parse_track(moov: &[u8]) -> Option<Track> {
     let mdia = ["trak", "mdia"];
     let mdhd = find(moov, &[mdia[0], mdia[1], "mdhd"])?;
@@ -311,7 +312,6 @@ fn parse_track(moov: &[u8]) -> Option<Track> {
 }
 
 /// One piece of the file, from its index.
-#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fragment {
     offset: u64,
@@ -321,8 +321,7 @@ pub struct Fragment {
 }
 
 /// The `sidx` box's fragments. `after`: the byte right after the box, where offsets count from.
-#[cfg(not(target_os = "ios"))]
-fn parse_index(sidx: &[u8], after: u64) -> Option<Vec<Fragment>> {
+pub fn parse_index(sidx: &[u8], after: u64) -> Option<Vec<Fragment>> {
     let v1 = *sidx.first()? == 1;
     let timescale = be32(sidx, 8)? as f64;
     let (mut time, first, mut at) = if v1 { (be64(sidx, 12)?, be64(sidx, 20)?, 28) } else { (be32(sidx, 12)? as u64, be32(sidx, 16)? as u64, 20) };
@@ -341,13 +340,11 @@ fn parse_index(sidx: &[u8], after: u64) -> Option<Vec<Fragment>> {
 }
 
 /// The fragment holding `secs`.
-#[cfg(not(target_os = "ios"))]
-fn fragment_at(fragments: &[Fragment], secs: f64) -> usize {
+pub fn fragment_at(fragments: &[Fragment], secs: f64) -> usize {
     fragments.partition_point(|f| f.start <= secs).saturating_sub(1)
 }
 
 /// A frame's bytes in the fragment, and when it shows.
-#[cfg(not(target_os = "ios"))]
 #[derive(Debug, PartialEq)]
 struct Sample {
     at: usize,
@@ -360,7 +357,6 @@ struct Sample {
 }
 
 /// The samples of a whole fragment (`moof` and `mdat` pairs), in decode order.
-#[cfg(not(target_os = "ios"))]
 fn parse_fragment(b: &[u8], track: &Track) -> Vec<Sample> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -376,7 +372,6 @@ fn parse_fragment(b: &[u8], track: &Track) -> Vec<Sample> {
     out
 }
 
-#[cfg(not(target_os = "ios"))]
 fn parse_moof(moof: &[u8], moof_at: usize, track: &Track, out: &mut Vec<Sample>) -> Option<()> {
     let traf = find(moof, &["traf"])?;
     let tfhd = find(traf, &["tfhd"])?;
@@ -470,7 +465,6 @@ pub struct Frame {
 pub const GLOW_SIZE: [usize; 2] = [32, 18];
 
 /// The frame's colours at [`GLOW_SIZE`], as averages of a few pixels from each block.
-#[cfg(not(target_os = "ios"))]
 pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
     let ([w, h], [gw, gh]) = (frame.size, GLOW_SIZE);
     let mut out = Vec::with_capacity(gw * gh);
@@ -493,17 +487,10 @@ pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
     out
 }
 
-/// No video on iOS (see the module doc): nothing to average, so the glow stays off.
-#[cfg(target_os = "ios")]
-pub fn glow_colors(_frame: &egui::ColorImage) -> Vec<[f32; 3]> {
-    vec![[0.0; 3]; GLOW_SIZE[0] * GLOW_SIZE[1]]
-}
-
 /// The part of a frame inside black bars that came with the video (a 4:3 video sent as 16:9,
 /// a film letterboxed in it), as a fraction of the frame. `None` when the frame is too dark
 /// at its edges to tell. Bars count only as wide on both sides, so a dark scene at one edge
 /// doesn't crop the picture.
-#[cfg(not(target_os = "ios"))]
 pub fn content_uv(frame: &egui::ColorImage) -> Option<egui::Rect> {
     let [w, h] = frame.size;
     if w < 32 || h < 32 || frame.pixels.len() < w * h {
@@ -533,13 +520,6 @@ pub fn content_uv(frame: &egui::ColorImage) -> Option<egui::Rect> {
     ))
 }
 
-/// No video on iOS (see the module doc): never anything to crop.
-#[cfg(target_os = "ios")]
-pub fn content_uv(_frame: &egui::ColorImage) -> Option<egui::Rect> {
-    None
-}
-
-#[cfg(not(target_os = "ios"))]
 #[derive(Default)]
 struct Shared {
     frames: Mutex<VecDeque<Frame>>,
@@ -548,21 +528,12 @@ struct Shared {
 }
 
 /// A video being decoded along with the audio. Stops when dropped.
-#[cfg(not(target_os = "ios"))]
 pub struct Player {
     shared: Arc<Shared>,
     status: Arc<AudioStatus>,
     height: u32,
 }
 
-/// No video on iOS (see the module doc): a stub with [`Player`]'s desktop signature, so
-/// `src/ui/{mod,layout,responses}.rs` need no `#[cfg]` of their own. It never plays
-/// anything: `failed()` is always true, so callers fall back the same way they would for a
-/// real player that couldn't start.
-#[cfg(target_os = "ios")]
-pub struct Player;
-
-#[cfg(not(target_os = "ios"))]
 impl Player {
     pub fn start(stream: VideoStream, http: reqwest::Client, status: Arc<AudioStatus>) -> Self {
         let height = stream.height;
@@ -602,26 +573,6 @@ impl Player {
     }
 }
 
-#[cfg(target_os = "ios")]
-impl Player {
-    pub fn start(_stream: VideoStream, _http: reqwest::Client, _status: Arc<AudioStatus>) -> Self {
-        Self
-    }
-
-    pub fn height(&self) -> u32 {
-        0
-    }
-
-    pub fn take_due(&self) -> Option<Frame> {
-        None
-    }
-
-    pub fn failed(&self) -> bool {
-        true
-    }
-}
-
-#[cfg(not(target_os = "ios"))]
 impl Drop for Player {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -632,7 +583,6 @@ impl Drop for Player {
 /// (length-prefixed NAL units) with the times they show and are decoded at, and
 /// frames come out as [`Frame`]s — the times on them are the backend's own pairing,
 /// so nothing outside a backend has to guess which sample a picture belongs to.
-#[cfg(not(target_os = "ios"))]
 trait DecoderBackend {
     /// Feed one sample: the frames it completes, in display order — usually none or
     /// one. A sample the decoder refuses completes nothing.
@@ -646,6 +596,12 @@ trait DecoderBackend {
 #[cfg(not(target_os = "ios"))]
 fn new_backend(track: &Track, shrink: Option<u32>) -> anyhow::Result<Box<dyn DecoderBackend>> {
     Ok(Box::new(OpenH264Backend::new(track, shrink)?))
+}
+
+/// iOS's decoder is the hardware's, through VideoToolbox.
+#[cfg(target_os = "ios")]
+fn new_backend(track: &Track, shrink: Option<u32>) -> anyhow::Result<Box<dyn DecoderBackend>> {
+    Ok(Box::new(VtBackend::new(track, shrink)?))
 }
 
 /// OpenH264, decoded on the CPU: every platform but iOS, which has no `openh264`
@@ -698,6 +654,288 @@ impl DecoderBackend for OpenH264Backend {
     }
 }
 
+/// VideoToolbox, decoded by the hardware: iOS's backend, where there is no
+/// `openh264` to build. The samples go in as they sit in the file — AVCC is the
+/// form VideoToolbox takes, so the annex-b step OpenH264 needs has no place
+/// here — and frames come back through the session's output callback with their
+/// own presentation times on them, converted there and then: a pixel buffer is
+/// only borrowed for the length of the callback.
+#[cfg(target_os = "ios")]
+struct VtBackend {
+    session: CFRetained<VTDecompressionSession>,
+    /// What the samples are described to the session as; it is held because the
+    /// sample buffers are made against it.
+    format: CFRetained<CMVideoFormatDescription>,
+    /// Where the callback puts the frames it makes, in the order it makes them:
+    /// presentation order, as they come off the hardware.
+    out: Arc<VtOut>,
+    /// The track's timescale, for turning seconds into `CMTime`s (and back, in
+    /// the callback, which reads the seconds off the time it is handed).
+    timescale: i32,
+    /// One sample's length in timescale units, as the track's defaults give it
+    /// (0 where they don't): a sample buffer needs a duration, and this is it.
+    duration: i64,
+}
+
+/// The callback's other end: the frames a session has made, waiting to be taken.
+#[cfg(target_os = "ios")]
+struct VtOut {
+    frames: Mutex<VecDeque<Frame>>,
+}
+
+#[cfg(target_os = "ios")]
+impl VtBackend {
+    fn new(track: &Track, _shrink: Option<u32>) -> anyhow::Result<Self> {
+        use objc2_core_foundation::{CFDictionary, CFNumber, CFType};
+        use objc2_core_media::CMVideoFormatDescriptionCreateFromH264ParameterSets;
+        use objc2_core_video::kCVPixelBufferPixelFormatTypeKey;
+        use objc2_video_toolbox::VTDecompressionOutputCallbackRecord;
+
+        // A clip's frames are decoded whole, where OpenH264's are shrunk to the
+        // cover as they convert: the size a pixel buffer comes out at is a
+        // property of the stream, which a `Track` does not carry, and a cover
+        // holds only a few frames at a time.
+        let timescale = i32::try_from(track.timescale).unwrap_or(1_000_000);
+        // The format description is made from the parameter sets as they sit in
+        // the `avcC` box, which `parse_track` kept raw for this.
+        if track.sps.is_empty() || track.pps.is_empty() {
+            anyhow::bail!("no parameter sets");
+        }
+        let mut pointers: Vec<NonNull<u8>> = track
+            .sps
+            .iter()
+            .chain(&track.pps)
+            .map(|nal| NonNull::new(nal.as_ptr() as *mut u8).expect("a parameter set"))
+            .collect();
+        let mut sizes: Vec<usize> = track.sps.iter().chain(&track.pps).map(Vec::len).collect();
+        let mut format: *const CMVideoFormatDescription = std::ptr::null();
+        let status = unsafe {
+            CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                None,
+                pointers.len(),
+                NonNull::new(pointers.as_mut_ptr()).expect("the pointers"),
+                NonNull::new(sizes.as_mut_ptr()).expect("the sizes"),
+                track.nal_len as c_int,
+                NonNull::new(&mut format).expect("the out pointer"),
+            )
+        };
+        if status != 0 || format.is_null() {
+            anyhow::bail!("VideoToolbox: no format description (status {status})");
+        }
+        let format = unsafe {
+            CFRetained::from_raw(NonNull::new(format as *mut CMVideoFormatDescription).expect("just made"))
+        };
+        // BGRA out: the hardware converts the colours itself, so what is left
+        // here is swapping two channels on the way into a `ColorImage`.
+        let bgra = CFNumber::new_i32(0x4247_5241);
+        let key: &CFType = kCVPixelBufferPixelFormatTypeKey.as_ref();
+        let value: &CFType = bgra.as_ref();
+        let attributes = CFDictionary::<CFType, CFType>::from_slices(&[key], &[value]);
+        let out = Arc::new(VtOut { frames: Mutex::new(VecDeque::new()) });
+        let record = VTDecompressionOutputCallbackRecord {
+            decompressionOutputCallback: Some(vt_output),
+            decompressionOutputRefCon: Arc::as_ptr(&out) as *mut c_void,
+        };
+        let mut session: *mut VTDecompressionSession = std::ptr::null_mut();
+        let status = unsafe {
+            VTDecompressionSession::create(
+                None,
+                &format,
+                None,
+                Some(attributes.as_ref()),
+                &record,
+                NonNull::new(&mut session).expect("the out pointer"),
+            )
+        };
+        if status != 0 || session.is_null() {
+            anyhow::bail!("VideoToolbox: no session (status {status})");
+        }
+        let session = unsafe { CFRetained::from_raw(NonNull::new(session).expect("just made")) };
+        Ok(Self {
+            session,
+            format,
+            out,
+            timescale,
+            duration: i64::try_from(track.default_duration).unwrap_or(0),
+        })
+    }
+
+    /// A sample's time in this track: seconds on the timescale.
+    fn time(&self, secs: f64) -> CMTime {
+        unsafe { CMTime::new((secs * self.timescale as f64).round() as i64, self.timescale) }
+    }
+
+    /// One sample buffer holding `sample` as it sits in the file, timed at
+    /// `pts`/`dts`. `None` is a sample that could not be wrapped, which the
+    /// caller reads as a frame that never comes.
+    fn sample(&self, sample: &[u8], pts: f64, dts: f64) -> Option<CFRetained<objc2_core_media::CMSampleBuffer>> {
+        use objc2_core_media::{
+            CMBlockBuffer, CMBlockBufferFlags, CMSampleBuffer, CMSampleTimingInfo,
+        };
+        let mut block: *mut CMBlockBuffer = std::ptr::null_mut();
+        let status = unsafe {
+            CMBlockBuffer::create_with_memory_block(
+                None,
+                std::ptr::null_mut(),
+                sample.len(),
+                None,
+                std::ptr::null(),
+                0,
+                sample.len(),
+                CMBlockBufferFlags::empty(),
+                NonNull::new(&mut block).expect("the out pointer"),
+            )
+        };
+        if status != 0 || block.is_null() {
+            return None;
+        }
+        let block = unsafe { CFRetained::from_raw(NonNull::new(block).expect("just made")) };
+        let status = unsafe {
+            CMBlockBuffer::replace_data_bytes(
+                NonNull::new(sample.as_ptr() as *mut c_void).expect("the sample"),
+                &block,
+                0,
+                sample.len(),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let timing = CMSampleTimingInfo {
+            duration: unsafe { CMTime::new(self.duration, self.timescale) },
+            presentationTimeStamp: self.time(pts),
+            decodeTimeStamp: self.time(dts),
+        };
+        let size = sample.len();
+        let mut made: *mut CMSampleBuffer = std::ptr::null_mut();
+        let status = unsafe {
+            CMSampleBuffer::create(
+                None,
+                Some(&block),
+                true,
+                None,
+                std::ptr::null_mut(),
+                Some(self.format.as_ref()),
+                1,
+                1,
+                &timing,
+                1,
+                &size,
+                NonNull::new(&mut made).expect("the out pointer"),
+            )
+        };
+        if status != 0 || made.is_null() {
+            return None;
+        }
+        Some(unsafe { CFRetained::from_raw(NonNull::new(made).expect("just made")) })
+    }
+}
+
+#[cfg(target_os = "ios")]
+impl DecoderBackend for VtBackend {
+    fn decode(&mut self, sample: &[u8], pts: f64, dts: f64) -> Vec<Frame> {
+        use objc2_video_toolbox::VTDecodeFrameFlags;
+        let Some(buffer) = self.sample(sample, pts, dts) else {
+            return Vec::new();
+        };
+        // No flags: the decode finishes, and the callback has run, before this
+        // returns — so what a sample makes is here to take, as with OpenH264.
+        let status = unsafe {
+            self.session.decode_frame(
+                &buffer,
+                VTDecodeFrameFlags::empty(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 {
+            return Vec::new();
+        }
+        self.out.frames.lock().unwrap().drain(..).collect()
+    }
+
+    fn flush(&mut self) -> Vec<Frame> {
+        unsafe { self.session.wait_for_asynchronous_frames() };
+        self.out.frames.lock().unwrap().drain(..).collect()
+    }
+}
+
+#[cfg(target_os = "ios")]
+impl Drop for VtBackend {
+    fn drop(&mut self) {
+        // No more callbacks after this: the session is what makes them, and the
+        // `out` they are made into is dropped after it.
+        unsafe { self.session.invalidate() };
+    }
+}
+
+/// VideoToolbox's output: a frame's pixels, borrowed for the length of the
+/// call, so the conversion to a [`Frame`] happens here. BGRA was asked for
+/// when the session was made, which leaves swapping the blue and the red on
+/// the way into the `ColorImage`.
+#[cfg(target_os = "ios")]
+unsafe extern "C-unwind" fn vt_output(
+    ref_con: *mut c_void,
+    _source_frame: *mut c_void,
+    status: OSStatus,
+    _flags: VTDecodeInfoFlags,
+    image: *mut CVImageBuffer,
+    pts: CMTime,
+    _duration: CMTime,
+) {
+    if status != 0 || ref_con.is_null() || image.is_null() {
+        return;
+    }
+    let out = unsafe { &*(ref_con as *const VtOut) };
+    let Some(frame) = (unsafe { bgra_frame(&*image, pts.seconds()) }) else {
+        return;
+    };
+    out.frames.lock().unwrap().push_back(frame);
+}
+
+/// A pixel buffer's pixels as a [`Frame`] at `pts`: its rows, widened by its
+/// stride, with the blue and the red swapped. `None` is a buffer that is not
+/// the BGRA that was asked for, or that cannot be read.
+#[cfg(target_os = "ios")]
+fn bgra_frame(buffer: &CVPixelBuffer, pts: f64) -> Option<Frame> {
+    use objc2_core_video::{
+        CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
+        CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
+        CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    };
+    // 'BGRA': the form the session was made to hand over.
+    if CVPixelBufferGetPixelFormatType(buffer) != 0x4247_5241 {
+        return None;
+    }
+    if CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) != 0 {
+        return None;
+    }
+    let (w, h) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer));
+    let stride = CVPixelBufferGetBytesPerRow(buffer);
+    let base = CVPixelBufferGetBaseAddress(buffer) as *const u8;
+    let image = (!base.is_null() && w > 0 && h > 0).then(|| {
+        let mut pixels = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let row = unsafe { base.add(y * stride) };
+            for x in 0..w {
+                let px = unsafe { row.add(x * 4) };
+                pixels.push(egui::Color32::from_rgb(
+                    unsafe { *px.add(2) },
+                    unsafe { *px.add(1) },
+                    unsafe { *px },
+                ));
+            }
+        }
+        egui::ColorImage {
+            size: [w, h],
+            source_size: egui::vec2(w as f32, h as f32),
+            pixels,
+        }
+    });
+    CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly);
+    image.map(|image| Frame { pts, image })
+}
+
 /// Times as sorted on the way out of the decoder, which returns frames in display order.
 #[cfg(not(target_os = "ios"))]
 #[derive(PartialEq)]
@@ -734,7 +972,6 @@ fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorI
     egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
 }
 
-#[cfg(not(target_os = "ios"))]
 fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     // One for all of the video's requests: once on the second host, each goes there.
@@ -831,7 +1068,6 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
 /// Where to start decoding over when the clock has jumped: back before what's waiting to
 /// show, or on past the fragment being decoded, `current` (decoding the rest of it would
 /// only make pictures too late to show, and each fragment starts with one of its own).
-#[cfg(not(target_os = "ios"))]
 fn seek_target(fragments: &[Fragment], current: usize, clock: f64, showing_from: f64) -> Option<usize> {
     let at = fragment_at(fragments, clock);
     (clock < showing_from - SEEK_BACK || (at > current && current < fragments.len())).then_some(at)
@@ -839,7 +1075,6 @@ fn seek_target(fragments: &[Fragment], current: usize, clock: f64, showing_from:
 
 /// Whether nothing is decoded from this sample's picture (`nal_ref_idc` 0 on all of its
 /// slices): it can be left out when it wouldn't show anyway.
-#[cfg(not(target_os = "ios"))]
 fn disposable(sample: &[u8], nal_len: usize) -> bool {
     let (mut i, mut slices) = (0, 0);
     while i + nal_len <= sample.len() {
@@ -861,7 +1096,6 @@ fn disposable(sample: &[u8], nal_len: usize) -> bool {
 /// A range of the video, read as it arrives. One that breaks off goes on from where it got
 /// to, three times. A host that can't be reached or answers nothing passes it to the
 /// second host the URL names, as the audio does (#372).
-#[cfg(not(target_os = "ios"))]
 struct Download<'a> {
     rt: &'a tokio::runtime::Runtime,
     http: &'a reqwest::Client,
@@ -872,7 +1106,6 @@ struct Download<'a> {
     tries: u32,
 }
 
-#[cfg(not(target_os = "ios"))]
 impl Download<'_> {
     /// Add what has arrived since to `buf`: false once all of it has.
     fn more(&mut self, buf: &mut Vec<u8>) -> anyhow::Result<bool> {
@@ -922,7 +1155,6 @@ impl Download<'_> {
 
 /// Refused, or nothing in the request's 30 s: worth the second host. A status (a 403 for
 /// an expired URL) isn't the host's doing.
-#[cfg(not(target_os = "ios"))]
 fn unresponsive(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_connect() || e.is_timeout())
 }
@@ -931,7 +1163,6 @@ fn unresponsive(e: &anyhow::Error) -> bool {
 
 /// Frames of an animated cover kept ready: it needn't keep time with anything, and each is
 /// a few MB.
-#[cfg(not(target_os = "ios"))]
 const LOOP_READY: usize = 3;
 
 /// `yuv` at 1/`step` of its size, as [`to_image`] has its colours. Smaller in the
@@ -961,7 +1192,6 @@ fn scaled_image(yuv: &openh264::decoder::DecodedYUV, step: usize, colors: Colors
 
 /// An animated cover: a clip looping on its own clock, which only runs while the music
 /// plays. Stops when dropped.
-#[cfg(not(target_os = "ios"))]
 pub struct Loop {
     shared: Arc<Shared>,
     /// Seconds of the clip shown, all laps together.
@@ -970,13 +1200,6 @@ pub struct Loop {
     started: bool,
 }
 
-/// No video on iOS (see the module doc): a stub with [`Loop`]'s desktop signature, so
-/// `src/ui/layout.rs`/`src/ui/responses.rs` need no `#[cfg]` of their own. It never
-/// shows anything: `failed()` is always true, the same as a real clip that couldn't start.
-#[cfg(target_os = "ios")]
-pub struct Loop;
-
-#[cfg(not(target_os = "ios"))]
 impl Loop {
     /// `side`: the cover's size in px, which picks the rendition and the frames' size.
     pub fn start(url: String, http: reqwest::Client, side: u32) -> Self {
@@ -1021,22 +1244,6 @@ impl Loop {
 
 }
 
-#[cfg(target_os = "ios")]
-impl Loop {
-    pub fn start(_url: String, _http: reqwest::Client, _side: u32) -> Self {
-        Self
-    }
-
-    pub fn take_due(&mut self, _now: f64, _playing: bool) -> Option<Frame> {
-        None
-    }
-
-    pub fn failed(&self) -> bool {
-        true
-    }
-}
-
-#[cfg(not(target_os = "ios"))]
 impl Drop for Loop {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -1045,7 +1252,6 @@ impl Drop for Loop {
 
 /// A clip's frame times from its first frame, and how long one lap lasts: up to the last
 /// frame's end, a frame's usual step after it.
-#[cfg(not(target_os = "ios"))]
 fn loop_times(pts: &[f64]) -> (Vec<f64>, f64) {
     let mut sorted = pts.to_vec();
     sorted.sort_by(f64::total_cmp);
@@ -1064,7 +1270,6 @@ fn loop_times(pts: &[f64]) -> (Vec<f64>, f64) {
     (pts.iter().map(|p| p - first).collect(), last - first + step)
 }
 
-#[cfg(not(target_os = "ios"))]
 fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let clip = rt.block_on(crate::canvas::load(http, url, side))?;

@@ -106,6 +106,12 @@ eframe = { version = "0.37", default-features = false, features = ["wgpu_no_defa
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal"] }
 # rquickjs-sys ships no prebuilt bindings for iOS targets, so generate them via bindgen at build time.
 rquickjs = { version = "0.14.0", features = ["bindgen"] }
+# Music videos on iOS: VideoToolbox decodes the H.264 in hardware (video.rs's
+# backend there), where OpenH264 isn't built. The bindings are objc2's, as on macOS.
+objc2-core-foundation = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-video-toolbox = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
