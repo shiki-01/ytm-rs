@@ -2627,17 +2627,20 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// seek knob の描画本体。bar 本体と同じ painter で描く (同じ LayerId・同じ
-/// 描画経路) が、`player_bar` の最後に呼ぶことで、bar 自身の内容
-/// (ジャケットやボタン) より後に描かれ、それらに隠れない。以前は前面
-/// layer に置いていたため Now Playing の sheet の上に knob だけが漏れて
-/// 見え、`ctx.layer_painter` 経由ではページコンテンツより下の layer に
-/// 落ちていた。正しい順序は ページコンテンツ < ミニプレイヤー (knob を
-/// 含む) < Now Playing で、それは bar 自身の layer が担う。bar の clip には
-/// 収まらないため、clip だけ画面全体へ広げ、bar の上端より上へはみ出す
-/// 部分も描く。
+/// seek knob の描画本体。bar の Ui の painter では描かない:
+/// `Painter::with_clip_rect` は置換ではなく既存の clip との交差であるため、
+/// `Rect::EVERYTHING` を渡しても bar (chrome パネル) の clip に戻ってしまい、
+/// bar の上端より上へはみ出す部分が切れていた (以前の実装が効かなかった
+/// 理由)。代わりに chrome パネルと同じ `Order::Panel` の新しい layer へ
+/// `layer_painter` で描く。この layer は `player_bar` の中 (パネルの表示後)
+/// で初めて触れられるため、同 Order 内ではパネル自身の layer の後ろに
+/// 挿入され、順序は ページコンテンツ < ミニプレイヤー本体 < knob <
+/// Now Playing (Order::Middle / Foreground) になる。前面の layer に
+/// 置かないため、Now Playing の sheet の上に knob だけが漏れることもない。
+/// `layer_painter` の clip は content rect (画面全体) が既定であり、
+/// パネルの clip には切り取られない。
 fn paint_seek_knob(ui: &Ui, knob: Pos2, k: f32, chrome: &crate::preset::Chrome, progress_color: Color32, accent: Color32) {
-    let over = ui.painter().clone().with_clip_rect(egui::Rect::EVERYTHING);
+    let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Panel, egui::Id::unique("seek-knob")));
     // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
     // 白で、その周りに hairline がある。Windows の明るい slider と同様である。
     let edge = (theme::light() && crate::preset::hex(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
