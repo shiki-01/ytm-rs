@@ -1881,7 +1881,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let cover = if on_art { cover.on_hover_cursor(egui::CursorIcon::PointingHand) } else { cover };
     // Full screen には player bar がない: そこでは cover が player であり、自前の buttons と dimming を持つ。
     let player = app.fullscreen && art.width() >= 280.0;
-    let hover = theme::anim_bool(ui.ctx(), ("cover-playback-hover", &track.id), !player && cover.hovered() && on_art, 0.16);
+    // スマホ版では hover (タッチ時の押下) での暗転と再生 / 停止ボタンの
+    // オーバーレイも出さない (クリックでの再生切替を無効化したのと対)。
+    let phone = super::shell::phone_layout(ui.ctx());
+    let hover = theme::anim_bool(ui.ctx(), ("cover-playback-hover", &track.id), !player && !phone && cover.hovered() && on_art, 0.16);
     if hover > 0.0 {
         if round {
             ui.painter().circle_filled(art.center(), art.width() / 2.0, theme::shade(cs.hover_dim * hover));
@@ -1898,7 +1901,6 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // 切り替えない。デスクトップでは従来どおり切り替える。動画モードの
     // ダブルクリックでの全画面化はスマホ版でも残すため、その打ち消しの
     // TogglePlay はデスクトップでのみ積む。
-    let phone = super::shell::phone_layout(ui.ctx());
     if video.is_some() && cover.double_clicked() && on_art {
         if !phone {
             // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
