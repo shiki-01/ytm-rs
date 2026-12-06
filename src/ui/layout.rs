@@ -2068,9 +2068,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
     if np.show_transport_row {
         // transport 列も同様に、実幅 (icon_button のセルは glyph size + 16、間隔 14) で
-        // 中央に置く: (34 + 38 + 46 + 38 + 34) + 14 * 4 = 246。
-        // スマートフォン向けは再生ボタンが白い円 (直径 46) になり、実幅は 254。
-        let row_w = if phone_np { 254.0 } else { 246.0 };
+        // 中央に置く。再生ボタンは両レイアウトとも白い円で、セル幅は 60:
+        // スマートフォン向けは (34 + 35 + 60 + 35 + 34) + 14 * 4 = 254、
+        // デスクトップは (34 + 38 + 60 + 38 + 34) + 14 * 4 = 260。
+        let row_w = if phone_np { 254.0 } else { 260.0 };
         let r = Rect::from_center_size(pos2(col.center().x, extra_y + 30.0), vec2(row_w, 46.0));
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         transport_row(app, &mut rui, phone_np);
@@ -2141,7 +2142,7 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
     let band = ui.max_rect();
     let gap = 14.0;
     let side = if phone { 35.0 } else { 38.0 };
-    let play_w = if phone { 60.0 } else { 46.0 };
+    let play_w = 60.0;
     let widths = [34.0, side, play_w, side, 34.0];
     let total: f32 = widths.iter().sum::<f32>() + gap * 4.0;
     let mut x = band.center().x - total / 2.0;
@@ -2159,13 +2160,15 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
     let playing = app.playing() || app.buffering;
     let play = if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
     let play_rect = cell(widths[2]);
-    if phone {
-        // スマートフォン向け (Figma 指定): 白固定の円 (直径 46) を塗り、グリフは
-        // フォントではなく図形で濃色に描く (円をくり抜いた見た目にする)。
-        let resp = named(ui.interact(play_rect, ui.scope_id().with("np-play-phone"), Sense::click()), play).on_hover_text(play).on_hover_cursor(egui::CursorIcon::PointingHand);
+    {
+        // 再生ボタン (両レイアウト共通): 白固定の円を塗り、グリフはフォントでは
+        // なく図形で、その曲のアクセントカラーで描く。円は直径 50 で、セルの
+        // 幅 60 の内側に収まる。
+        let resp = named(ui.interact(play_rect, ui.scope_id().with("np-play"), Sense::click()), play).on_hover_text(play).on_hover_cursor(egui::CursorIcon::PointingHand);
         let center = play_rect.center();
-        ui.painter().circle_filled(center, 23.0, Color32::WHITE);
-        let ink = Color32::from_gray(12);
+        let k = if resp.is_pointer_button_down_on() { 0.94 } else if resp.hovered() { 1.05 } else { 1.0 };
+        ui.painter().circle_filled(center, 25.0 * k, Color32::WHITE);
+        let ink = app.accent_color();
         if playing {
             // 一時停止: 塗りの2本バー。
             for dx in [-5.5, 5.5] {
@@ -2179,8 +2182,6 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
         if resp.clicked() {
             app.actions.push(Action::TogglePlay);
         }
-    } else if widgets::icon_button_in(ui, play_rect, if playing { icon::PAUSE } else { icon::PLAY }, 30.0, play, true).clicked() {
-        app.actions.push(Action::TogglePlay);
     }
     if widgets::icon_button_in(ui, cell(widths[3]), icon::SKIP_FORWARD, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-next"), false).clicked() {
         app.next();
