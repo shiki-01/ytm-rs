@@ -1867,11 +1867,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let grown = if np.cover_play_hover != 1.0 && ui.rect_contains_pointer(Rect::from_center_size(art.center(), Vec2::splat(np.cover_play_px))) { np.cover_play_hover } else { 1.0 };
         widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
     }
+    // スマホ版 (狭い幅のレイアウト) では、ジャケットのクリックで再生 / 一時停止を
+    // 切り替えない。デスクトップでは従来どおり切り替える。動画モードの
+    // ダブルクリックでの全画面化はスマホ版でも残すため、その打ち消しの
+    // TogglePlay はデスクトップでのみ積む。
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
     if video.is_some() && cover.double_clicked() && on_art {
-        // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
-        app.actions.push(Action::TogglePlay);
+        if !phone {
+            // 2回の clicks のうち最初の1回で pause した、または play した: 元の状態に戻す。
+            app.actions.push(Action::TogglePlay);
+        }
         app.set_video_fullscreen(ui.ctx(), true);
-    } else if cover.clicked() && on_art {
+    } else if cover.clicked() && on_art && !phone {
         app.actions.push(Action::TogglePlay);
     }
     // 動画モード: pointer が動画の上にある間は、右上に picture in picture、右下に
