@@ -175,7 +175,9 @@ pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &
             }
         }
         ctx.data_mut(|d| match &cur {
-            Some(id) => d.insert_temp(last_id, id.clone()),
+            Some(id) => {
+                d.insert_temp(last_id, id.clone());
+            }
             None => d.remove::<String>(last_id),
         });
     }
