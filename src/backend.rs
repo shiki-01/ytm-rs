@@ -2064,6 +2064,10 @@ impl Backend {
         };
         // If the song's audio won't start after all, the music video plays instead.
         let fallback = song.is_some().then(|| (self.clone(), listed.to_owned(), report));
+        // A song that gets played keeps its cover and its listing (see pin_played).
+        if let Some(track) = song.as_ref().or(song_of) {
+            self.pin_played(track);
+        }
         if let Some(song) = song {
             log::info!("play {listed} as its {} {video_id}", if song.has_video() { "music video" } else { "song" });
             // Carried over, the UI has it already.
@@ -2242,6 +2246,43 @@ impl Backend {
         if let Some((_, _, old)) = self.staged.lock().unwrap().take() {
             self.cancel_if_not_current(&old);
         }
+    }
+
+    /// Keep a played song's cover and listing: the song goes into the played
+    /// store, and its cover is pinned in the thumbnail disk cache (every size
+    /// the UI asks it at, so whichever copy is on disk is kept against
+    /// trimming). The size the loader's own cap would keep off the disk is
+    /// fetched and stored here when it isn't cached yet. Off the playback
+    /// path: none of this delays the start.
+    fn pin_played(&self, track: &Track) {
+        let (this, track) = (self.clone(), track.clone());
+        self.spawn(async move {
+            let Some(base) = model::pick(&track.thumbs, 544).map(str::to_owned) else { return };
+            // The sizes the UI asks a cover at (see the UI's fetch steps).
+            let uris: Vec<String> = [60, 120, 180, 240, 360, 544, 720, 960, 1200].into_iter().map(|px| sized(&base, px)).collect();
+            let canonical = sized(&base, 544);
+            let (dir, t) = (this.data_dir.clone(), track.clone());
+            let pins = uris.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::played::record(&dir, &t);
+                crate::images::pin_cover(&dir, &base);
+                for uri in &pins {
+                    crate::images::pin_cover(&dir, uri);
+                }
+            })
+            .await;
+            if !crate::images::cover_cached(&this.data_dir, &canonical) {
+                let fetched = async {
+                    let resp = this.http().get(&canonical).send().await?.error_for_status()?;
+                    Ok::<_, reqwest::Error>(resp.bytes().await?)
+                }
+                .await;
+                if let Ok(bytes) = fetched {
+                    let dir = this.data_dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || crate::images::store_cover(&dir, &canonical, &bytes)).await;
+                }
+            }
+        });
     }
 
     fn spawn_report_play(&self, id: String, generation: u64) {

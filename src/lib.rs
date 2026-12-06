@@ -57,6 +57,7 @@ mod model;
 mod node;
 mod notify;
 mod opus;
+mod played;
 mod preset;
 mod recognize;
 mod remote;

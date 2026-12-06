@@ -113,9 +113,66 @@ fn disk_path(dir: &std::path::Path, uri: &str) -> std::path::PathBuf {
     dir.join(format!("{:016x}", h.finish()))
 }
 
+/// The file in the thumbs folder listing cover URIs pinned against trimming
+/// (the covers of songs that have been played: see [`pin_cover`]).
+const PIN_FILE: &str = "pinned.txt";
+/// Lines kept in the pin list when it is pruned back (the newest ones).
+const PIN_KEEP: usize = 4096;
+
+/// The file names pinned covers are kept under, read from the pin list.
+fn pinned_names(dir: &std::path::Path) -> std::collections::HashSet<std::ffi::OsString> {
+    let Ok(list) = std::fs::read_to_string(dir.join(PIN_FILE)) else { return Default::default() };
+    list.lines()
+        .filter(|l| !l.is_empty())
+        .map(|uri| disk_path(dir, uri).file_name().unwrap_or_default().to_os_string())
+        .collect()
+}
+
+/// Pin a cover URI against the disk cache's trimming, so the picture stays on
+/// disk however long it goes undrawn. Called when a song is played (the backend
+/// pins every size the UI asks its cover at, so whichever copy is on disk is
+/// the one kept).
+pub fn pin_cover(data_dir: &std::path::Path, uri: &str) {
+    let dir = data_dir.join("thumbs");
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join(PIN_FILE);
+    let mut lines: Vec<String> = std::fs::read_to_string(&file).map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default();
+    if lines.iter().any(|l| l == uri) {
+        return;
+    }
+    lines.push(uri.to_owned());
+    if lines.len() > PIN_KEEP * 2 {
+        lines.drain(..lines.len() - PIN_KEEP);
+    }
+    let _ = std::fs::write(&file, lines.join("\n"));
+}
+
+/// Whether `uri`'s picture is already in the disk cache.
+pub fn cover_cached(data_dir: &std::path::Path, uri: &str) -> bool {
+    disk_path(&data_dir.join("thumbs"), uri).exists()
+}
+
+/// Put a fetched cover into the disk cache under `uri`, unless a copy is there
+/// already. For pinned covers, whose larger sizes the loader's own size cap
+/// would keep off the disk. Returns whether a usable copy is on disk after.
+pub fn store_cover(data_dir: &std::path::Path, uri: &str, bytes: &[u8]) -> bool {
+    let dir = data_dir.join("thumbs");
+    let file = disk_path(&dir, uri);
+    if file.exists() {
+        return true;
+    }
+    if !looks_like_image(bytes) || is_solid_image(bytes) {
+        return false;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(&file, bytes).is_ok()
+}
+
 /// Keep the disk cache under its budget, dropping the least recently used files.
+/// Pinned covers (and the pin list itself) are never dropped.
 fn trim(dir: &std::path::Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let pinned = pinned_names(dir);
     let mut files: Vec<_> = rd
         .flatten()
         .filter_map(|f| {
@@ -128,6 +185,9 @@ fn trim(dir: &std::path::Path) {
     for (_, len, path) in files {
         if total <= DISK_BUDGET {
             break;
+        }
+        if path.file_name().is_some_and(|n| n == PIN_FILE || pinned.contains(n)) {
+            continue;
         }
         if std::fs::remove_file(path).is_ok() {
             total -= len;
