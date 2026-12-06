@@ -143,8 +143,10 @@ fn track_anim_offset(a: &TrackAnim, now: f64, width: f32) -> f32 {
 /// `under` は、下にある入力を飲み込むだけの受け皿 (Now Playing の sheet)
 /// の id で、それに drag を取られても「取られた」扱いにしない。
 ///
-/// swipe 以外の経路 (次へ / 前へボタン等) で曲が切り替わった場合も、
-/// `App::track_slide` のヒントがあればその方向への slide-in を行う。
+/// swipe 以外の経路 (ボタン、曲の終了による自動送り、gapless 等) で
+/// 曲が切り替わった場合も、`logic` の `watch_track_slide` が実際の変化を
+/// 観測して記録した `App::track_slide` のヒントがあれば、その方向への
+/// slide-in を行う。
 pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, under: Option<egui::Id>) -> f32 {
     let drag_id = egui::Id::unique(("track-swipe", key));
     let anim_id = egui::Id::unique(("track-swipe-anim", key));

@@ -932,13 +932,8 @@ impl App {
         self.handoff = ending || self.crossfade_skips;
         self.play_current();
         self.handoff = ending;
-        // Now Playing が開いている間の切り替えは、ジャケットの slide の
-        // ヒントとして記録する (`bar_swipe::track_swipe` が消費する)。
-        if self.np_open
-            && let Some(t) = self.current()
-        {
-            self.track_slide = Some((t.id.clone(), -1.0));
-        }
+        // slide のヒントはここでは記録しない: `logic` の
+        // `watch_track_slide` が実際の曲の変化を観測して一括で記録する。
     }
 
     pub(super) fn skip_disliked(&mut self) {
@@ -978,12 +973,7 @@ impl App {
         }
         if self.queue.back() {
             self.play_current();
-            // `next` と同様、slide のヒントを記録する。
-            if self.np_open
-                && let Some(t) = self.current()
-            {
-                self.track_slide = Some((t.id.clone(), 1.0));
-            }
+            // slide のヒントは `next` と同様、観測側 (`watch_track_slide`) が記録する。
         }
     }
 

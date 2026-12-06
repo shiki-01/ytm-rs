@@ -812,11 +812,16 @@ pub struct App {
     /// 列のレイアウト (glide や info card の調整) で変わるため、コンテンツ
     /// 領域の下端から逆算せず、実際の描画位置をそのまま記録する。
     up_next_bar_top: Option<f32>,
-    /// 曲切り替え時の slide のヒント: `next` / `prev` が切り替えた先の
-    /// track id と方向 (-1.0 = 次の曲、1.0 = 前の曲)。`bar_swipe::track_swipe`
-    /// が切り替えを観測した時点で消費し、その方向へ slide-in させる。
-    /// Now Playing が開いている間に起きた切り替えでのみ記録する。
+    /// 曲切り替え時の slide のヒント: 切り替え先の track id と方向
+    /// (-1.0 = 次の曲、1.0 = 前の曲)。記録は切り替えの経路ではなく、
+    /// `logic` の `watch_track_slide` が実際の曲の変化を観測して行い、
+    /// `bar_swipe::track_swipe` が同じ frame の描画で消費する。消費され
+    /// なかったヒントは次の `logic` で破棄されるため、Now Playing を
+    /// 閉じている間に起きた切り替えが後から誤って slide することはない。
     track_slide: Option<(String, f32)>,
+    /// 前 frame に観測した現在の曲と queue 内の位置。`watch_track_slide`
+    /// が曲の変化と方向を判定するためのもので、App フィールドに保持する。
+    slide_watch: Option<(String, Option<usize>)>,
     /// 前 frame の開閉状態。開閉の遷移検出用 (`update_drag_follow`) で、
     /// temp data ではなくフィールドに保持する。
     drag_prev_open: bool,
@@ -1317,6 +1322,7 @@ impl App {
             drawer_drag: DragFollow::default(),
             up_next_bar_top: None,
             track_slide: None,
+            slide_watch: None,
             drag_prev_open: false,
             drag_prev_tab: NpTab::Art,
             queue_open: false,
@@ -2043,6 +2049,43 @@ impl App {
             ctx.request_repaint();
         }
     }
+
+    /// 曲の変化を観測し、slide のヒントを記録する。`logic` は毎 frame
+    /// 必ず通り、audio event の処理 (`pump`) と action の適用がどちらも
+    /// 終わった後で ui より前に走るため、ボタン操作・曲の終了による
+    /// 自動送り・crossfade・gapless など、どの経路で queue が進んでも
+    /// ここで一括して検出できる。方向は前後の queue 位置から決める:
+    /// 隣接する次位置は前方向、隣接する前位置は後方向、末尾から先頭への
+    /// 繰り越しは前方向、先頭から末尾への移動は後方向、それ以外は
+    /// 前方向を既定とする。ヒントの寿命は記録した frame の中だけで、
+    /// 変化がなかった frame では前 frame の未消費分を破棄する。
+    fn watch_track_slide(&mut self) {
+        let current = self.current().map(|t| (t.id.clone(), self.queue.index));
+        let Some((new_id, new_index)) = current.clone() else {
+            self.slide_watch = None;
+            self.track_slide = None;
+            return;
+        };
+        let Some((old_id, old_index)) = self.slide_watch.take() else {
+            self.slide_watch = current;
+            self.track_slide = None;
+            return;
+        };
+        if new_id == old_id {
+            self.track_slide = None;
+            self.slide_watch = current;
+            return;
+        }
+        let len = self.queue.tracks.len();
+        let dir = match (old_index, new_index) {
+            (Some(old), Some(new)) if len > 1 && old == len - 1 && new == 0 => -1.0,
+            (Some(old), Some(new)) if len > 1 && old == 0 && new == len - 1 => 1.0,
+            (Some(old), Some(new)) if new < old => 1.0,
+            _ => -1.0,
+        };
+        self.track_slide = Some((new_id, dir));
+        self.slide_watch = current;
+    }
 }
 
 impl eframe::App for App {
@@ -2134,6 +2177,10 @@ impl eframe::App for App {
         // 更新はここで行う。解放時点の破棄 (overlay の drag_stopped / drawer
         // の settle_drag) が本筋で、開閉の遷移を見た初期化がそれを補う。
         self.update_drag_follow(ctx);
+        // 曲の変化の観測もここで行う: この時点では pump と action 適用が
+        // どちらも終わっているため、発生経路によらず同じ frame の描画へ
+        // ヒントを渡せる。
+        self.watch_track_slide();
         jam::tick(self);
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
