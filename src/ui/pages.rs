@@ -2136,7 +2136,16 @@ fn settings_page(app: &mut App, ui: &mut Ui) {
             let w = below.width();
             ui.set_clip_rect(below.intersect(ui.clip_rect()));
             if slide < 0.999 {
-                let nav_rect = below.translate(vec2(-w * slide, 0.0));
+                // 一覧側 (検索と category の nav) の左右の余白も、本文
+                // (`settings_body`) と同じく画面基準で揃えます。page 領域は
+                // frame 余白の分だけ左が内側から始まり、右端は画面端まで
+                // 届くため、そのまま対称に縮めると右だけが詰まります。
+                // 左の寄りと同量だけ右端を内側へ寄せた矩形を基準にして、
+                // 従来の縮小を掛けます。背景塗りの範囲は変えません。
+                let viewport = ui.ctx().viewport_rect();
+                let left_gap = below.left() - viewport.left();
+                let list = if below.right() >= viewport.right() - 0.5 && left_gap > 0.0 && left_gap <= 40.0 { below.with_max_x(below.right() - left_gap) } else { below };
+                let nav_rect = list.translate(vec2(-w * slide, 0.0));
                 let mut search = ui.new_child(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 settings_search(app, &mut search);
                 let rest = nav_rect.with_min_y(search.min_rect().bottom() + 6.0);
