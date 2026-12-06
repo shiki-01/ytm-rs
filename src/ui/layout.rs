@@ -1703,6 +1703,14 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().viewport_rect().width()), |(s, _)| s);
     // スマートフォン向けレイアウト (Figma 指定) かどうか。この列の各所で使う。
     let phone_np = (super::shell::phone_layout(ui.ctx())) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
+    // スマートフォン向けでは、テーマの `show_like_row` / `show_transport_row` に
+    // よらず、like 列と transport 列 (とその間の seek line) を常時表示する。
+    // これらのフィールドはデスクトップでの常時表示を選ぶもので、スマートフォン
+    // では hover の `cover_player` が使えず、列がないと評価・歌詞・seek・
+    // transport の入口自体がなくなるため。デスクトップでは従来どおり
+    // フィールドに従う。
+    let show_like = np.show_like_row || phone_np;
+    let show_transport = np.show_transport_row || phone_np;
     // ジャケットは 1:1 で、幅は画面幅 − 48 (左右 24 ずつ)。
     // ただし列の高さが足りない場合は、その分だけジャケットを縮めて全体を収める
     // (下端に固定した次の曲バーが transport に被るため)。ジャケット以外の要素の
@@ -1712,10 +1720,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         // + タイトル block (22*1.4 + 14*1.6 + 22) + 下端の次の曲バーの帯 60、
         // like 列と seek + transport は表示される場合のみ加える。
         let mut need = 13.0 + 25.0 + (22.0 * 1.4 + 14.0 * 1.6 + 22.0) + 60.0;
-        if np.show_like_row {
+        if show_like {
             need += 54.0;
         }
-        if np.show_transport_row {
+        if show_transport {
             need += 70.0 + 53.0;
         }
         let by_h = (col.height() - need).max(96.0);
@@ -2065,7 +2073,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let mut extra_y = title_y + title_px * 1.4 + artist_px * 1.6 + if phone_np { 22.0 } else { 10.0 };
     // スマートフォン向けレイアウト: 歌詞ボタンは like の行へ、次の曲ボタンは最下部の帯へ置く。
     let phone = super::shell::phone_layout(ui.ctx());
-    if np.show_like_row {
+    if show_like {
         let liked = app.heard_liked();
         // 列の実幅で中央に置く。`top_down(Center)` に横方向の列を入れると列が利用可能幅
         // いっぱいに確保され、中央寄せが効かず左端から並んでしまうため、幅を確定させて
@@ -2088,7 +2096,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
     // スマートフォン向け: like 列と transport の間に、seek できる progress line と
     // 経過 / 合計の時刻ラベルを常設する (Figma 指定。経過部分は白)。
-    if phone_np && np.show_transport_row {
+    if phone_np && show_transport {
         let times = song_times(app, track);
         let line_w = (col.width() - 60.0).max(80.0);
         let hit = Rect::from_min_size(pos2(col.center().x - line_w / 2.0, extra_y + 20.0), vec2(line_w, 12.0));
@@ -2100,7 +2108,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         widgets::time_at(ui, pos2(hit.right(), extra_y + 40.0), egui::Align2::RIGHT_CENTER, &super::fmt_time(times.1 as u32), font, theme::text_dim());
         extra_y += 70.0;
     }
-    if np.show_transport_row {
+    if show_transport {
         // transport 列も同様に、実幅 (icon_button のセルは glyph size + 16、間隔 14) で
         // 中央に置く。再生ボタンは両レイアウトとも白い円で、セル幅は 60:
         // スマートフォン向けは (34 + 35 + 60 + 35 + 34) + 14 * 4 = 254、
