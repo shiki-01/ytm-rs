@@ -38,6 +38,18 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         arrive::set_rise(ui.ctx(), false);
         let clip = ui.max_rect();
         let dx = clip.width() * (1.0 - t) * if app.page_back { -1.0 } else { 1.0 };
+        if app.page == Page::Settings {
+            // 設定ページの土台は画面の端まで届かせる。page 領域は
+            // CentralPanel の frame 余白 (狭い幅では左 16 等) の内側から
+            // 始まるため、`settings_page` が自領域だけを塗ると左端と上端に
+            // 通常の背景が帯状に残る。ここで viewport 全体を、page の
+            // slide 量だけずらして同じ色で先に塗る (clip は viewport)。
+            let full = ui.ctx().viewport_rect();
+            let bg = egui::Rect::from_min_max(pos2(full.left() + dx, full.top()), pos2(full.right() + dx, clip.bottom()));
+            let frame = super::notes::surface();
+            let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
+            egui::Painter::new(ui.ctx().clone(), ui.layer_id(), full).rect_filled(bg, 0.0, Color32::from_rgb(r, g, b));
+        }
         let mut slide = ui.new_child(egui::UiBuilder::new().max_rect(clip.translate(vec2(dx, 0.0))));
         slide.set_clip_rect(clip);
         page_body(app, &mut slide, now, t);
