@@ -2192,8 +2192,8 @@ fn up_next_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     let on = app.np_tab == NpTab::UpNext;
     let resp = named(ui.interact(r, ui.scope_id().with("np-up-next-bar"), Sense::click()), crate::tr!("ui-up-next")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let fill = if on { theme::glass(0.16) } else if resp.hovered() { theme::glass(0.12) } else { theme::glass(0.07) };
-    // 角丸はテーマのパネルの角丸に合わせる (帯の高さの半分が上限)。
-    let radius = (theme::panel_radius() as f32).min(r.height() / 2.0);
+    // メインのスタイル (ytm-rs) は完全角丸 (pill)、それ以外のテーマは panel_radius に合わせる。
+    let radius = if app.look().id == crate::preset::DEFAULT_ID { r.height() / 2.0 } else { (theme::panel_radius() as f32).min(r.height() / 2.0) };
     ui.painter().rect_filled(r, radius, fill);
     let label = crate::tr!("ui-up-next");
     let g = widgets::galley(ui, label, theme::semibold(14.0), theme::text(), f32::INFINITY);
