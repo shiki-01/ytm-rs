@@ -1863,7 +1863,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             });
         }
     }
-    let always_actions = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let always_actions = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios") || super::dev::simulate_ios();
     // `hovered` ではありません: キューのドラッグ grip は press からドラッグされたものとして数えられ、それが × を
     // クリックが着地する前に隠してしまいます。キューは、本物のドラッグが始まったらそれを除外します。
     match o.queue_remove.filter(|_| always_actions || base.contains_pointer()) {

@@ -27,5 +27,13 @@ pub fn insets(ctx: &egui::Context) -> Insets {
     // safe area に依存する layout (player bar / tab bar が home indicator を避けることや、
     // NP sheet が notch を避けること) は、これがないと local で確認できません —
     // iPhone 14 / 15 class のもっともらしい値であり、実機から読み取ったものではありません。
-    if real.top == 0.0 && real.bottom == 0.0 && super::dev::simulate_ios() { Insets { top: 47.0, bottom: 34.0 } } else { real }
+    if real.top == 0.0 && real.bottom == 0.0 && super::dev::simulate_ios() {
+        if super::shell::landscape(ctx) {
+            Insets { top: 0.0, bottom: 21.0 }
+        } else {
+            Insets { top: 47.0, bottom: 34.0 }
+        }
+    } else {
+        real
+    }
 }

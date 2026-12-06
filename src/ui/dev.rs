@@ -358,8 +358,33 @@ fn probing() -> bool {
 /// モバイルレイアウトとその設定の両方を、デバイスや
 /// TestFlight の往復なしにローカルで確認できます。`lib.rs` もウィンドウを電話のようなサイズにし、
 /// これが設定されている場合は永続化されたデスクトップサイズの復元をスキップします。
-pub(super) fn simulate_ios() -> bool {
-    dev_var("YTM_SIMULATE_IOS").is_some()
+///
+/// 横向き iOS をシミュレートする場合は `YTM_SIMULATE_IOS=landscape` または
+/// `YTM_SIMULATE_IOS_LANDSCAPE=1` を指定します（`YTM_SIMULATE_IOS_LANDSCAPE=1` 単体でも
+/// `simulate_ios()` は `true` になります）。
+pub(crate) fn simulate_ios() -> bool {
+    parse_simulate_ios(dev_var("YTM_SIMULATE_IOS"), dev_var("YTM_SIMULATE_IOS_LANDSCAPE"))
+}
+
+/// Dev フック: `YTM_SIMULATE_IOS=landscape`（大文字小文字不問）または
+/// `YTM_SIMULATE_IOS_LANDSCAPE=1` が設定されている場合に `true` を返します。
+pub(crate) fn simulate_ios_landscape() -> bool {
+    parse_simulate_ios_landscape(dev_var("YTM_SIMULATE_IOS"), dev_var("YTM_SIMULATE_IOS_LANDSCAPE"))
+}
+
+fn is_truthy(v: Option<&str>) -> bool {
+    v.is_some_and(|s| {
+        let s = s.trim();
+        !s.is_empty() && s != "0" && !s.eq_ignore_ascii_case("false")
+    })
+}
+
+fn parse_simulate_ios_landscape(ios: Option<&str>, landscape: Option<&str>) -> bool {
+    ios.is_some_and(|v| v.trim().eq_ignore_ascii_case("landscape")) || is_truthy(landscape)
+}
+
+fn parse_simulate_ios(ios: Option<&str>, landscape: Option<&str>) -> bool {
+    is_truthy(ios) || parse_simulate_ios_landscape(ios, landscape)
 }
 
 /// Dev フック: `YTM_SIMULATE_IOS` が設定されている間、マウスの一次ボタンを touch としても
@@ -774,4 +799,46 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
     let galley = painter.layout_no_wrap(text, FontId::monospace(10.0), Color32::WHITE);
     painter.rect_filled(Rect::from_min_size(at, galley.size()).expand(4.0), 4.0, Color32::from_black_alpha(200));
     painter.galley(at, galley, Color32::WHITE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_simulate_ios, parse_simulate_ios_landscape};
+
+    #[test]
+    fn simulate_ios_flags() {
+        assert!(!parse_simulate_ios(None, None));
+        assert!(!parse_simulate_ios_landscape(None, None));
+
+        for falsy in [Some(""), Some("   "), Some("0"), Some("false"), Some(" FALSE ")] {
+            assert!(!parse_simulate_ios(falsy, None));
+            assert!(!parse_simulate_ios_landscape(falsy, None));
+            assert!(!parse_simulate_ios(None, falsy));
+            assert!(!parse_simulate_ios_landscape(None, falsy));
+        }
+
+        assert!(parse_simulate_ios(Some("1"), None));
+        assert!(!parse_simulate_ios_landscape(Some("1"), None));
+
+        assert!(parse_simulate_ios(Some("portrait"), None));
+        assert!(!parse_simulate_ios_landscape(Some("portrait"), None));
+
+        assert!(parse_simulate_ios(Some("1"), Some("0")));
+        assert!(!parse_simulate_ios_landscape(Some("1"), Some("0")));
+
+        assert!(parse_simulate_ios(Some("landscape"), None));
+        assert!(parse_simulate_ios_landscape(Some("landscape"), None));
+
+        assert!(parse_simulate_ios(Some("LANDSCAPE"), None));
+        assert!(parse_simulate_ios_landscape(Some("LANDSCAPE"), None));
+
+        assert!(parse_simulate_ios(Some("landscape"), Some("0")));
+        assert!(parse_simulate_ios_landscape(Some("landscape"), Some("0")));
+
+        assert!(parse_simulate_ios(None, Some("1")));
+        assert!(parse_simulate_ios_landscape(None, Some("1")));
+
+        assert!(parse_simulate_ios(Some("1"), Some("1")));
+        assert!(parse_simulate_ios_landscape(Some("1"), Some("1")));
+    }
 }

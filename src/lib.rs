@@ -177,9 +177,10 @@ pub fn boot() -> eframe::Result {
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
-    // Dev hook: YTM_SIMULATE_IOS=1 (see `ui::dev::simulate_ios`) sizes the window like a
-    // phone from launch, instead of needing it dragged narrow by hand first.
-    let simulate_ios = std::env::var_os("YTM_SIMULATE_IOS").is_some();
+    // Dev hook: YTM_SIMULATE_IOS=1 / YTM_SIMULATE_IOS=landscape / YTM_SIMULATE_IOS_LANDSCAPE=1
+    // (see `ui::dev::simulate_ios`) sizes the window like a phone from launch, instead of needing
+    // it dragged narrow by hand first.
+    let simulate_ios = ui::dev::simulate_ios();
     ui::init_titlebar(&data_dir());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("YT Music")
@@ -201,7 +202,10 @@ pub fn boot() -> eframe::Result {
     // as the window's real size. Asking for nothing starts at the screen's own bounds.
     #[cfg(not(target_os = "ios"))]
     {
-        viewport = if simulate_ios {
+        viewport = if ui::dev::simulate_ios_landscape() {
+            // iPhone 14/15-class landscape point size (matches `safe_area::insets`' simulated values).
+            viewport.with_inner_size([844.0, 390.0]).with_min_inner_size([480.0, 320.0])
+        } else if simulate_ios {
             // iPhone 14/15-class point size (matches `safe_area::insets`' simulated values).
             viewport.with_inner_size([390.0, 844.0]).with_min_inner_size([320.0, 480.0])
         } else {

@@ -510,11 +510,10 @@ pub const NARROW_W: f32 = 600.0;
 /// (`bottom_tab_bar`、`App::shows_nav_tabs`)。広いウィンドウの固定された、
 /// rail へ折りたたみ可能な sidebar 列の代わりである。
 pub fn sidebar_narrow(ctx: &egui::Context) -> bool {
-    // `YTM_SIMULATE_IOS=1` (`dev::simulate_ios` を参照) は、実際の
-    // ウィンドウ幅に関係なくこれを強制的に有効にする。したがって、狭い画面 / iOS で gate されるすべての code path が —
-    // `cfg!(target_os = "ios")` を直接確認するものだけでなく — 起動時からスマートフォンのように振る舞う。
-    // 最初に手作業でウィンドウを狭くする必要はない。
-    ctx.viewport_rect().width() < NARROW_W || super::dev::simulate_ios()
+    // `YTM_SIMULATE_IOS=1` (`dev::simulate_ios` を参照) は、縦向きの間だけ実際の
+    // ウィンドウ幅に関係なくこれを強制的に有効にする。横向きでは実機 iOS と同じく
+    // 幅が十分なら広いレイアウトになる。
+    ctx.viewport_rect().width() < NARROW_W || (super::dev::simulate_ios() && !landscape(ctx))
 }
 
 /// 横向き (幅が高さより大きい) かどうか。

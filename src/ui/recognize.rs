@@ -356,7 +356,7 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 6.0), Vec2::splat(28.0));
     let name = if v.busy { tr!("recognize-cancel") } else { tr!("recognize-dismiss") };
     let resp = named(ui.interact(b, egui::Id::unique("recognize-close"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let over = shell::sidebar_narrow(&ctx) || cfg!(target_os = "ios") || ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));
+    let over = shell::sidebar_narrow(&ctx) || cfg!(target_os = "ios") || super::dev::simulate_ios() || ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "recognize-close-reveal", over || resp.has_focus(), 0.15);
     if reveal > 0.0 {
         let backdrop = theme::lerp_color(base, if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);

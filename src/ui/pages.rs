@@ -2364,7 +2364,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_language(app, ui);
             settings_song_info(app, ui);
             // ウィンドウに関する section はスマートフォン表示では丸ごと出さない。
-            if !super::shell::sidebar_narrow(ui.ctx()) && !cfg!(target_os = "ios") {
+            if !super::shell::sidebar_narrow(ui.ctx()) && !(cfg!(target_os = "ios") || super::dev::simulate_ios()) {
                 settings_window(app, ui);
             }
         }
@@ -2464,7 +2464,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             app.settings_query.clear();
             edit.request_focus();
         }
-    } else if !edit.has_focus() && !super::shell::sidebar_narrow(ui.ctx()) && !cfg!(target_os = "ios") {
+    } else if !edit.has_focus() && !super::shell::sidebar_narrow(ui.ctx()) && !(cfg!(target_os = "ios") || super::dev::simulate_ios()) {
         // `/` は search box へ移動します。web と同様です。
         // スマートフォン表示では keyboard がないため、この hint は出さない。
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
@@ -3917,7 +3917,7 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
 fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut remote_enabled = app.remote_enabled;
     // Stream Deck (remote control) はスマートフォン表示では出さない。
-    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+    let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios") || super::dev::simulate_ios();
     settings_section(ui, tr!("settings-connections"), None, None, |ui| {
         if !phone {
             setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
@@ -4480,7 +4480,7 @@ fn font_picker_for(ui: &mut Ui, current: &str, default_label: &str, a11y: &str) 
             // スマホでは端末フォントの列挙・選択ができないため、「この PC に
             // インストール済み」の注記とインストール済みフォントの一覧自体を
             // 出さない (選べるのは同梱フォントのみ)。
-            let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios");
+            let phone = super::shell::sidebar_narrow(ui.ctx()) || cfg!(target_os = "ios") || super::dev::simulate_ios();
             if !phone {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

@@ -12,7 +12,7 @@ mod bar_swipe;
 mod collections;
 mod colorpick;
 mod comments;
-mod dev;
+pub(crate) mod dev;
 mod dialogs;
 mod find;
 mod hotkeys;
@@ -3207,7 +3207,13 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
     // `YTM_SIMULATE_IOS` の phone size の window (参照: `lib.rs`) は desktop の
     // `MIN_SIZE`/`DEFAULT_SIZE` より意図的に小さい — これは起動直後に動作し、この check がないと
     // 最初の frame で静かに desktop size へ戻してしまう。
-    let (min, default) = if dev::simulate_ios() { (egui::vec2(320.0, 480.0), egui::vec2(390.0, 844.0)) } else { (egui::Vec2::from(crate::MIN_SIZE), egui::Vec2::from(crate::DEFAULT_SIZE)) };
+    let (min, default) = if dev::simulate_ios_landscape() {
+        (egui::vec2(480.0, 320.0), egui::vec2(844.0, 390.0))
+    } else if dev::simulate_ios() {
+        (egui::vec2(320.0, 480.0), egui::vec2(390.0, 844.0))
+    } else {
+        (egui::Vec2::from(crate::MIN_SIZE), egui::Vec2::from(crate::DEFAULT_SIZE))
+    };
     if maximized != Some(true) && (outer.width() < min.x || outer.height() < min.y) {
         let size = default.min(monitor * 0.9).max(min);
         log::info!("window {outer:?} is below the minimum size; resetting to {size:?}");
