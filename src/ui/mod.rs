@@ -1902,12 +1902,17 @@ struct DragFollow {
     follow: f32,
     /// 解放後の減衰速度 (px/秒)。解放時点の `follow` から決まる。
     decay: f32,
+    /// 閉じる結果で解放され、格納中であること。この間 `follow` は解放位置に
+    /// 保持され、シート／ドロワー自体の閉アニメーションがその位置から連続
+    /// して進む。閉じ切った時点の後始末 (`reset`) で解除される。
+    closing: bool,
 }
 
 impl DragFollow {
-    /// ドラッグ開始: 原点を記録する。
+    /// ドラッグ開始: 原点を記録する。格納中の保持は新しいドラッグで解除する。
     fn begin(&mut self, y: f32) {
         self.origin = Some(y);
+        self.closing = false;
     }
 
     /// ドラッグ中: 目標を pointer の位置から更新する。
@@ -1927,28 +1932,43 @@ impl DragFollow {
         self.target
     }
 
-    /// 解放: 原点と目標はその場で破棄する。追従量は現在値から 0 へ 0.22 秒で
-    /// 減衰させる (従来の `animate_value_with_time` の戻りと同じ速さ)。
+    /// 解放 (元の位置へ戻る結果): 原点と目標はその場で破棄する。追従量は
+    /// 現在値から 0 へ 0.22 秒で減衰させる (従来の `animate_value_with_time`
+    /// の戻りと同じ速さ)。
     fn release(&mut self) {
         self.origin = None;
         self.target = 0.0;
         self.decay = if self.follow > 0.0 { self.follow / 0.22 } else { 0.0 };
     }
 
-    /// 全状態を初期値に戻す (開く操作のたび、閉じる遷移のたび)。
+    /// 解放 (閉じる結果): 原点と目標はその場で破棄するが、追従量は解放位置
+    /// のまま保持する。シート／ドロワーの位置は「閉アニメーションの分 +
+    /// follow」で決まるため、follow を保持すれば格納は解放位置から連続して
+    /// 進む。follow を 0 へ減衰させると、その分だけ先に上へ移動してから
+    /// 格納される動きになっていた。保持は閉じ切った時点の `reset` で解ける。
+    fn release_close(&mut self) {
+        self.origin = None;
+        self.target = 0.0;
+        self.decay = 0.0;
+        self.closing = true;
+    }
+
+    /// 全状態を初期値に戻す (開く操作のたび、閉じ切った時点の後始末)。
     fn reset(&mut self) {
         self.origin = None;
         self.target = 0.0;
         self.follow = 0.0;
         self.decay = 0.0;
+        self.closing = false;
     }
 
     /// 追従量の更新。`logic` から毎 frame、dt (秒) で呼ぶ。ドラッグ中は目標へ
-    /// 即時に追いつき、解放後は減衰速度で 0 へ戻る。
+    /// 即時に追いつき、戻る結果の解放後は減衰速度で 0 へ戻る。閉じる結果の
+    /// 解放後は格納が終わるまで解放位置に保持する。
     fn update(&mut self, dt: f32) {
         if self.origin.is_some() {
             self.follow = self.target;
-        } else if self.follow > 0.0 {
+        } else if !self.closing && self.follow > 0.0 {
             self.follow = (self.follow - self.decay * dt).max(0.0);
         }
     }
@@ -1973,7 +1993,11 @@ impl App {
         if self.np_open && self.drag_prev_tab == NpTab::Art && self.np_tab != NpTab::Art {
             self.drawer_drag.reset();
         }
-        if self.np_tab == NpTab::Art && self.drag_prev_tab != NpTab::Art {
+        if self.np_tab == NpTab::Art && self.drag_prev_tab != NpTab::Art && !self.drawer_drag.closing {
+            // ドロワーを閉じる遷移。ただしドラッグで閉じる場合は解放位置から
+            // 格納を続けるため、ここでは初期化しない (保持の解除は閉じ切った
+            // 時点の後始末で行う)。ここで follow を 0 に戻すと、ドロワーが
+            // 一番上まで跳ねてから格納し直す動きになっていた。
             self.drawer_drag.reset();
         }
         self.drag_prev_open = self.np_open;
@@ -2619,9 +2643,10 @@ impl eframe::App for App {
             theme::set_mode(&ctx, false);
             layout::overlay(self, &ctx, now);
         } else {
-            // 閉じ切った状態では overlay は呼ばれない。ドラッグ追従の状態は
-            // App フィールド側で遷移検出 (logic) と解放時点の破棄により
-            // 残らないため、ここでの後始末は不要。
+            // 閉じ切った状態では overlay は呼ばれない。ドラッグで閉じた際に
+            // 解放位置へ保持した追従量は、ここで初期化して保持を解く。
+            self.np_drag.reset();
+            self.drawer_drag.reset();
             if self.cover_clip.is_some() || self.video.is_some() {
                 // Now playing は閉じられ、その自身の cleanup は描画されている間のみ動作する。
                 self.drop_cover_clip(now);

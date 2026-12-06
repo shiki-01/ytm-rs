@@ -39,6 +39,10 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // spring の overshoot はここには向かない。行き過ぎると下部に隙間が残る。
     let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
     if t <= 0.001 {
+        // 閉じ切った: ドラッグで閉じた際に解放位置へ保持した追従量を初期化
+        // して保持を解く (mod.rs 側の閉じ切り分岐でも同じ後始末を行う)。
+        app.np_drag.reset();
+        app.drawer_drag.reset();
         // 閉じている場合: decode するものはない。開いたときに音楽の位置から再開する。
         app.drop_cover_clip(now);
         if app.video.take().is_some() {
@@ -52,8 +56,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // `move_to_top` を使うため、描画順だけでは上下関係が崩れることがある。
     ctx.move_to_top(layer());
     // 追従量そのもの: 状態は App のフィールド (`np_drag`) にあり、更新は
-    // logic 側 (ドラッグ中は目標へ即時、解放後は解放位置から 0 へ減衰)。
-    // ここでは読むだけ。
+    // logic 側 (ドラッグ中は目標へ即時、戻る解放後は 0 へ減衰、閉じる解放
+    // 後は格納が終わるまで解放位置に保持)。ここでは読むだけ。
     let follow = app.np_drag.follow;
     let screen = ctx.viewport_rect();
     // window と同じ大きさの sheet が1枚、下端から上がってくる。player bar は
@@ -146,15 +150,19 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             if sheet_resp.drag_stopped() {
                 // 解放時の判定: 一定量を超えているか、下方向のフリックなら閉じる。
                 // どちらの結果でも、解放した時点でドラッグの状態 (原点と目標)
-                // は破棄する。閉じる際の見た目は、追従量が解放位置から 0 へ
-                // 減衰することで保たれる (logic 側の更新)。
+                // は破棄する。閉じる場合は追従量を解放位置に保持し、シートの
+                // 閉アニメーションがその位置から連続して進むようにする。
+                // 保持せず 0 へ減衰させると、その分だけ先に上へ移動してから
+                // 格納される動きになっていた。戻る場合は従来どおり減衰させる。
                 let dy = app.np_drag.target();
                 let vy = ctx.input(|i| i.pointer.velocity().y);
                 let close = dy > 120.0 || (vy >= 700.0 && dy >= 24.0);
                 if close {
                     app.actions.push(Action::OpenNowPlaying(false));
+                    app.np_drag.release_close();
+                } else {
+                    app.np_drag.release();
                 }
-                app.np_drag.release();
             }
         });
 }
@@ -818,13 +826,16 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
     let open = app.np_tab != NpTab::Art;
     let e = theme::anim_bool_linear(ctx, "lyrics-drawer", open, 0.25);
     if e <= 0.001 {
+        // 閉じ切った: ドラッグで閉じた際に解放位置へ保持した追従量を初期化
+        // して保持を解く。
+        app.drawer_drag.reset();
         return;
     }
     let _ = content;
     let track = app.current().cloned();
     // 追従量: 状態は App のフィールド (`drawer_drag`) にあり、更新は logic
-    // 側 (ドラッグ中は目標へ即時、解放後は解放位置から 0 へ減衰)。
-    // ここでは読むだけ。
+    // 側 (ドラッグ中は目標へ即時、戻る解放後は 0 へ減衰、閉じる解放後は
+    // 格納が終わるまで解放位置に保持)。ここでは読むだけ。
     let follow = app.drawer_drag.follow;
     let slide = (1.0 - theme::ease_out(e)) * sheet.height() + follow;
     let top = sheet.top() + slide;
@@ -922,11 +933,14 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
             let close = dy > 96.0 || (vy >= 700.0 && dy >= 20.0);
             if close {
                 app.np_tab = NpTab::Art;
+                // 閉じる場合は追従量を解放位置に保持し、ドロワーの閉アニメー
+                // ションがその位置から連続して進むようにする。ここで初期化
+                // したり 0 へ減衰させたりすると、一番上まで跳ねてから格納
+                // し直す動きになっていた。戻る場合は従来どおり減衰させる。
+                app.drawer_drag.release_close();
+            } else {
+                app.drawer_drag.release();
             }
-            // どちらの結果でも、解放した時点で状態 (原点と目標) は破棄する。
-            // 閉じる際の見た目は、追従量が解放位置から 0 へ減衰することで
-            // 保たれる (logic 側の更新)。
-            app.drawer_drag.release();
         };
         let band = Rect::from_min_max(pos2(drawer.left(), drawer.top()), pos2(drawer.right(), drawer.top() + 44.0));
         let band_resp = ui.interact(band, ui.scope_id().with("drawer-band"), Sense::click_and_drag());
