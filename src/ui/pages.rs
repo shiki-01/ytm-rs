@@ -2240,6 +2240,17 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 /// 表示中の settings です。`rect` の中央を下る column 内にあります。search では、一致する
 /// すべてのものです。
 fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
+    // 本文の左右の余白を揃えます。page 領域は CentralPanel の frame 余白の
+    // 分だけ左が内側から始まりますが (狭い幅では 16)、右端は window の端
+    // まで届くため、そのまま幅全体を使うと右の余白だけがなくなります。
+    // 右端が viewport の右端に達している場合は、左の余白と同量を右にも
+    // 確保します。横 slide の途中では、右へはみ出した分を差し引いて
+    // 到着後の余白を求めるため、slide 中も余白は一定です。左に nav が
+    // 並ぶ広い幅では左の差分は余白ではないため、対象外です。
+    let viewport = ui.ctx().viewport_rect();
+    let over = rect.right() - viewport.right();
+    let left_gap = (rect.left() - viewport.left()) - over.max(0.0);
+    let rect = if over >= -0.5 && left_gap > 0.0 && left_gap <= 40.0 { rect.with_max_x(rect.right() - left_gap) } else { rect };
     let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
     // 開発用 hook です。YTM_SCROLL=<px> でページの scroll を固定し、下部 section の screenshot 用に使います。
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
@@ -2248,7 +2259,8 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
     area.show_viewport(&mut column, |ui, viewport| {
-        // 設定ページは与えられた領域の幅全体を使います。以前は最大幅を持つ
+        // 設定ページは与えられた領域の幅全体を使います (左右の余白は
+        // `settings_body` の冒頭で揃えてあります)。以前は最大幅を持つ
         // 中央寄せの column に収めていたため、左に余白が残って見えました。
         ui.set_width(ui.available_width());
         if filtering() {
