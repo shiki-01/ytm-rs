@@ -34,6 +34,17 @@ fn is_http(uri: &str) -> bool {
     uri.starts_with("https://") || uri.starts_with("http://")
 }
 
+/// このアプリがデコードできる画像 (JPEG / PNG / WebP) のマジックバイトを持つか。
+/// 中継や CDN が 200 でエラーページ等の画像でない本文を返すことがあり、それを
+/// そのまま Ready として保持すると、デコード側のキャッシュに失敗が残り続け、
+/// ディスクキャッシュにも書かれるため、そのカバーは再起動後も含めて二度と
+/// 読み込まれなくなる。画像でない本文はダウンロード失敗として扱い、保持しない。
+fn looks_like_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xff\xd8\xff") // JPEG
+        || bytes.starts_with(b"\x89PNG\r\n\x1a\n") // PNG
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP") // WebP
+}
+
 pub struct HttpImages {
     backend: Backend,
     cache: Arc<Mutex<HashMap<String, Entry>>>,
@@ -133,11 +144,17 @@ impl BytesLoader for HttpImages {
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
             if let Ok(bytes) = std::fs::read(&file) {
-                // Touch it, so trimming drops pictures that aren't used any more.
-                let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
-                backend.wake();
-                return;
+                if looks_like_image(&bytes) {
+                    // Touch it, so trimming drops pictures that aren't used any more.
+                    let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                    store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
+                    backend.wake();
+                    return;
+                }
+                // 画像でない内容がキャッシュされている (過去に画像でない応答を
+                // 掴んだ等): そのまま出すとデコード失敗が固定化するため、捨てて
+                // ネットワークから取り直す。
+                let _ = std::fs::remove_file(&file);
             }
             let res = async {
                 let _turn = turns.acquire().await;
@@ -152,10 +169,17 @@ impl BytesLoader for HttpImages {
             .await;
             let entry = match res {
                 Ok((bytes, mime)) => {
-                    if bytes.len() <= DISK_MAX_FILE {
-                        let _ = std::fs::write(&file, &bytes);
+                    if looks_like_image(&bytes) {
+                        if bytes.len() <= DISK_MAX_FILE {
+                            let _ = std::fs::write(&file, &bytes);
+                        }
+                        Entry::Ready(Arc::from(&bytes[..]), mime)
+                    } else {
+                        // 画像でない応答 (中継のエラーページ等): 保持すると
+                        // デコード失敗が固定化するため、失敗として扱い、
+                        // RETRY_AFTER 後の再試行に委ねる。ディスクにも書かない。
+                        Entry::Failed("response was not an image".to_owned(), Instant::now())
                     }
-                    Entry::Ready(Arc::from(&bytes[..]), mime)
                 }
                 Err(e) => Entry::Failed(e.to_string(), Instant::now()),
             };
