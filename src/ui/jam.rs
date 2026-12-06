@@ -309,7 +309,7 @@ fn host_name(app: &App) -> Option<String> {
 
 /// host の再生へ追従するか (端末ごとの設定で、その host からの受信が on)。
 fn follow_host(app: &App) -> bool {
-    host_name(app).map_or(true, |name| share_for(app, &name).receive)
+    host_name(app).is_none_or(|name| share_for(app, &name).receive)
 }
 
 fn on_event(app: &mut App, e: Event) {
@@ -421,9 +421,8 @@ fn host_tick(app: &App) -> (Vec<usize>, usize, Tick, u64) {
     playing.hash(&mut h);
     app.generation.hash(&mut h);
     // 開始元 (playlist) や、その読み込みが続いているかどうかが変わっても送り直す。
-    match &app.queue_source {
-        Some(Target::Album(id) | Target::Playlist(id)) => id.hash(&mut h),
-        _ => {}
+    if let Some(Target::Album(id) | Target::Playlist(id)) = &app.queue_source {
+        id.hash(&mut h);
     }
     app.queue.fill.is_some().hash(&mut h);
     // 端末ごとの共有設定 (送る相手) が変わっても送り直す。

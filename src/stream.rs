@@ -1168,7 +1168,7 @@ mod tests {
     /// the download goes on from the second host, rather than waiting it out again there.
     /// Not on macOS: its loopback has no 127.0.0.2, and on ::1 instead paused time runs
     /// out the stall before the socket answers. The fallback is the same code everywhere.
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     #[cfg_attr(target_os = "macos", ignore)]
     async fn a_host_that_sends_nothing_falls_back_to_the_second_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1177,14 +1177,26 @@ mod tests {
         let answers = tokio::net::TcpListener::bind(("127.0.0.2", port)).await.unwrap();
         // How many times the first host was asked.
         let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
         let held = tokio::spawn({
             let asked = asked.clone();
             async move {
                 let mut kept = Vec::new();
+                let mut tx = Some(accepted_tx);
                 while let Ok((socket, _)) = silent.accept().await {
                     asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     kept.push(socket);
+                    if let Some(tx) = tx.take() {
+                        let _ = tx.send(());
+                    }
                 }
+            }
+        });
+        let resume = tokio::spawn(async move {
+            if accepted_rx.await.is_ok() {
+                tokio::time::pause();
+                tokio::time::advance(super::STALL + Duration::from_secs(1)).await;
+                tokio::time::resume();
             }
         });
         let served = tokio::spawn(async move {
@@ -1205,6 +1217,7 @@ mod tests {
         super::download(http, super::Media::File(url), String::new(), shared.clone(), None).await;
         held.abort();
         served.abort();
+        resume.abort();
         assert_eq!(shared.error(), None);
         assert_eq!(shared.bytes().as_deref(), Some(&b"x"[..]));
         // Asked once, and left: retried there, it would be asked once per try. (Not timed:

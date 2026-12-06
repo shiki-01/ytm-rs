@@ -2274,7 +2274,7 @@ impl Backend {
             if !crate::images::cover_cached(&this.data_dir, &canonical) {
                 let fetched = async {
                     let resp = this.http().get(&canonical).send().await?.error_for_status()?;
-                    Ok::<_, reqwest::Error>(resp.bytes().await?)
+                    resp.bytes().await
                 }
                 .await;
                 if let Ok(bytes) = fetched {
@@ -2512,11 +2512,13 @@ impl Backend {
             // cache, so its next play starts from disk (and survives a brief
             // loss of network). File streams only: an HLS buffer's blocks are
             // segments, not one file, and a feed's file is the podcast's own.
-            if buffer.segments.is_none() && !buffer.feed && buffer.error().is_none() {
-                if let Some(bytes) = buffer.bytes() {
-                    let (dir, duration_ms, loudness_db) = (this.data_dir.clone(), buffer.duration_ms, buffer.loudness_db);
-                    let _ = tokio::task::spawn_blocking(move || crate::stream_cache::store(&dir, &id, &bytes, duration_ms, loudness_db)).await;
-                }
+            if buffer.segments.is_none()
+                && !buffer.feed
+                && buffer.error().is_none()
+                && let Some(bytes) = buffer.bytes()
+            {
+                let (dir, duration_ms, loudness_db) = (this.data_dir.clone(), buffer.duration_ms, buffer.loudness_db);
+                let _ = tokio::task::spawn_blocking(move || crate::stream_cache::store(&dir, &id, &bytes, duration_ms, loudness_db)).await;
             }
             // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
             // here, past the first MiB. Its HLS segments play without one; the song

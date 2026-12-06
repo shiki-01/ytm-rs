@@ -170,9 +170,7 @@ pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &
             }
         } else {
             // 初回観測、対象外の変化、自分の anim による切り替え: ヒントは捨てる。
-            if app.track_slide.as_ref().is_some_and(|(id, _)| Some(id) != cur.as_ref()) {
-                app.track_slide = None;
-            } else if anim.is_some() {
+            if app.track_slide.as_ref().is_some_and(|(id, _)| Some(id) != cur.as_ref()) || anim.is_some() {
                 app.track_slide = None;
             }
         }

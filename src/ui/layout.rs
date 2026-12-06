@@ -136,15 +136,15 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // bar_swipe のスワイプ判定を止める (速いドラッグが閾値未満でも
             // swipe 側の緩い条件で閉じてしまわないように)。
             if t >= 1.0 && !phone_drawer_open {
-                if sheet_resp.drag_started() {
-                    if let Some(p) = sheet_resp.interact_pointer_pos() {
-                        app.np_drag.begin(p.y);
-                    }
+                if sheet_resp.drag_started()
+                    && let Some(p) = sheet_resp.interact_pointer_pos()
+                {
+                    app.np_drag.begin(p.y);
                 }
-                if sheet_resp.dragged() {
-                    if let Some(p) = sheet_resp.interact_pointer_pos() {
-                        app.np_drag.drag_to(p.y);
-                    }
+                if sheet_resp.dragged()
+                    && let Some(p) = sheet_resp.interact_pointer_pos()
+                {
+                    app.np_drag.drag_to(p.y);
                 }
             }
             if t >= 1.0 && !phone_drawer_open && !app.np_drag.active() {
@@ -819,10 +819,10 @@ fn drawer_bg_texture(ctx: &egui::Context, app: &App) -> Option<egui::TextureId> 
     let art = app.cover_colours()?;
     let key = app.current().map(|t| t.id.clone())?;
     let id = egui::Id::unique("lyrics-drawer-bg-tex");
-    if let Some((was, handle)) = ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(id)) {
-        if was == key {
-            return Some(handle.id());
-        }
+    if let Some((was, handle)) = ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(id))
+        && was == key
+    {
+        return Some(handle.id());
     }
     let size = crate::art::SIZE as usize;
     let image = egui::ColorImage::from_rgba_unmultiplied([size, size], &art.rgba);
@@ -926,15 +926,15 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
             if e < 0.999 {
                 return;
             }
-            if resp.drag_started() {
-                if let Some(p) = resp.interact_pointer_pos() {
-                    app.drawer_drag.begin(p.y);
-                }
+            if resp.drag_started()
+                && let Some(p) = resp.interact_pointer_pos()
+            {
+                app.drawer_drag.begin(p.y);
             }
-            if resp.dragged() {
-                if let Some(p) = resp.interact_pointer_pos() {
-                    app.drawer_drag.drag_to(p.y);
-                }
+            if resp.dragged()
+                && let Some(p) = resp.interact_pointer_pos()
+            {
+                app.drawer_drag.drag_to(p.y);
             }
         };
         let settle_drag = |app: &mut App, ui: &Ui| {
@@ -1647,7 +1647,7 @@ fn cover_volume(app: &mut App, ui: &mut Ui, ctx: &egui::Context, bar: Rect, vol_
     let vol = app.audio.volume();
     let vresp = ui.interact(bar, vol_id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     vresp.widget_info(|| egui::WidgetInfo::slider(true, vol as f64, crate::tr!("ui-volume")));
-    let lit = theme::anim_bool(&ctx, vol_id.with("h"), vresp.hovered() || vresp.dragged(), 0.15);
+    let lit = theme::anim_bool(ctx, vol_id.with("h"), vresp.hovered() || vresp.dragged(), 0.15);
     let w = (6.0 + 5.0 * lit) * s;
     let outer = vol_x + 3.0 * s;
     let track_r = Rect::from_min_max(pos2(outer - w, bar.top()), pos2(outer, bar.bottom()));
@@ -2912,6 +2912,7 @@ fn decorations<'a>(
     (roman, trans)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool, drawer: bool) {
     let style = app.lyric_prefs.style(app.look());
     let accent = app.accent_color();

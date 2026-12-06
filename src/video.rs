@@ -629,18 +629,13 @@ impl OpenH264Backend {
         }
         Ok(Self { decoder, pending: BinaryHeap::new(), colors: track.colors, nal_len: track.nal_len, shrink })
     }
-
-    /// The picture as it is shown: full size, or shrunk in the conversion itself for
-    /// an animated cover ([`scaled_image`]).
-    fn image(&self, yuv: &openh264::decoder::DecodedYUV) -> egui::ColorImage {
-        backend_image(yuv, self.shrink, self.colors)
-    }
 }
 
-/// [`OpenH264Backend::image`] with the conversion's inputs as plain values. A frame
-/// out of the decoder still borrows the decoder, so while one is held the backend
-/// itself is out of reach: callers holding a frame convert it through copies of the
-/// fields instead of through `&self`.
+/// Converts a decoded YUV frame into the picture as it is shown: full size, or shrunk
+/// in the conversion itself for an animated cover ([`scaled_image`]). A frame out of the
+/// decoder still borrows the decoder, so while one is held the backend itself is out of
+/// reach: callers holding a frame convert it through copies of the fields instead of
+/// through `&self`.
 #[cfg(not(target_os = "ios"))]
 fn backend_image(yuv: &openh264::decoder::DecodedYUV, shrink: Option<u32>, colors: Colors) -> egui::ColorImage {
     match shrink {
@@ -1464,7 +1459,7 @@ mod tests {
         // A frame's light, as the YUV's own averages the signature used to take: the
         // luma of its colours, which the conversion keeps close enough to compare.
         let sig = |image: &egui::ColorImage, out: &mut Vec<u8>| {
-            let (w, h) = image.size;
+            let [w, h] = image.size;
             for by in 0..16 {
                 for bx in 0..16 {
                     let (x0, x1, y0, y1) = (bx * w / 16, (bx + 1) * w / 16, by * h / 16, (by + 1) * h / 16);

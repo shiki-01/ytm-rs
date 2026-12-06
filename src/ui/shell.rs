@@ -962,7 +962,7 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui, painted: Rect) {
     let group_top = painted.top() + ((content_bottom - painted.top()) - group_h) / 2.0;
     let icon_cy = group_top + icon_ink_h / 2.0;
     let label_cy = group_top + icon_ink_h + gap + label_ink_h / 2.0;
-    let mut tab = |ui: &mut Ui, i: usize, glyph: char, label: &str, selected: bool| -> bool {
+    let tab = |ui: &mut Ui, i: usize, glyph: char, label: &str, selected: bool| -> bool {
         let cell = Rect::from_min_size(pos2(painted.left() + item_w * i as f32, painted.top()), vec2(item_w, painted.height()));
         let resp = named(ui.interact(cell, egui::Id::unique(("nav-tab", i)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
         let color = if selected { accent } else { theme::text_dim() };
@@ -975,16 +975,16 @@ pub fn bottom_tab_bar(app: &mut App, ui: &mut Ui, painted: Rect) {
         ui.painter().galley(pos, g, color);
         resp.clicked()
     };
-    if tab(ui, 0, icon::HOUSE, &labels[0], p == Page::Home) {
+    if tab(ui, 0, icon::HOUSE, labels[0], p == Page::Home) {
         go_to = Some(Page::Home);
     }
-    if tab(ui, 1, icon::COMPASS, &labels[1], matches!(p, Page::Explore | Page::Mood(_))) {
+    if tab(ui, 1, icon::COMPASS, labels[1], matches!(p, Page::Explore | Page::Mood(_))) {
         go_to = Some(Page::Explore);
     }
-    if tab(ui, 2, icon::LIBRARY, &labels[2], matches!(p, Page::Library(_))) {
+    if tab(ui, 2, icon::LIBRARY, labels[2], matches!(p, Page::Library(_))) {
         go_to = Some(Page::Library(LibTab::Playlists));
     }
-    if tab(ui, 3, icon::USERS, &labels[3], p == Page::Jam) {
+    if tab(ui, 3, icon::USERS, labels[3], p == Page::Jam) {
         go_to = Some(Page::Jam);
     }
     if let Some(page) = go_to {
@@ -2058,18 +2058,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         None
     };
-    if (h > 0.0 || always) && total > 0.0 {
-        if let Some(p) = at(egui::Response::hover_pos) {
-            // 時刻の tip はすべての上に来る。再生中画面も含む。
-            let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
-            let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
-            let tip = pos2(p.x, line.top() - 16.0);
-            let tip_text = crate::preset::hex(&chrome.tip_text).unwrap_or(Color32::WHITE);
-            let g = widgets::time_galley(ui, &fmt_time(t as u32), theme::semibold(12.0), tip_text);
-            let bg = Rect::from_center_size(tip, g.size() + vec2(12.0, 6.0));
-            over.rect_filled(bg, 6.0, crate::preset::hex(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
-            over.galley(bg.min + vec2(6.0, 3.0), g, tip_text);
-        }
+    if (h > 0.0 || always)
+        && total > 0.0
+        && let Some(p) = at(egui::Response::hover_pos)
+    {
+        // 時刻の tip はすべての上に来る。再生中画面も含む。
+        let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
+        let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
+        let tip = pos2(p.x, line.top() - 16.0);
+        let tip_text = crate::preset::hex(&chrome.tip_text).unwrap_or(Color32::WHITE);
+        let g = widgets::time_galley(ui, &fmt_time(t as u32), theme::semibold(12.0), tip_text);
+        let bg = Rect::from_center_size(tip, g.size() + vec2(12.0, 6.0));
+        over.rect_filled(bg, 6.0, crate::preset::hex(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
+        over.galley(bg.min + vec2(6.0, 3.0), g, tip_text);
     }
     if total > 0.0
         && let Some(p) = at(egui::Response::interact_pointer_pos)

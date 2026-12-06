@@ -815,6 +815,7 @@ impl App {
 
     /// 検索の次の page: 求められた結果にのみ追加し、その section が同じ token をまだ待っている場合にのみ
     /// 追加する (その後に refresh や別の query があった場合は古い)。
+    #[allow(clippy::too_many_arguments)]
     fn more_search(&mut self, ctx: &egui::Context, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
         // 追加読み込みされた分も、その都度データ側で開始する。
         super::widgets::preload_tracks(ctx, &tracks);

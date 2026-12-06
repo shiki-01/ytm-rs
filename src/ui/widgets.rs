@@ -2163,7 +2163,7 @@ impl HEdgeFade {
                     let m = ellipse_mesh(c.center, Vec2::splat(c.radius), c.fill);
                     let mut out = Shape::Mesh(Arc::new(self.mesh(&m)));
                     if c.stroke.width > 0.0 && c.stroke.color != Color32::TRANSPARENT {
-                        let mut stroke_only = c.clone();
+                        let mut stroke_only = *c;
                         stroke_only.fill = Color32::TRANSPARENT;
                         stroke_only.stroke.color = stroke_only.stroke.color.gamma_multiply(self.k_avg(c.center.x - c.radius, c.center.x + c.radius));
                         out = Shape::Vec(vec![out, Shape::Circle(stroke_only)]);
@@ -2176,7 +2176,7 @@ impl HEdgeFade {
                     let m = ellipse_mesh(e.center, e.radius, e.fill);
                     let mut out = Shape::Mesh(Arc::new(self.mesh(&m)));
                     if e.stroke.width > 0.0 && e.stroke.color != Color32::TRANSPARENT {
-                        let mut stroke_only = e.clone();
+                        let mut stroke_only = *e;
                         stroke_only.fill = Color32::TRANSPARENT;
                         stroke_only.stroke.color = stroke_only.stroke.color.gamma_multiply(self.k_avg(e.center.x - e.radius.x, e.center.x + e.radius.x));
                         out = Shape::Vec(vec![out, Shape::Ellipse(stroke_only)]);
@@ -2397,6 +2397,7 @@ pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -
 /// `by_item` の棚 (曲の列グリッド) は、ページ単位ではなく列単位でページング
 /// します: 1回の操作で次の列の左端が領域の左端に揃い、はじきの滑走も
 /// 最も近い列境界に着地します。カードの棚は表示分ずつ進むページ単位のままです。
+#[allow(clippy::too_many_arguments)]
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, by_item: bool, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
     let anim_id = sid.with("anim");

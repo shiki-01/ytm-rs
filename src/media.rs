@@ -524,6 +524,7 @@ fn decode_ios_event(kind: u32, arg_secs: f64) -> Option<MediaControlEvent> {
         6 => secs().map(|d| MediaControlEvent::SetPosition(MediaPosition(d))),
         7 => seek(SeekDirection::Forward),
         8 => seek(SeekDirection::Backward),
+        #[cfg(target_os = "ios")]
         9 => Some(MediaControlEvent::SessionInterrupted),
         _ => None,
     }
@@ -789,6 +790,7 @@ mod tests {
         assert_eq!(decode_ios_event(8, 15.0), Some(MediaControlEvent::SeekBy(SeekDirection::Backward, s(15))));
         assert_eq!(decode_ios_event(7, 0.0), Some(MediaControlEvent::Seek(SeekDirection::Forward)));
         assert_eq!(decode_ios_event(8, 0.0), Some(MediaControlEvent::Seek(SeekDirection::Backward)));
+        #[cfg(target_os = "ios")]
         assert_eq!(decode_ios_event(9, 0.0), Some(MediaControlEvent::SessionInterrupted));
 
         // Reject invalid codes and non-finite / negative / overflowing positions.
