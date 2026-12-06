@@ -2083,7 +2083,6 @@ const SETTINGS_NARROW: f32 = 860.0;
 /// sheet の最大 size です。大きな monitor 用です。
 const SETTINGS_NAV: f32 = 236.0;
 const SETTINGS_HEAD: f32 = 56.0;
-const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
 
 /// Settings のページ本体です。通常のページ遷移 (`Page::Settings`) で開き、
@@ -2235,27 +2234,23 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
     area.show_viewport(&mut column, |ui, viewport| {
-        let w = ui.available_width();
-        let margin = if w < 480.0 { 28.0 } else { 48.0 };
-        let col = (w - margin).clamp(0.0, SETTINGS_COLUMN);
-        let side = ((w - col) / 2.0).min(127.0) as i8;
-        egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
-            ui.set_width(col);
-            if filtering() {
-                for tab in SettingsTab::ALL.into_iter().filter(|t| !t.hidden_on_mobile()) {
-                    FILTER.with_borrow_mut(|f| f.tab = tab.label());
-                    settings_tab(app, ui, tab);
-                }
-                if FILTER.with_borrow(|f| f.total == 0) {
-                    ui.add_space(40.0);
-                    ui.label(RichText::new(tr!("settings-no-match", query = app.settings_query.trim())).font(theme::regular(14.0)).color(theme::text_dim()));
-                }
-            } else {
-                FILTER.with_borrow_mut(|f| f.tab = app.settings_tab.label());
-                settings_tab(app, ui, app.settings_tab);
+        // 設定ページは与えられた領域の幅全体を使います。以前は最大幅を持つ
+        // 中央寄せの column に収めていたため、左に余白が残って見えました。
+        ui.set_width(ui.available_width());
+        if filtering() {
+            for tab in SettingsTab::ALL.into_iter().filter(|t| !t.hidden_on_mobile()) {
+                FILTER.with_borrow_mut(|f| f.tab = tab.label());
+                settings_tab(app, ui, tab);
             }
-            ui.add_space(32.0);
-        });
+            if FILTER.with_borrow(|f| f.total == 0) {
+                ui.add_space(40.0);
+                ui.label(RichText::new(tr!("settings-no-match", query = app.settings_query.trim())).font(theme::regular(14.0)).color(theme::text_dim()));
+            }
+        } else {
+            FILTER.with_borrow_mut(|f| f.tab = app.settings_tab.label());
+            settings_tab(app, ui, app.settings_tab);
+        }
+        ui.add_space(32.0);
         // search の結果は入力されたものに従います。
         if !filtering() {
             // room 自体の spacing が占める分も数えられます。短いページは scroll しません。
