@@ -1707,6 +1707,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().viewport_rect().width()), |(s, _)| s);
     // スマートフォン向けレイアウト (Figma 指定) かどうか。この列の各所で使う。
     let phone_np = (super::shell::phone_layout(ui.ctx())) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
+    // スマートフォン向けのタイトル / アーティストの大きさ: Figma 指定の 22 / 14 は
+    // 既定テーマの `now_playing` 値 (28 / 17) をスマホ向けに換算した大きさとして扱い、
+    // テーマごとの値にも同じ比率 (22/28、14/17) を掛けて大小関係を保つ。
+    let phone_title_px = np.title_px * (22.0 / 28.0);
+    let phone_artist_px = np.artist_px * (14.0 / 17.0);
     // スマートフォン向けでは、テーマの `show_like_row` / `show_transport_row` に
     // よらず、like 列と transport 列 (とその間の seek line) を常時表示する。
     // これらのフィールドはデスクトップでの常時表示を選ぶもので、スマートフォン
@@ -1723,7 +1728,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         // ジャケット以外が縦に必要とする高さ: 上端余白 13 + タイトルまでの間隔 25
         // + タイトル block (22*1.4 + 14*1.6 + 22) + 下端の次の曲バーの帯 60、
         // like 列と seek + transport は表示される場合のみ加える。
-        let mut need = 13.0 + 25.0 + (22.0 * 1.4 + 14.0 * 1.6 + 22.0) + 60.0;
+        let mut need = 13.0 + 25.0 + (phone_title_px * 1.4 + phone_artist_px * 1.6 + 22.0) + 60.0;
         if show_like {
             need += 54.0;
         }
@@ -1993,8 +1998,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
     }
     let [title_px, artist_px] = np.fullscreen_text_px.filter(|_| app.fullscreen).unwrap_or([np.title_px, np.artist_px]);
-    // スマートフォン向けはテーマ値ではなく Figma 指定の 22 / 14。
-    let (title_px, artist_px) = if phone_np { (22.0, 14.0) } else { (title_px, artist_px) };
+    // スマートフォン向けは、テーマ値を上の比率で換算した大きさ (既定テーマでは 22 / 14)。
+    let (title_px, artist_px) = if phone_np { (phone_title_px, phone_artist_px) } else { (title_px, artist_px) };
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
     let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
@@ -2104,7 +2109,12 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let times = song_times(app, track);
         let line_w = (col.width() - 60.0).max(80.0);
         let hit = Rect::from_min_size(pos2(col.center().x - line_w / 2.0, extra_y + 20.0), vec2(line_w, 12.0));
-        seek_line(app, ui, hit, ui.scope_id().with("np-phone-seek"), times, Color32::WHITE);
+        // 経過部分の色はテーマの progress 色 (player bar と同じ決め方: `white` は
+        // テーマのテキスト色、それ以外は accent を基準に解決し、progress_alpha を掛ける)。
+        let pc = crate::preset::paint(&look.chrome.progress_color, app.accent_color());
+        let pc = if look.chrome.progress_color == "white" { theme::text() } else { pc };
+        let pc = theme::with_alpha(pc, look.chrome.progress_alpha);
+        seek_line(app, ui, hit, ui.scope_id().with("np-phone-seek"), times, pc);
         let font = theme::regular(13.0);
         // 時刻ラベルは seek line の下に数 px の隙間を空けて置く (以前は line の
         // 下端とラベルの上端がほぼ接しており、重なって見えた)。
@@ -2172,7 +2182,9 @@ fn up_next_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     let on = app.np_tab == NpTab::UpNext;
     let resp = named(ui.interact(r, ui.scope_id().with("np-up-next-bar"), Sense::click()), crate::tr!("ui-up-next")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let fill = if on { theme::glass(0.16) } else if resp.hovered() { theme::glass(0.12) } else { theme::glass(0.07) };
-    ui.painter().rect_filled(r, 22.0, fill);
+    // 角丸はテーマのパネルの角丸に合わせる (帯の高さの半分が上限)。
+    let radius = (theme::panel_radius() as f32).min(r.height() / 2.0);
+    ui.painter().rect_filled(r, radius, fill);
     let label = crate::tr!("ui-up-next");
     let g = widgets::galley(ui, label, theme::semibold(14.0), theme::text(), f32::INFINITY);
     let total = 18.0 + 12.0 + g.size().x;
@@ -2192,6 +2204,10 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
     // セル幅は icon_button のセル (グリフ + 16) と再生セルの幅で、間隔は 14。
     let band = ui.max_rect();
     let gap = 14.0;
+    // スマートフォン向けでは、ボタン類の大きさにテーマの transport / play の
+    // scale (player bar で使われている値) を掛ける。デスクトップは従来どおり。
+    let ts = if phone { app.look().chrome.transport_scale } else { 1.0 };
+    let ps = if phone { app.look().chrome.play_scale } else { 1.0 };
     let side = if phone { 35.0 } else { 38.0 };
     let play_w = 60.0;
     let widths = [34.0, side, play_w, side, 34.0];
@@ -2202,10 +2218,10 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
         x += w + gap;
         r
     };
-    if widgets::icon_button_in(ui, cell(widths[0]), icon::SHUFFLE, 18.0, crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
+    if widgets::icon_button_in(ui, cell(widths[0]), icon::SHUFFLE, 18.0 * ts, crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
         app.toggle_shuffle();
     }
-    if widgets::icon_button_in(ui, cell(widths[1]), icon::SKIP_BACK, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-previous"), false).clicked() {
+    if widgets::icon_button_in(ui, cell(widths[1]), icon::SKIP_BACK, if phone { 19.0 * ts } else { 22.0 }, crate::tr!("ui-previous"), false).clicked() {
         app.prev();
     }
     let playing = app.playing() || app.buffering;
@@ -2213,28 +2229,28 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
     let play_rect = cell(widths[2]);
     {
         // 再生ボタン (両レイアウト共通): 白固定の円を塗り、グリフはフォントでは
-        // なく図形で、その曲のアクセントカラーで描く。円は直径 50 で、セルの
-        // 幅 60 の内側に収まる。
+        // なく図形で、その曲のアクセントカラーで描く。円は直径 50 (スマートフォン
+        // 向けではテーマの play_scale を掛けた大きさ) で、セルの幅 60 の内側に収まる。
         let resp = named(ui.interact(play_rect, ui.scope_id().with("np-play"), Sense::click()), play).on_hover_text(play).on_hover_cursor(egui::CursorIcon::PointingHand);
         let center = play_rect.center();
         let k = if resp.is_pointer_button_down_on() { 0.94 } else if resp.hovered() { 1.05 } else { 1.0 };
-        ui.painter().circle_filled(center, 25.0 * k, Color32::WHITE);
+        ui.painter().circle_filled(center, 25.0 * ps * k, Color32::WHITE);
         let ink = app.accent_color();
         if playing {
             // 一時停止: 塗りの2本バー。
-            for dx in [-5.5, 5.5] {
-                ui.painter().rect_filled(Rect::from_center_size(center + vec2(dx, 0.0), vec2(7.0, 20.0)), 2.0, ink);
+            for dx in [-5.5 * ps, 5.5 * ps] {
+                ui.painter().rect_filled(Rect::from_center_size(center + vec2(dx, 0.0), vec2(7.0 * ps, 20.0 * ps)), 2.0 * ps, ink);
             }
         } else {
             // 再生: 塗りの三角。重心が円の中心に来るよう頂点を置く。
-            let tri = vec![center + vec2(-6.0, -10.0), center + vec2(-6.0, 10.0), center + vec2(11.0, 0.0)];
+            let tri = vec![center + vec2(-6.0 * ps, -10.0 * ps), center + vec2(-6.0 * ps, 10.0 * ps), center + vec2(11.0 * ps, 0.0)];
             ui.painter().add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
         }
         if resp.clicked() {
             app.actions.push(Action::TogglePlay);
         }
     }
-    if widgets::icon_button_in(ui, cell(widths[3]), icon::SKIP_FORWARD, if phone { 19.0 } else { 22.0 }, crate::tr!("ui-next"), false).clicked() {
+    if widgets::icon_button_in(ui, cell(widths[3]), icon::SKIP_FORWARD, if phone { 19.0 * ts } else { 22.0 }, crate::tr!("ui-next"), false).clicked() {
         app.next();
     }
     let (rep_glyph, rep_on) = match app.queue.repeat {
@@ -2242,7 +2258,7 @@ fn transport_row(app: &mut App, ui: &mut Ui, phone: bool) {
         super::Repeat::All => (icon::REPEAT, true),
         super::Repeat::One => (icon::REPEAT_1, true),
     };
-    if widgets::icon_button_in(ui, cell(widths[4]), rep_glyph, 18.0, crate::tr!("ui-repeat"), rep_on).clicked() {
+    if widgets::icon_button_in(ui, cell(widths[4]), rep_glyph, 18.0 * ts, crate::tr!("ui-repeat"), rep_on).clicked() {
         app.queue.repeat = app.queue.repeat.next();
     }
 }
@@ -2254,15 +2270,19 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     // 選択中のチップは 81×30 の白ソリッド (角丸 15) で、グリフは濃色。非選択側はグリフのみ。
     let phone = (super::shell::phone_layout(ui.ctx())) && ui.max_rect().width() < 560.0 && !super::titlebar::notch_shown(ui.ctx());
     if phone && !look.at_corner {
+        // 角丸はテーマが switch に指定した radius があればそれに従う (コンテナの
+        // 高さの半分が上限)。なければ従来どおり pill 形状。
+        let outer_r = look.radius.map_or(17.0, |r| r.min(17.0));
+        let pill_r = (outer_r - 2.0).max(0.0);
         let rect = Rect::from_center_size(header.center(), vec2(170.0, 34.0));
-        ui.painter().rect_filled(rect, 17.0, theme::glass(0.09));
+        ui.painter().rect_filled(rect, outer_r, theme::glass(0.09));
         let picked = app.video_picked();
         let pill = if picked {
             Rect::from_min_size(pos2(rect.right() - 3.0 - 81.0, rect.top() + 2.0), vec2(81.0, 30.0))
         } else {
             Rect::from_min_size(pos2(rect.left() + 3.0, rect.top() + 2.0), vec2(81.0, 30.0))
         };
-        ui.painter().rect_filled(pill, 15.0, theme::text());
+        ui.painter().rect_filled(pill, pill_r, theme::text());
         let song_c = pos2(rect.left() + 3.0 + 40.5, rect.center().y);
         let video_c = pos2(rect.right() - 3.0 - 40.5, rect.center().y);
         let dark = theme::on_text();
@@ -2270,8 +2290,8 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
         video_glyph(ui, video_c, 24.0, if picked { dark } else { theme::text() });
         let song_resp = named(ui.interact(Rect::from_center_size(song_c, vec2(85.0, 34.0)), ui.scope_id().with("av-song-phone"), Sense::click()), crate::tr!("ui-song")).on_hover_cursor(egui::CursorIcon::PointingHand);
         let video_resp = named(ui.interact(Rect::from_center_size(video_c, vec2(85.0, 34.0)), ui.scope_id().with("av-video-phone"), Sense::click()), crate::tr!("ui-video")).on_hover_cursor(egui::CursorIcon::PointingHand);
-        widgets::focus_ring(ui, &song_resp, Rect::from_center_size(song_c, vec2(81.0, 30.0)), 15.0);
-        widgets::focus_ring(ui, &video_resp, Rect::from_center_size(video_c, vec2(81.0, 30.0)), 15.0);
+        widgets::focus_ring(ui, &song_resp, Rect::from_center_size(song_c, vec2(81.0, 30.0)), pill_r);
+        widgets::focus_ring(ui, &video_resp, Rect::from_center_size(video_c, vec2(81.0, 30.0)), pill_r);
         if (song_resp.clicked() && picked) || (video_resp.clicked() && !picked) {
             let on_song = app.current().is_some_and(|t| !t.has_video());
             app.actions.push(if on_song { Action::SongVideo(!picked) } else { Action::ToggleVideo });
