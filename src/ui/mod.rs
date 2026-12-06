@@ -1597,6 +1597,17 @@ impl App {
         self.suggest_sel = None;
     }
 
+    /// `page_changed` が未刻印 (-1) の間は、この pass の時刻で刻印する。
+    /// 遷移が描画中の操作 (設定 button の click 等) で起きると、刻印は
+    /// 次の logic pass まで遅れ、その間の最初の1フレームが遷移の終了位置
+    /// (t=1) で描かれてちらつく。page を描く直前にも呼ぶことで、最初の
+    /// フレームから遷移の offset が効いた状態で描かれる。
+    fn stamp_page_change(&mut self, now: f64) {
+        if self.page_changed < 0.0 {
+            self.page_changed = now;
+        }
+    }
+
     /// page transition を開始し、page の data を (再) 読み込む。すべての page は訪問のたびに refresh される
     /// (app の外部で変化するため: likes、他の devices、新しい releases)。
     /// その間 cache された copy を表示する。
@@ -2121,9 +2132,7 @@ impl eframe::App for App {
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
         self.dev_skip(ctx, now);
-        if self.page_changed < 0.0 {
-            self.page_changed = now;
-        }
+        self.stamp_page_change(now);
         // Dev hook: YTM_FAKE_FULLSCREEN=<secs> はその時点から window に触れずに full screen として layout する。
         if let Some(t) = dev_var("YTM_FAKE_FULLSCREEN").and_then(|v| v.parse::<f64>().ok()) {
             self.fullscreen = now >= t;
@@ -2615,6 +2624,7 @@ impl eframe::App for App {
                         self.page_insets = [0.0, 0.0];
                         shell::top_bar(self, ui);
                         ui.add_space(6.0);
+                        self.stamp_page_change(now);
                         ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
                         return;
                     }
@@ -2627,6 +2637,7 @@ impl eframe::App for App {
                     self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { self.bar_height(ui.ctx()) } else { 0.0 }];
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));
                     page_ui.set_clip_rect(page_rect);
+                    self.stamp_page_change(now);
                     pages::page(self, &mut page_ui, now);
                     if under_top {
                         // そこに scroll されたものの上でも window の dragging は動作する。
