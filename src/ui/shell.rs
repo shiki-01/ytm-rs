@@ -2030,11 +2030,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
     if (h > 0.0 || always) && total > 0.0 {
         if progress_thumb {
-            // knob は bar 自身の layer に描く (bar の通常レイアウトの一部として)。
+            // knob は bar 本体と同じ painter で描く (同じ LayerId・同じ描画経路)。
             // 以前は前面 layer に置いていたため、Now Playing の sheet の上に
-            // knob だけが漏れて見えていた。bar の clip には収まらないため、
-            // painter は layer 側 (clip は画面全体) から取る。
-            let over = ui.ctx().layer_painter(ui.layer_id());
+            // knob だけが漏れて見えていた。一方で `ctx.layer_painter` 経由では
+            // ページコンテンツより下の layer に落ち、ページ側のジャケットや
+            // テキストが knob より上に来てしまう。正しい順序は
+            // ページコンテンツ < ミニプレイヤー (knob を含む) < Now Playing。
+            // bar の clip には収まらないため、clip だけ画面全体へ広げる。
+            let over = ui.painter().clone().with_clip_rect(egui::Rect::EVERYTHING);
             let k = if always { 1.0 } else { h };
             let knob = pos2(filled.right(), line.center().y);
             // theme 自身の knob の色は暗い bar 用である: 明るい bar では knob は
