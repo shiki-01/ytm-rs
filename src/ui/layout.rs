@@ -321,16 +321,19 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let bars = app.audio.status.spectrum();
     // スマートフォン向けレイアウトでは下端に固定し、下端が最下部の「次の曲」
-    // バーの上端から 16 上に来るようにする。バーはコンテンツ領域の下端から
-    // 16 の位置に高さ 44 で置かれる (`cover_column` の配置) ため、その上端は
-    // 下端 -60 で、ビジュアライザーの下端はそこからさらに 16 上の -76 になる
-    // (バーの下・左・右の余白 16 と揃う)。幅の判定は `cover_column` 側と
-    // 同じくコンテンツ幅で行う: シート全体の幅で判定すると、幅 560 前後で
-    // バーだけ固定配置・ビジュアライザーだけ通常配置になり、間隔がずれる。
+    // バーの上端から 16 上に来るようにする (バーの左右の余白 16 と揃える)。
+    // バーの描画位置は `cover_column` の列の下端基準で、列はレイアウトの
+    // glide や info card の調整でコンテンツ領域の下端と一致しないことがある。
+    // 以前はコンテンツ下端から逆算していたため実機で間隔がずれた。そのため
+    // バーが実際に描かれた上端 (`App::up_next_bar_top`、前 frame に
+    // `cover_column` が記録) を基準にする。未記録の場合のみ逆算に fallback する。
+    // 幅の判定は `cover_column` 側と同じくコンテンツ幅で行う: シート全体の幅で
+    // 判定すると、幅 560 前後でバーだけ固定配置・ビジュアライザーだけ通常配置に
+    // なり、間隔がずれる。
     let phone_np = (super::shell::sidebar_narrow(painter.ctx()) || cfg!(target_os = "ios")) && content.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
     // content の下端上: player bar がその下の backdrop を覆う。
     let bottom = if phone_np {
-        content.bottom() - 60.0 - 16.0
+        app.up_next_bar_top.map_or(content.bottom() - 60.0 - 16.0, |top| top - 16.0)
     } else if app.fullscreen {
         rect.bottom()
     } else {
@@ -2085,6 +2088,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         } else {
             Rect::from_min_size(pos2(col.left(), extra_y + 4.0), vec2(col.width(), 44.0))
         };
+        if phone_np {
+            // ビジュアライザーの下端の基準として、実際の描画位置を記録する
+            // (`visualizer` が前 frame の値を読む)。
+            app.up_next_bar_top = Some(r.top());
+        }
         up_next_bar(app, ui, r);
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {

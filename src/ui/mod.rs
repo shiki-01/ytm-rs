@@ -807,6 +807,11 @@ pub struct App {
     np_drag: DragFollow,
     /// 歌詞ドロワーの下ドラッグ追従。同上 (描画側は lyrics_drawer)。
     drawer_drag: DragFollow,
+    /// スマートフォン向け Now Playing で最後に描画された「次の曲」バーの
+    /// 上端 (画面座標)。ビジュアライザーの下端の基準に使う: バーの描画位置は
+    /// 列のレイアウト (glide や info card の調整) で変わるため、コンテンツ
+    /// 領域の下端から逆算せず、実際の描画位置をそのまま記録する。
+    up_next_bar_top: Option<f32>,
     /// 前 frame の開閉状態。開閉の遷移検出用 (`update_drag_follow`) で、
     /// temp data ではなくフィールドに保持する。
     drag_prev_open: bool,
@@ -1305,6 +1310,7 @@ impl App {
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             np_drag: DragFollow::default(),
             drawer_drag: DragFollow::default(),
+            up_next_bar_top: None,
             drag_prev_open: false,
             drag_prev_tab: NpTab::Art,
             queue_open: false,
