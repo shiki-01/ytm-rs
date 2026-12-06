@@ -94,12 +94,6 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
             ui.set_clip_rect(shown);
-            // 覆っている page の上に柔らかい shadow を置き、上端が硬い切断にならないようにする。
-            // 上がり切った後は、それは window の上側になる。
-            if !app.fullscreen && t < 1.0 {
-                let band = Rect::from_min_max(pos2(sheet.left(), sheet.top() - 28.0), pos2(sheet.right(), sheet.top()));
-                super::shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen), band, Color32::TRANSPARENT, theme::shade(0.3));
-            }
             // input を飲み込み、下の page が反応しないようにする。
             let sheet_resp = ui.allocate_rect(shown, Sense::click_and_drag());
             let sheet_id = sheet_resp.id;
