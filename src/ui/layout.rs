@@ -340,7 +340,7 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect, content: Rect) {
     let phone_np = (super::shell::phone_layout(painter.ctx())) && content.width() < 560.0 && !super::titlebar::notch_shown(painter.ctx());
     // content の下端上: player bar がその下の backdrop を覆う。
     let bottom = if phone_np {
-        let bar_top = app.up_next_bar_top.map_or(content.bottom() - 60.0, |top| top);
+        let bar_top = app.up_next_bar_top.unwrap_or(content.bottom() - 60.0);
         bar_top - VISUALIZER_LIFT
     } else if app.fullscreen {
         rect.bottom()
