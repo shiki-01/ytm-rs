@@ -241,7 +241,9 @@ pub(super) fn track_swipe(app: &mut App, ctx: &egui::Context, area: Rect) -> f32
     ctx.data_mut(|d| {
         d.insert_temp(drag_id, drag);
         match anim {
-            Some(a) => d.insert_temp(anim_id, a),
+            Some(a) => {
+                d.insert_temp(anim_id, a);
+            }
             None => d.remove::<TrackAnim>(anim_id),
         }
     });
