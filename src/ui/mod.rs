@@ -2001,15 +2001,12 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
-        // ドラッグ追従の残留状態の初期化はここを正とする。開閉の遷移は
-        // overlay / lyrics_drawer の中でも検出していたが、それらは描かれる
-        // 条件に依存する (overlay は np > 0.001 の間だけ呼ばれ、drawer は
-        // NP が開いている間だけ呼ばれる) ため、閉じている間に NP / drawer
-        // の状態が凍結すると、次に開いたときに前回の追従位置までしか
-        // 上がらなかった。logic は毎 frame 必ず通り、action 適用の直後で
-        // ui より前に走るため、ここで遷移を見て目標・原点・追従量の
-        // アニメーション値をすべて初期化すれば、開く操作は必ず完全な
-        // 開位置から始まる。
+        // ドラッグ追従の残留状態の破棄は、解放時点 (overlay の drag_stopped /
+        // drawer の settle_drag) が本筋で、閉じ切った時点の後始末 (overlay /
+        // lyrics_drawer / ui の閉じ切り分岐) がそれを補う。ここは保険: logic は
+        // 毎 frame 必ず通り、action 適用の直後で ui より前に走るため、開閉の
+        // 遷移を見て目標・原点・追従量のアニメーション値をすべて初期化すれば、
+        // どの経路で閉じても開く操作は必ず完全な開位置から始まる。
         drag_reset_on_open(ctx, self.np_open, self.np_tab);
         jam::tick(self);
         self.seek_wheel_rest(ctx, now);
@@ -2204,11 +2201,7 @@ impl eframe::App for App {
         // 残っている間は pages と background を通常どおり描き、背面が黒く
         // 塗られた状態にならないようにする。追従量の計算は overlay 側と同じ。
         let np_drag_target = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("np-drag-target"))).unwrap_or(0.0);
-        let np_follow = if self.np_open {
-            ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), np_drag_target, if np_drag_target > 0.0 { 0.0 } else { 0.22 })
-        } else {
-            np_drag_target
-        };
+        let np_follow = ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), np_drag_target, if np_drag_target > 0.0 { 0.0 } else { 0.22 });
         let covered = !self.fullscreen && np >= 1.0 && np_follow <= 0.5;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
@@ -2559,12 +2552,14 @@ impl eframe::App for App {
             layout::overlay(self, &ctx, now);
         } else {
             // 閉じ切った状態では overlay は呼ばれないため、ドラッグ追従の残留
-            // 状態はここで初期化する。overlay 内の初期化 (t <= 0.001) は、
-            // overlay が np > 0.001 の間しか呼ばれないため到達しなかった。
+            // 状態はここで破棄する (目標・原点と、追従量のアニメーション値)。
+            // overlay 内の後始末 (t <= 0.001) は、overlay が np > 0.001 の間
+            // しか呼ばれないため到達しない。
             ctx.data_mut(|d| {
                 d.insert_temp(egui::Id::unique("np-drag-target"), 0.0);
                 d.remove::<f32>(egui::Id::unique("np-drag-origin"));
             });
+            ctx.animate_value_with_time(egui::Id::unique("np-drag-follow"), 0.0, 0.0);
             if self.cover_clip.is_some() || self.video.is_some() {
                 // Now playing は閉じられ、その自身の cleanup は描画されている間のみ動作する。
                 self.drop_cover_clip(now);
