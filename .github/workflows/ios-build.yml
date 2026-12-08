@@ -23,12 +23,21 @@ on:
       - "ios/**"
       - ".github/workflows/ios-build.yml"
   workflow_dispatch:
+  # 本家取り込み (upstream.yml) から sync/vX.Y.Z の検証用に呼ばれる。
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# workflow_call (upstream.yml からの sync/vX.Y.Z 検証) は inputs.ref 単位でグループを分け、
+# main push の通常 CI と相互にキャンセルし合わないようにする。
 concurrency:
-  group: ios-build-${{ github.ref }}
+  group: ios-build-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,6 +45,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || '' }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:

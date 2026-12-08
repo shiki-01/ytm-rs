@@ -11,17 +11,26 @@
 # Cargo.toml's while it's unreleased (no v<version> tag yet), so bumping it by hand
 # (to 0.5.0, say) names the nightlies after it; once it's released, the next patch.
 # NIGHTLY_DAY stands in for today's date (Central, like the schedule), for testing.
+# RELEASE_TAG stands in for GITHUB_REF_TYPE=tag / GITHUB_REF_NAME, for release.yml called via
+# workflow_call (no tag ref of its own) from upstream.yml.
 set -euo pipefail
 
 out=${GITHUB_OUTPUT:-/dev/stdout}
 cargo_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 if [ "${NIGHTLY:-}" != true ]; then
   # フォーク版（FORK.md）: タグからのリリースは v<Cargo.toml の版>.<フォークの連番> で、
-  # その4桁の版でビルドする。
-  if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
-    tag=${GITHUB_REF_NAME#v}
+  # その4桁の版でビルドする。RELEASE_TAG は release.yml が workflow_call (upstream.yml から)
+  # で呼ばれたときに、push: tags: の GITHUB_REF_NAME 相当として渡す。
+  ref_type=${GITHUB_REF_TYPE:-}
+  ref_name=${GITHUB_REF_NAME:-}
+  if [ -n "${RELEASE_TAG:-}" ]; then
+    ref_type=tag
+    ref_name=$RELEASE_TAG
+  fi
+  if [ "$ref_type" = tag ]; then
+    tag=${ref_name#v}
     if [[ ! "$tag" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || [ "${BASH_REMATCH[1]}" != "$cargo_ver" ]; then
-      echo "Tag $GITHUB_REF_NAME isn't v$cargo_ver.<number>" >&2
+      echo "Tag $ref_name isn't v$cargo_ver.<number>" >&2
       exit 1
     fi
     echo "version=$tag" >> "$out"

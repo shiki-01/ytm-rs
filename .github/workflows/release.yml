@@ -21,6 +21,9 @@ name: Release
 # フォーク版（FORK.md）: リリースのタグは v<本家の版>.<フォークの連番>（例: v0.4.0.1）だけ。
 # 本家のタグ（vX.Y.Z や nightly）では起動しない。Cargo.toml と ytm-rs.iss は本家の版のまま
 # にし、成果物名と YTM_VERSION にはタグの4桁の版を使う。nightly は無効にしてある。
+#
+# upstream.yml の promote job も、GITHUB_TOKEN で push したタグでは push: tags: が起動しない
+# ため（GitHub Actions の仕様）、workflow_call (inputs.tag) でこの workflow を直接呼ぶ。
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+.[0-9]+"]
@@ -30,6 +33,23 @@ on:
   #   - cron: "47 23 * * *"
   #     timezone: "America/Chicago"
   workflow_dispatch:
+  # 本家取り込みの自動昇格 (upstream.yml の promote) から、タグを push した直後に呼ばれる。
+  # GITHUB_TOKEN で push したタグは push: tags: を起動しないため。
+  workflow_call:
+    inputs:
+      tag:
+        description: "例: v0.4.1.1"
+        type: string
+        required: true
+      ref:
+        type: string
+        required: false
+        default: ""
+      upstream_tag:
+        description: "このリリースが取り込んだ本家のタグ（例: v0.4.1）。リリースノートに本家リンクを載せる"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -53,11 +73,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - id: v
         env:
           # フォークでは nightly を作らない（上の on: を参照）。
           NIGHTLY: "false"
+          RELEASE_TAG: ${{ inputs.tag }}
         # See the script for how the version is picked.
         run: bash .github/scripts/nightly-version.sh
 
@@ -84,8 +106,11 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       YTM_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -100,12 +125,20 @@ jobs:
         run: |
           cargo_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           iss_ver=$(grep -m1 '#define AppVersion' installer/ytm-rs.iss | cut -d'"' -f2)
+          if [ -z "$cargo_ver" ] || [ -z "$iss_ver" ]; then
+            echo "version を読み取れませんでした (Cargo.toml: '$cargo_ver', ytm-rs.iss: '$iss_ver')"; exit 1
+          fi
           echo "Cargo.toml $cargo_ver, ytm-rs.iss $iss_ver"
           [ "$cargo_ver" = "$iss_ver" ] || { echo "version mismatch"; exit 1; }
-          # フォークのタグは v<Cargo.toml の版>.<数字>。
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || [ "${BASH_REMATCH[1]}" != "$cargo_ver" ]; then
-              echo "tag $GITHUB_REF_NAME does not match v$cargo_ver.<number>"; exit 1
+          # フォークのタグは v<Cargo.toml の版>.<数字>。RELEASE_TAG は release.yml が
+          # workflow_call (upstream.yml から) で呼ばれたときの、push: tags: の代わり。
+          tag_name="${RELEASE_TAG:-}"
+          if [ -z "$tag_name" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag_name="$GITHUB_REF_NAME"
+          fi
+          if [ -n "$tag_name" ]; then
+            if [[ ! "$tag_name" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || [ "${BASH_REMATCH[1]}" != "$cargo_ver" ]; then
+              echo "tag $tag_name does not match v$cargo_ver.<number>"; exit 1
             fi
           fi
 
@@ -149,6 +182,8 @@ jobs:
       YTM_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -237,6 +272,8 @@ jobs:
       YTM_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       # Build against Arch's current libraries, rather than repackaging the
       # Ubuntu binary. makepkg produces a pacman-installable .pkg.tar.zst
@@ -273,6 +310,8 @@ jobs:
       YTM_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -327,11 +366,21 @@ jobs:
   # Waits for the Arch package, but goes ahead without it if it failed.
   attach:
     if: >-
-      !cancelled() && github.ref_type == 'tag' && needs.prepare.outputs.nightly == '' &&
+      !cancelled() && (github.ref_type == 'tag' || inputs.tag != '') && needs.prepare.outputs.nightly == '' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success'
     needs: [prepare, windows, linux, arch, macos]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      UPSTREAM_TAG: ${{ inputs.upstream_tag }}
     steps:
+      # 既存リリース (手動 draft) が無いときに、リリースノートを自動生成するのに使う。
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
+
       - uses: actions/download-artifact@v5
         with:
           path: files
@@ -343,13 +392,46 @@ jobs:
           GH_REPO: ${{ github.repository }}
           HOLD_LATEST: ${{ vars.HOLD_LATEST }}
         run: |
+          set -euo pipefail
+          TAG="${RELEASE_TAG:-$GITHUB_REF_NAME}"
           ls -l files
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" files/* --clobber
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$([ -n "$HOLD_LATEST" ] && echo false || echo true)"
-          else
-            gh release create "$GITHUB_REF_NAME" files/* --draft --title "ytm-rs ${GITHUB_REF_NAME#v}" --notes ""
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # 手動で draft を notes 付きで作成済み: 成果物を付けて公開する。
+            gh release upload "$TAG" files/* --clobber
+            gh release edit "$TAG" --draft=false --latest="$([ -n "$HOLD_LATEST" ] && echo false || echo true)"
+            exit 0
           fi
+
+          # 既存リリースが無い: 直前のフォークタグからの変更とリリースノートを自動生成する。
+          # --merged HEAD: 無関係なブランチにある同形式のタグを誤って拾わないため。
+          prev=$(git tag --merged HEAD -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$TAG" | sort -V | tail -1 || true)
+          cur_base=$(echo "${TAG#v}" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$/\1/')
+          # --first-parent --no-merges は本家取り込みのマージコミットとその第2親 (本家の
+          # 個々のコミット) を両方落とし、ほぼ空になってしまうため使わない。
+          commits=""
+          if [ -n "$prev" ] && git merge-base --is-ancestor "$prev" HEAD; then
+            commits=$(git log --no-merges --format='- %s' "$prev..HEAD" | head -n 50 || true)
+          fi
+          {
+            if [ -n "$UPSTREAM_TAG" ]; then
+              echo "本家 [$UPSTREAM_TAG](https://github.com/grapedjuice/ytm-rs/releases/tag/$UPSTREAM_TAG) を取り込みました。"
+              echo
+            elif [ -n "$prev" ]; then
+              prev_base=$(echo "${prev#v}" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$/\1/')
+              if [ "$prev_base" != "$cur_base" ]; then
+                echo "本家 [v$cur_base](https://github.com/grapedjuice/ytm-rs/releases/tag/v$cur_base) を取り込みました。"
+                echo
+              fi
+            fi
+            if [ -n "$commits" ]; then
+              echo "$prev からの変更:"
+              echo
+              echo "$commits"
+            fi
+          } > notes.md
+          cat notes.md
+          gh release create "$TAG" files/* --draft --title "ytm-rs ${TAG#v}" --notes-file notes.md
+          gh release edit "$TAG" --draft=false --latest="$([ -n "$HOLD_LATEST" ] && echo false || echo true)"
 
   nightly:
     if: >-

@@ -91,6 +91,15 @@ expect "upstream-style tag fails" "$(tagged v0.5.0 | tail -1)" "rc=1"
 expect "tag of another version fails" "$(tagged v0.5.1.1 | tail -1)" "rc=1"
 expect "non-numeric fork number fails" "$(tagged v0.5.0.x | tail -1)" "rc=1"
 expect "nightly tag fails" "$(tagged v0.5.0-nightly.20261129 | tail -1)" "rc=1"
+# RELEASE_TAG: release.yml called via workflow_call (upstream.yml), no tag ref of its own.
+released() { RELEASE_TAG=$1 NIGHTLY=false NIGHTLY_DAY=20261129 GITHUB_OUTPUT=$repo/.out bash "$script" >/dev/null 2>"$repo/.err"; echo "rc=$?" >> "$repo/.out"; cat "$repo/.out"; rm -f "$repo/.out"; }
+expect "RELEASE_TAG fork tag v0.5.0.1" "$(released v0.5.0.1)" "version=0.5.0.1
+rc=0"
+expect "RELEASE_TAG upstream-style tag fails" "$(released v0.5.0 | tail -1)" "rc=1"
+expect "RELEASE_TAG of another version fails" "$(released v0.5.1.1 | tail -1)" "rc=1"
+# GITHUB_REF_TYPE/NAME set but RELEASE_TAG takes priority.
+expect "RELEASE_TAG overrides GITHUB_REF" "$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.5.1.1 released v0.5.0.1)" "version=0.5.0.1
+rc=0"
 # Released: the next patch.
 git tag v0.5.0; change
 expect "0.5.0 tagged -> 0.5.1-nightly" "$(run true 20261130)" "version=0.5.1-nightly.20261130

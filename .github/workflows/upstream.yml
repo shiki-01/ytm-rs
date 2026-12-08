@@ -1,50 +1,133 @@
 name: Upstream
 
-# 週に1回、本家 (grapedjuice/ytm-rs) に未取り込みの安定版 (vX.Y.Z) があれば issue を作る。
-# 同じ版の issue は (閉じたものも含めて) 重複して作らない。merge と push はしない:
-# 取り込みは手元で scripts/sync-upstream.sh を実行する (FORK.md を参照)。
+# 本家 (grapedjuice/ytm-rs) の最新安定版 (vX.Y.Z) を sync/vX.Y.Z に merge → CI 検証
+# (Tests / iOS build) → コンフリクトが無く CI も全通過なら main に昇格し、フォークの
+# リリースタグ v<本家の版>.<連番> を作って Desktop (release.yml) と iOS (ios-testflight.yml)
+# を自動公開する。コンフリクトや CI 失敗のときは issue / ドラフト pull request を作るだけで、
+# 昇格もリリース公開もしない。取り込み自体は手元でも scripts/sync-upstream.sh で行える
+# (FORK.md を参照)。
+#
+# GITHUB_TOKEN で push したタグは他の push: tags: workflow を起動しない (GitHub Actions の
+# 仕様) ため、PAT 無しで動くよう release.yml と ios-testflight.yml は workflow_call で直接
+# 呼ぶ。人間が手元で4桁タグを push したときは、それぞれの push: tags: トリガーで起動する。
 on:
   schedule:
     # 正時を避ける: GitHub は正時近くの scheduled run を遅らせたり落としたりする。
-    - cron: "23 3 * * 1"
+    - cron: "23 3 * * *"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "本家の安定版タグ (vX.Y.Z)。省略時は最新の未取り込み版"
+        type: string
+        required: false
+      dry_run:
+        description: "true ならマージ試行と CI 検証まで。main への昇格・タグ・リリースはしない"
+        type: boolean
+        default: false
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   issues: write
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.sync.outputs.status }}
+      tag: ${{ steps.sync.outputs.tag }}
+      branch: ${{ steps.sync.outputs.branch }}
+      sha: ${{ steps.sync.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - id: latest
-        run: |
-          tag=$(bash scripts/sync-upstream.sh --check)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - name: Open an issue
-        if: steps.latest.outputs.tag != ''
+      - id: sync
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.latest.outputs.tag }}
-        run: |
-          title="本家 $TAG の取り込み"
-          if gh issue list --state all --limit 1000 --json title --jq '.[].title' | grep -qxF "$title"; then
-            echo "「$title」の issue は作成済みです。"
-            exit 0
-          fi
-          {
-            echo "本家に未取り込みの安定版 [$TAG](https://github.com/grapedjuice/ytm-rs/releases/tag/$TAG) があります。"
-            echo
-            echo "手元で次を実行し、FORK.md の「本家の取り込みからリリース公開まで」に沿って進めてください。"
-            echo
-            echo '```sh'
-            echo "scripts/sync-upstream.sh $TAG"
-            echo '```'
-          } > body.md
-          gh issue create --title "$title" --body-file body.md
+          FORCE_RETRY: ${{ github.event_name == 'workflow_dispatch' }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: bash .github/scripts/upstream-check.sh "$INPUT_TAG"
+
+  tests:
+    needs: check
+    if: needs.check.outputs.status == 'merged'
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ needs.check.outputs.sha }}
+
+  ios-build:
+    needs: check
+    if: needs.check.outputs.status == 'merged'
+    uses: ./.github/workflows/ios-build.yml
+    with:
+      ref: ${{ needs.check.outputs.sha }}
+
+  notify-ci-failure:
+    needs: [check, tests, ios-build]
+    if: >-
+      always() && !cancelled() && needs.check.outputs.status == 'merged' &&
+      (needs.tests.result != 'success' || needs.ios-build.result != 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: ドラフト pull request を作成または更新する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+          IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/scripts/upstream-notify-ci-failure.sh
+
+  promote:
+    needs: [check, tests, ios-build]
+    if: >-
+      needs.check.outputs.status == 'merged' &&
+      needs.tests.result == 'success' && needs.ios-build.result == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.promote.outputs.release_tag }}
+      release_sha: ${{ steps.promote.outputs.release_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.check.outputs.sha }}
+
+      - id: promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SYNC_TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: bash .github/scripts/upstream-promote.sh
+
+  release:
+    needs: [check, promote]
+    if: needs.promote.outputs.release_tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.promote.outputs.release_tag }}
+      ref: ${{ needs.promote.outputs.release_sha }}
+      upstream_tag: ${{ needs.check.outputs.tag }}
+    secrets: inherit
+
+  testflight:
+    needs: [check, promote]
+    if: needs.promote.outputs.release_tag != ''
+    uses: ./.github/workflows/ios-testflight.yml
+    with:
+      tag: ${{ needs.promote.outputs.release_tag }}
+      ref: ${{ needs.promote.outputs.release_sha }}
+    secrets: inherit

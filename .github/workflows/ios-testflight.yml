@@ -1,8 +1,9 @@
 name: iOS TestFlight
 
 # Builds the iOS app for a real device (Release) and uploads it to TestFlight.
-# Manual only for now (workflow_dispatch); add a push/tag trigger later once this has
-# been exercised a few times by hand.
+# Runs on a fork release tag (v<本家の版>.<フォークの連番>, pushed by a human or by
+# upstream.yml's promote job), via workflow_call from upstream.yml (GITHUB_TOKEN-pushed
+# tags don't trigger push: tags: on their own — see FORK.md), or manually.
 #
 # Signing: fully cloud-managed. Neither the distribution certificate nor the
 # provisioning profile is stored anywhere — `-allowProvisioningUpdates` plus an App
@@ -19,6 +20,19 @@ name: iOS TestFlight
 #   ASC_KEY_P8      - The key's .p8 file contents, pasted as-is (starting with
 #                      "-----BEGIN PRIVATE KEY-----") — not base64-encoded.
 on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+.[0-9]+"]
+  workflow_call:
+    inputs:
+      tag:
+        description: "例: v0.4.1.1"
+        type: string
+        required: false
+        default: ""
+      ref:
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -33,6 +47,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -43,19 +59,61 @@ jobs:
       - name: Install xcodegen
         run: brew install xcodegen
 
+      # App Store Connect は CFBundleShortVersionString に3桁 (X.Y.Z) を求めるため、
+      # Cargo.toml の本家の版をそのまま使う。4桁のフォークのタグがあれば YTM_VERSION
+      # (アプリの Settings に出る版) にはそちらを使う。式を run: に直接展開せず env: 経由で
+      # 受け取る（式インジェクション対策）。
+      - name: Compute the iOS version
+        id: ver
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cargo_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [[ ! "$cargo_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Cargo.toml の version が X.Y.Z 形式ではありません: $cargo_ver" >&2
+            exit 1
+          fi
+          tag="$TAG"
+          if [ -z "$tag" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          ytm_version="$cargo_ver"
+          if [ -n "$tag" ]; then
+            # フォークのタグは v<Cargo.toml の版>.<数字>。
+            if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || [ "${BASH_REMATCH[1]}" != "$cargo_ver" ]; then
+              echo "tag $tag does not match v$cargo_ver.<number>" >&2
+              exit 1
+            fi
+            ytm_version="${tag#v}"
+          fi
+          echo "short_version=$cargo_ver" >> "$GITHUB_OUTPUT"
+          echo "ytm_version=$ytm_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set CFBundleShortVersionString
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          sed -i '' "s/CFBundleShortVersionString: \"[^\"]*\"/CFBundleShortVersionString: \"${{ steps.ver.outputs.short_version }}\"/" project.yml
+          grep CFBundleShortVersionString project.yml
+
       # CFBundleVersion was a hardcoded "1" (CFBundleShortVersionString also fixed at
       # "0.4.0"): every upload landed on App Store Connect as the exact same
       # (version, build) pair. A duplicate is rejected (ITMS-90189) *after* this job
       # already shows green — `-exportArchive -destination upload` only waits for the
       # package hand-off, not for ASC's own processing — so a run finishing
-      # successfully was never actually proof a new build reached a device. The run
-      # number is unique and monotonic across every dispatch of this workflow, so it
-      # doubles as a build number here.
+      # successfully was never actually proof a new build reached a device.
+      # github.run_number is NOT a safe build number here: when this workflow is called
+      # via workflow_call (upstream.yml's promote), github.run_number/run_id reflect the
+      # *caller's* run, a separate counter from a direct push:tags/workflow_dispatch
+      # invocation — the two can repeat the same number and collide on App Store
+      # Connect. A UTC timestamp is monotonic across every trigger kind.
       - name: Set a unique build number
         working-directory: ios
         run: |
           set -euo pipefail
-          sed -i '' "s/CFBundleVersion: \"1\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+          build=$(date -u +%Y%m%d%H%M%S)
+          sed -i '' "s/CFBundleVersion: \"1\"/CFBundleVersion: \"$build\"/" project.yml
           grep CFBundleVersion project.yml
 
       - name: Generate the Xcode project
@@ -91,6 +149,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          YTM_VERSION: ${{ steps.ver.outputs.ytm_version }}
         working-directory: ios
         run: |
           xcodebuild archive \
@@ -105,7 +164,8 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             CARGO_BUILD_PROFILE=release \
             CODE_SIGN_STYLE=Automatic \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            YTM_VERSION="$YTM_VERSION"
 
       - name: Export and upload to TestFlight
         env:

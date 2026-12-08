@@ -10,13 +10,22 @@ on:
     branches: [main]
     paths-ignore: [README.md, docs/readme/**]
   workflow_dispatch:
+  # 本家取り込み (upstream.yml) から sync/vX.Y.Z の検証用に呼ばれる。
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 # A newer push to the same pull request or branch replaces a run still going.
+# workflow_call (upstream.yml からの sync/vX.Y.Z 検証) は inputs.ref 単位でグループを分け、
+# main push の通常 CI と相互にキャンセルし合わないようにする。
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,6 +38,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || '' }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:

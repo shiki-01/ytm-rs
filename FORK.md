@@ -9,7 +9,7 @@
 | 自作の歌詞を読み込む取得元 LyricSlide（`<data dir>/lyricslide/*.json`） | `src/lyrics.rs`、`src/backend.rs`、`src/ui/lyric_prefs.rs`、`src/downloads.rs`、`src/cache.rs`（テストのみ） |
 | 自動更新の参照先をフォークのリリースに変更 | `src/update.rs`（`ALL_RELEASES`、`BY_TAG`、`RELEASES` とテスト）、`linux/install.sh`（`repo=`） |
 | リリースのタグを `v<本家の版>.<フォークの連番>` にし、nightly を無効化 | `.github/workflows/release.yml`、`.github/scripts/nightly-version.sh`、`.github/scripts/nightly-version.test.sh` |
-| 本家の取り込み | `scripts/sync-upstream.sh`、`.github/workflows/upstream.yml` |
+| 本家の取り込みから Desktop・iOS (TestFlight) の自動公開まで | `scripts/sync-upstream.sh`、`.github/workflows/upstream.yml`、`.github/scripts/upstream-*.sh`、`.github/workflows/tests.yml`・`ios-build.yml`・`release.yml`・`ios-testflight.yml` の `workflow_call` |
 | この文書 | `FORK.md` |
 
 外部ツールの取得先（`src/ytdlp.rs` など）、ライセンス表記、本家へのクレジット（README、`Cargo.toml` の `repository`、インストーラーの発行者、LRCLib に送る User-Agent など）、Jam やサイトの URL は本家のままです。README のインストール手順（`curl … grapedjuice/ytm-rs/main/linux/install.sh`）も本家のままなので、フォーク版を入れるときは下の「移行」の手順を使ってください。
@@ -40,67 +40,55 @@ Settings › Storage のキャッシュ削除では、このフォルダは消�
 - `.github/workflows/release.yml`: `on:`、prepare の `NIGHTLY`、Windows の「Check versions match」。
 - `.github/scripts/nightly-version.sh`: 先頭の非 nightly の分岐。
 - `linux/install.sh`: `repo=` の行。
+- `.github/workflows/ios-testflight.yml`: バージョン自動反映の部分（`CFBundleShortVersionString`、`YTM_VERSION`、ビルド番号）。
+- `.github/workflows/tests.yml`・`ios-build.yml`: `on:` の `workflow_call` と `concurrency.group`。本家がこれらのトリガーや同時実行の構成を変えたときに衝突しうる。
+- `.github/workflows/upstream.yml`、`.github/scripts/upstream-*.sh`: 本家が CI の構成を変えたときに影響しうる。本家が `.github/workflows/` 配下を変更するコミットを含む版は、既定の `GITHUB_TOKEN` に workflow ファイルへの push 権限が無く `Upstream` workflow の自動 push が失敗するため、`$GITHUB_STEP_SUMMARY` の案内に従って手元で取り込む（下の「本家の取り込みからリリース公開まで（自動）」を参照）。
 
 ## 版の付け方
 
 - フォークのリリースは `<本家の版>.<フォークの連番>` です。例: 本家 0.4.0 を元にした最初のリリースが `0.4.0.1`、次が `0.4.0.2`、本家 0.4.1 を取り込んだら `0.4.1.1`。
-- タグは `v0.4.0.1` の形式です。release workflow はこの形式のタグでだけ起動し、本家の形式のタグ（`v0.4.1`、`v0.4.1-nightly.…`）では起動しません。
+- タグは `v0.4.0.1` の形式です。この形式のタグを push すると `release.yml`（Desktop）と `ios-testflight.yml`（iOS、TestFlight）の両方が起動します。本家の形式のタグ（`v0.4.1`、`v0.4.1-nightly.…`）では両方とも起動しません。
 - `Cargo.toml` と `installer/ytm-rs.iss` の版は本家のまま（3桁）にします。4桁の版は workflow が `YTM_VERSION` と成果物名に使います。タグの先頭3桁が両ファイルと一致しないと、workflow は失敗します。
 - 更新の判定（`src/update.rs` の `newer()`）では `0.4.0 < 0.4.0.1 < 0.4.0.2 < 0.4.1 < 0.4.1.1` の順になります。本家版 0.4.0 を使っている人がフォーク版 0.4.0.1 を入れると、新しい版への更新として扱われます。
 
-## 本家の取り込みからリリース公開まで
+## 本家の取り込みからリリース公開まで（自動）
 
-毎週月曜（UTC 03:23）に `Upstream` workflow が本家を確認し、未取り込みの安定版があれば「本家 vX.Y.Z の取り込み」という issue を作ります。取り込み自体は手元で行います。
+毎日（UTC 03:23 = JST 12:23）`Upstream` workflow (`.github/workflows/upstream.yml`) が本家を確認し、未取り込みの安定版があれば自動で次まで行います。
 
-1. main を最新にする（履歴が浅い clone では使えないので、必要なら `git fetch --unshallow origin`）。
+1. **check**: `origin/main` から `sync/vX.Y.Z` を切り、本家のタグを merge する。
+   - 無競合で merge できたら、`sync/vX.Y.Z` に push する（同じ組み合わせを含むブランチが既にリモートにあれば、スケジュール実行は重複せず終了し、人が追加で積んだ修正コミットも上書きしない。`main` が進んでいれば新しいベースで再試行する）。
+   - push 自体が失敗したときは `status=merged` を出力せず失敗終了する。本家のその版が `.github/workflows/` を変更している場合、既定の `GITHUB_TOKEN` には workflow ファイルを含む push の権限が無いことがある（GitHub Actions の仕様）。この場合は `$GITHUB_STEP_SUMMARY` にその旨と `scripts/sync-upstream.sh vX.Y.Z` での手動取り込み手順が出るので、それに従う。
+   - コンフリクトがあれば merge を中止し、`$GITHUB_STEP_SUMMARY` にコンフリクトしたファイルと本家リリースへのリンク、手元で解決する手順 (`scripts/sync-upstream.sh vX.Y.Z`) を書き、「本家 vX.Y.Z の取り込みでコンフリクト」という issue を作る（重複タイトルがあれば作らない）。issue が作れたとき、または既にあるときは正常終了し、Issues が無効などで作れなかったときだけ失敗終了してメール通知が来るようにしている。
+2. **tests / ios-build**: merge した `sync/vX.Y.Z` のコミットに対して `tests.yml`（Desktop Tests + Clippy）と `ios-build.yml`（iOS Simulator build）を実行する。
+3. どちらかが失敗したら **notify-ci-failure**: `sync/vX.Y.Z` → `main` のドラフト pull request を作成・更新し、失敗したジョブと実行ログの URL を書く。`main` への昇格やリリース公開は行わない。pull request が作れなくても（Actions からの PR 作成が無効など）`$GITHUB_STEP_SUMMARY` に詳細を書き、このジョブ自体は失敗終了してメール通知が来るようにしている。
+4. 両方成功したら **promote**: `Cargo.toml` と `installer/ytm-rs.iss` の版が一致していることを確認し、既存タグ `v<版>.*` の最大連番 +1 で `v<版>.<連番>` を決め、`sync/vX.Y.Z` を `main` に fast-forward で push し、そのタグを push する。両方の push が成功したときだけ `sync/vX.Y.Z` ブランチを削除してリリースタグを確定する（どちらかの push が失敗したときはリリースタグを確定せず失敗終了する）。誰かが並行で `main` に push していた場合は無理に push せず、ドラフト pull request を作って終了する（次回の定期実行でやり直す）。
+5. **release / testflight**: 新しいタグができたら `release.yml`（Desktop、GitHub Releases に draft→公開）と `ios-testflight.yml`（iOS、TestFlight にアップロード）を `workflow_call` で直接呼ぶ。`GITHUB_TOKEN` で push したタグは他の `push: tags:` workflow を起動しない（GitHub Actions の仕様）ための構成で、人間が手元で4桁タグを push したときは、通常どおりそれぞれの `push: tags:` で両方が起動する。
+   - リリースノートは、既存の draft（手動で notes 付きで作成済み）があればそれを使う。無ければ、本家の取り込みリンクと直前のフォークタグからの変更コミット一覧を自動生成する。
+   - 成果物を全て付けたあとで公開する点は変わらない（アップデータがファイル欠損状態のリリースを見ないように）。
 
-   ```sh
-   git switch main && git pull --ff-only
-   ```
+`workflow_dispatch` では、`tag`（本家の特定の版を指定）と `dry_run`（`true` ならマージ試行と CI 検証まで。`main` への昇格・タグ・リリースは行わない）を指定できる。
 
-2. 取り込みスクリプトを実行する。最新の安定版（`vX.Y.Z` のみ。nightly と v2.0.x は除く）を選び、`sync/vX.Y.Z` ブランチを作って merge し、`cargo test` まで実行します。版を指定するときは `scripts/sync-upstream.sh v0.4.1` とします。
+### 手動で解決するとき
 
-   ```sh
-   scripts/sync-upstream.sh
-   ```
+コンフリクトや CI 失敗で issue / ドラフト pull request ができたら、手元で次を行う。
 
-   - 本家のタグは `refs/upstream-tags/` に取得します。`refs/tags/` には入らないので、フォークのタグと混ざらず、push されてもリリースは起動しません。
-   - コンフリクトがあると、そのファイルを表示して止まります。上の「衝突しやすい箇所」を参考に手で解決し、`git add` と `git commit` を行ってから `cargo test --locked` を実行してください。
+```sh
+git switch main && git pull --ff-only   # 履歴が浅い clone では git fetch --unshallow origin
+scripts/sync-upstream.sh vX.Y.Z         # sync/vX.Y.Z を作って merge、衝突すれば表示して止まる
+```
 
-3. 確認する。
+上の「衝突しやすい箇所」を参考にコンフリクトを解決し、`git add` と `git commit`、`cargo clippy --locked --all-targets -- -D warnings` と `cargo test --locked` を確認したら、`sync/vX.Y.Z` を `main` に merge して push する（pull request を使ってもよい）。あとは通常のタグ付け（下の「版の付け方」）と同じ流れで `v<版>.<連番>` タグを push すれば、`release.yml` と `ios-testflight.yml` が通常の `push: tags:` で起動し、Desktop と TestFlight を公開する。
 
-   ```sh
-   cargo clippy --locked --all-targets -- -D warnings
-   cargo test --locked
-   ```
-
-   アプリを起動し、LyricSlide の歌詞と Settings の版の表示を確認します。
-
-4. main に入れて push する（rebase と force push はしない）。pull request を使ってもかまいません。
-
-   ```sh
-   git switch main && git merge --ff-only sync/vX.Y.Z && git push origin main
-   ```
-
-5. リリースのタグを作り、そのタグだけを push する。`git push --tags` は使わない。
-
-   ```sh
-   git tag v0.4.1.1 && git push origin v0.4.1.1
-   ```
-
-6. release workflow が全 OS の成果物を作ります。
-   - リリースがまだ無ければ、成果物の付いた draft が作られます。GitHub の Releases で notes を書いて公開します。
-   - 先に同じタグの draft を notes 付きで作っておくと、成果物を付けたうえで workflow が公開します。
-7. 公開後、インストール済みのフォーク版の Settings で、更新が見つかることを確認します。
-
-本家の取り込みなしにフォークだけを直したときは、main に commit したあと 5 から行い、連番を1つ上げます（例: `v0.4.1.2`）。
+本家の取り込みなしにフォークだけを直したときも、`main` に commit したあと `v<版>.<連番>` タグを push するだけでよい（連番を1つ上げる。例: `v0.4.1.2`）。
 
 ## GitHub で必要な設定
 
 - **Actions の有効化**: フォークでは Actions が止まっています。リポジトリの Actions タブで「I understand my workflows, go ahead and enable them」を押します。
 - **scheduled workflow の有効化**: フォークでは schedule の workflow が別に止まっていることがあります。Actions タブで `Upstream` を選び、無効になっていれば「Enable workflow」を押します。公開リポジトリでは 60 日間活動が無いと scheduled workflow が自動で止まるので、そのときも同じ操作で戻します。
-- **Issues の有効化**: フォークでは Issues が無効です。Settings › General › Features の「Issues」にチェックを入れます。`Upstream` workflow はこれが無いと issue を作れません。
-- **Workflow の権限**: Settings › Actions › General › Workflow permissions で、workflow が `permissions:` で求める権限（release は `contents: write`、Upstream は `issues: write`）を与えられることを確認します。
+- **Issues の有効化（推奨）**: Settings › General › Features の「Issues」にチェックを入れます。無いと `Upstream` workflow がコンフリクト時に issue を作れず、その回の実行は失敗終了します（通知は来ますが、コンフリクトの詳細は Actions の実行ログ・summary を見る必要があります）。
+- **Actions からの pull request 作成を許可（推奨）**: Settings › Actions › General › Workflow permissions の「Allow GitHub Actions to create and approve pull requests」にチェックを入れます。無いと `Upstream` workflow が CI 失敗時やブランチ競合時に作るドラフト pull request が作れません（issue と同様、`$GITHUB_STEP_SUMMARY` に詳細を残したうえで失敗終了します）。
+- **Workflow の権限**: Settings › Actions › General › Workflow permissions で、workflow が `permissions:` で求める権限（release は `contents: write`、Upstream は `contents: write` / `pull-requests: write` / `issues: write`）を与えられることを確認します。
+- **iOS TestFlight の secrets**: `ios-testflight.yml` を動かすには `APPLE_TEAM_ID`、`ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_P8` を repository secrets に設定します（`docs/ios/ci-setup.md` を参照）。無いと `Upstream` workflow の自動昇格後、`testflight` job が失敗します（Desktop の `release` job には影響しません）。
 
 ### フォークで使わない workflow
 
@@ -112,7 +100,7 @@ Settings › Storage のキャッシュ削除では、このフォルダは消�
 | `pr-labels.yml`（Pull request labels） | pull request に size と area のラベルを付ける | 自分で pull request を使わないなら無効にする |
 | `release.yml` の nightly | 毎晩の nightly ビルド | schedule と手動の nightly は既に無効。`nightly` と「Remove old nightlies」の job は残っているが起動しない |
 
-`tests.yml`（Tests）、`release.yml`（Release）、`upstream.yml`（Upstream）は有効のままにします。
+`tests.yml`（Tests）、`ios-build.yml`（iOS build check）、`release.yml`（Release）、`ios-testflight.yml`（iOS TestFlight）、`upstream.yml`（Upstream）は有効のままにします。`ios-testflight.yml` は secrets が無ければ失敗しますが、`upstream.yml` からの自動昇格が無い限り起動しません。
 
 ## 本家版からフォーク版への移行
 
