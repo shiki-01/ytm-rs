@@ -602,6 +602,10 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if com.as_ref().is_some_and(|c| c.clicked()) {
         app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
     }
+    let rel = chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related);
+    if rel.clicked() {
+        app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
+    }
     let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
     if up.clicked() {
         app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
@@ -618,7 +622,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
-    focused |= up.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     (ui.min_rect().width(), focused)
 }
 
@@ -675,7 +679,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             }
             let want = match tab {
                 NpTab::Art => false,
-                NpTab::UpNext | NpTab::Comments => true,
+                NpTab::UpNext | NpTab::Related | NpTab::Comments => true,
                 NpTab::Lyrics => {
                     let loaded_lyrics = if no_lyrics {
                         Some(false)
@@ -992,6 +996,11 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
                 bui.set_clip_rect(body);
                 super::shell::queue_list(app, &mut bui, "np");
             }
+            NpTab::Related => {
+                let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                bui.set_clip_rect(body);
+                super::related::panel(app, &mut bui, now);
+            }
             NpTab::Comments => {
                 let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body));
                 bui.set_clip_rect(body);
@@ -1042,7 +1051,7 @@ fn drawer_mini_player(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::mod
     text_at(ui, pos2(text_x, cy + 3.0), &line, theme::regular(12.0), theme::text_dim(), text_w);
 }
 
-/// ドロワーのタブ列: 左端の閉じるボタンと、Lyrics / Up Next / Comments のチップ。
+/// ドロワーのタブ列: 左端の閉じるボタンと、Lyrics / Up Next / Related / Comments のチップ。
 /// 選択中のタブのクリックでは閉じない (閉じるのは左端の chevron)。
 fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect) {
     if !app.show_comments && app.np_tab == NpTab::Comments {
@@ -1060,15 +1069,30 @@ fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect) {
     if cresp.clicked() {
         app.np_tab = NpTab::Art;
     }
-    if widgets::chip(&mut row, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics).clicked() {
-        app.np_tab = NpTab::Lyrics;
-    }
-    if widgets::chip(&mut row, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext).clicked() {
-        app.np_tab = NpTab::UpNext;
-    }
-    if app.show_comments && widgets::chip(&mut row, crate::tr!("player-comments"), app.np_tab == NpTab::Comments).clicked() {
-        app.np_tab = NpTab::Comments;
-    }
+    // 狭いスマホ幅で 4 チップ (Lyrics / Up Next / Related / Comments) が見切れないよう横スクロールさせる。
+    egui::ScrollArea::horizontal()
+        .id_salt("drawer-tabs")
+        .max_height(rect.height())
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .auto_shrink([false, true])
+        .show(&mut row, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if widgets::chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics).clicked() {
+                    app.np_tab = NpTab::Lyrics;
+                }
+                if widgets::chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext).clicked() {
+                    app.np_tab = NpTab::UpNext;
+                }
+                if widgets::chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related).clicked() {
+                    app.np_tab = NpTab::Related;
+                }
+                if app.show_comments && widgets::chip(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments).clicked() {
+                    app.np_tab = NpTab::Comments;
+                }
+                ui.add_space(16.0);
+            });
+        });
 }
 
 /// header の下にあるもの: cover (動画モードではその領域に video) とその横の panel。
@@ -1254,7 +1278,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     });
     // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
     // the new one fades in and rises into place from a third of the way.
-    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Comments, "np-tab-comments")] {
+    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")] {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
             ui.ctx().request_repaint();
@@ -1279,6 +1303,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         rui.multiply_opacity(panel_vis * vis);
         match tab {
             NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered, false),
+            NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),
             _ => super::shell::queue_list(app, &mut rui, "np"),
         }
@@ -2392,9 +2417,10 @@ fn video_glyph(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
 /// The video as the whole view, with Up next or Comments beside it when that's open.
 fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let frame = video_frame(app, ui.ctx(), track);
-    // Up next or Comments: beside the video, or under it when there's no room.
+    // Up next, Related or Comments: beside the video, or under it when there's no room.
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
-    let side = app.np_tab == NpTab::UpNext || comments;
+    let related = app.np_tab == NpTab::Related;
+    let side = app.np_tab == NpTab::UpNext || related || comments;
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
@@ -2467,6 +2493,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         q.set_clip_rect(r.intersect(ui.clip_rect()));
         if comments {
             super::comments::panel(app, &mut q);
+        } else if related {
+            let now = q.ctx().input(|i| i.time);
+            super::related::panel(app, &mut q, now);
         } else {
             super::shell::queue_list(app, &mut q, "np");
         }
@@ -3297,14 +3326,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Kept short: the song's first actions as icons, the lyrics sources behind one row.
         widgets::menu_body(ui, 256.0);
-        let liked = app.heard_liked();
-        let asked = app.actions.len();
-        widgets::song_action_icons(ui, track, liked, &mut app.actions);
-        if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
-            && let Some(rating) = app.heard_like_action(!liked)
-        {
-            app.actions[asked + index] = rating;
-        }
+        heard_action_icons(app, ui, track);
         menu_divider(ui);
         if lyrics {
             lyric_options(app, ui);
@@ -3319,9 +3341,22 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             sleep_row(app, ui);
             menu_divider(ui);
         }
-        widgets::song_actions_rest(ui, track, &mut app.actions);
+        widgets::song_actions_rest(ui, track, None, &mut app.actions);
     });
     open
+}
+
+/// The song's first actions as icons, for what's heard: its like goes to the song version
+/// standing in for a music video too, as the player's heart does.
+pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::model::Track) {
+    let liked = app.heard_liked();
+    let asked = app.actions.len();
+    widgets::song_action_icons(ui, track, liked, &mut app.actions);
+    if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
+        && let Some(rating) = app.heard_like_action(!liked)
+    {
+        app.actions[asked + index] = rating;
+    }
 }
 
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.
