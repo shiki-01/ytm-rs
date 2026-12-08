@@ -673,6 +673,17 @@ pub struct App {
     pick_up_queue: bool,
     /// Settings › Playback: report this device's plays to YouTube Music.
     share_playback: bool,
+    /// Settings › Playback: this fork's queue sync server, kept on this device only.
+    sync_url: String,
+    sync_token: String,
+    sync_device_id: String,
+    /// The signature of the queue last sent or received; 0 before the first look.
+    sync_sig: u64,
+    sync_dirty_at: Option<f64>,
+    sync_last_push: f64,
+    sync_was_playing: bool,
+    /// The pass in which a sync field last had the keyboard.
+    sync_editing: Option<u64>,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -1243,6 +1254,14 @@ impl App {
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
             share_playback: get("share_playback").is_none_or(|v| v == "1"),
+            sync_url: get("sync_url").unwrap_or_default(),
+            sync_token: get("sync_token").unwrap_or_default(),
+            sync_device_id: get("sync_device_id").filter(|v| !v.is_empty()).unwrap_or_else(crate::sync::new_device_id),
+            sync_sig: 0,
+            sync_dirty_at: None,
+            sync_last_push: 0.0,
+            sync_was_playing: false,
+            sync_editing: None,
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
@@ -2252,6 +2271,7 @@ impl eframe::App for App {
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
+        let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
         if refocused && self.ratings.refresh_if_stale(now) {
             // Refresh Liked Music too. Its entries stand in for individual rating reads.
@@ -2391,7 +2411,25 @@ impl eframe::App for App {
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
         self.sync_scrobbles();
-        self.sync_server_queue(refocused, now);
+        // Typing a URL must not send the token to each half-typed host.
+        let editing = self.sync_editing.is_some_and(|pass| ctx.cumulative_pass_nr() <= pass + 1);
+        if !editing {
+            self.sync_server_queue(refocused, now);
+        }
+        // Up next counts as seen only where it's actually on screen.
+        let queue_seen = self.queue_shown()
+            && !self.window_hidden
+            && !self.mini.active()
+            && !(self.fullscreen && self.video_full && self.shown_video().is_some());
+        if queue_seen && self.queue.confirm_generated() && !self.buffering {
+            self.prefetch_next();
+        }
+        if !editing {
+            self.tick_sync_push(lost_focus, now);
+        }
+        if let Some(at) = self.sync_dirty_at {
+            ctx.request_repaint_after(Duration::from_secs_f64((at + playback::SYNC_DEBOUNCE - now).max(0.1)));
+        }
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),
@@ -3015,6 +3053,9 @@ impl eframe::App for App {
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
         storage.set_string("share_playback", b(self.share_playback));
+        storage.set_string("sync_url", self.sync_url.clone());
+        storage.set_string("sync_token", self.sync_token.clone());
+        storage.set_string("sync_device_id", self.sync_device_id.clone());
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("jam_name", self.jam.name.clone());
         storage.set_string("jam_share", serde_json::to_string(&self.jam_share).unwrap_or_default());

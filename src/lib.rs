@@ -65,6 +65,7 @@ mod shader;
 mod sponsorblock;
 mod stream;
 mod stream_cache;
+pub mod sync;
 mod theme;
 mod transfer;
 mod translate;

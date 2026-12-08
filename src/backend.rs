@@ -68,6 +68,9 @@ pub enum Req {
     SwitchChannel { page_id: Option<String>, epoch: u64 },
     /// The queue another device left off with (YouTube Music's own cross-device queue).
     ServerQueue,
+    /// The queue another device sent to this fork's sync server.
+    SyncPull { url: String, token: String },
+    SyncPush { url: String, token: String, state: Box<crate::sync::SyncState> },
     SongRating { video_id: String, round: u64 },
     /// Upload audio files to the account's library.
     Upload(Vec<PathBuf>),
@@ -180,7 +183,7 @@ impl Req {
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
             Req::SwitchChannel { .. } => crate::tr!("backend-channel-switch"),
-            Req::ServerQueue => crate::tr!("ui-queue"),
+            Req::ServerQueue | Req::SyncPull { .. } | Req::SyncPush { .. } => crate::tr!("ui-queue"),
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
@@ -222,7 +225,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SyncPull { .. } | Req::SyncPush { .. } | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
     }
 }
 
@@ -530,6 +533,7 @@ pub enum Resp {
     /// A `Req::SwitchChannel` is done (requests go as `epoch` now), or `error` says why it isn't.
     SwitchedChannel { page_id: Option<String>, epoch: u64, error: Option<String> },
     ServerQueue(ytm::ServerQueue),
+    SyncState(crate::sync::SyncState),
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
@@ -1513,6 +1517,16 @@ impl Backend {
                     Some(q) => Resp::ServerQueue(q),
                     None => return Ok(None),
                 },
+                Req::SyncPull { url, token } => match crate::sync::pull(&self.http(), &url, &token).await? {
+                    Some(s) => Resp::SyncState(s),
+                    None => return Ok(None),
+                },
+                Req::SyncPush { url, token, state } => {
+                    if let Err(e) = crate::sync::push(&self.http(), &url, &token, &state).await {
+                        log::warn!("sending the queue to the sync server failed: {e:#}");
+                    }
+                    return Ok(None);
+                }
                 Req::SongRating { video_id, round } => {
                     let rating = match tokio::time::timeout(std::time::Duration::from_secs(10), ytm::song_rating(api, &video_id)).await {
                         Ok(Ok(rating)) => rating,

@@ -2,6 +2,7 @@
 //! after a dropped download, SponsorBlock, the art and lyrics that follow a song, and
 //! the session kept across launches and devices.
 
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -9,15 +10,71 @@ use crate::audio::AudioCmd;
 use crate::backend::{self, Req};
 use crate::link::Link;
 use crate::lyrics::Lyrics;
-use crate::model::Track;
+use crate::model::{Target, Track};
+use crate::sync::{MAX_AFTER, MAX_BEFORE, SyncState};
 
-use super::queue::QueueFill;
+use super::queue::{Queue, QueueFill};
 use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs, widgets};
 
 enum Start {
     Usual,
     Swap,
     Kept,
+}
+
+/// How long the queue has to stay changed before it's sent (seconds).
+pub(super) const SYNC_DEBOUNCE: f64 = 3.0;
+
+/// The part of the queue to send, as indices into it, and where the current song is in
+/// that part: the settled songs (and the current one, however it came) around it.
+fn sync_window(queue: &Queue) -> Option<(Vec<usize>, usize)> {
+    let index = queue.index?;
+    queue.current()?;
+    let mut settled: Vec<usize> = queue
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| *i == index || e.jam.is_some() || !queue.is_generated(&e.track.id))
+        .map(|(i, _)| i)
+        .collect();
+    let current = settled.iter().position(|&i| i == index)?;
+    let from = current.saturating_sub(MAX_BEFORE);
+    settled.truncate(current + MAX_AFTER);
+    settled.drain(..from);
+    Some((settled, current - from))
+}
+
+/// The album or playlist the queue was started from, the only sources that are sent.
+fn sync_source(source: Option<&Target>) -> Option<&Target> {
+    source.filter(|s| matches!(s, Target::Album(_) | Target::Playlist(_)))
+}
+
+fn sync_state(queue: &Queue, source: Option<&Target>, at: Duration, updated_at: u64, device_id: &str) -> Option<SyncState> {
+    let (sent, index) = sync_window(queue)?;
+    Some(SyncState {
+        tracks: sent.iter().map(|&i| queue.entries[i].track.clone()).collect(),
+        index,
+        position_ms: at.as_millis() as u64,
+        updated_at,
+        device_id: device_id.to_owned(),
+        source: sync_source(source).cloned(),
+    })
+}
+
+/// Changes with the songs, the current one and the source, not with time passing. Never 0.
+/// Runs every frame, so it clones nothing.
+fn signature(queue: &Queue, source: Option<&Target>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some((sent, index)) = sync_window(queue) {
+        for i in sent {
+            queue.entries[i].track.id.hash(&mut h);
+        }
+        index.hash(&mut h);
+        if let Some(Target::Album(id) | Target::Playlist(id)) = sync_source(source) {
+            id.hash(&mut h);
+        }
+    }
+    h.finish() | 1
 }
 
 impl App {
@@ -301,10 +358,97 @@ impl App {
         }
         let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
         let due = self.queue_checked.is_none_or(|t| refocused && now - t > 60.0);
-        if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
-            self.queue_checked = Some(now);
-            self.backend.request(Req::ServerQueue);
+        if self.pick_up_queue && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
+            if self.sync_configured() {
+                self.queue_checked = Some(now);
+                self.backend.request(Req::SyncPull { url: self.sync_url.clone(), token: self.sync_token.clone() });
+            } else if self.logged_in {
+                self.queue_checked = Some(now);
+                self.backend.request(Req::ServerQueue);
+            }
         }
+    }
+
+    pub(super) fn sync_configured(&self) -> bool {
+        !self.sync_url.trim().is_empty() && !self.sync_token.trim().is_empty()
+    }
+
+    /// Take up the queue another device sent to the sync server, paused where it was.
+    pub(super) fn adopt_sync_state(&mut self, s: SyncState) {
+        let Some(track) = s.tracks.get(s.index).cloned() else { return };
+        let idle = !self.playing() && !self.buffering && !self.jam.active();
+        let hidden = self.hide_explicit && track.explicit;
+        if !self.pick_up_queue || !idle || hidden || s.device_id == self.sync_device_id || s.updated_at <= self.listened_at {
+            return;
+        }
+        log::info!("picking up {} from the sync server ({} in its queue)", track.id, s.tracks.len());
+        self.note_where_left();
+        self.left_from = None;
+        self.queue.adopt(s.tracks, s.index, None);
+        self.ended = false;
+        self.playing_as = None;
+        self.queue_source = s.source;
+        self.listened_at = s.updated_at;
+        self.audio.send(AudioCmd::Stop);
+        let position = match track.duration {
+            Some(d) if d > 0 => s.position_ms.min(u64::from(d) * 1000),
+            _ => s.position_ms,
+        };
+        self.hold_at(&track, Duration::from_millis(position));
+        // What just came isn't news to send back.
+        self.sync_sig = self.sync_signature();
+        self.sync_dirty_at = None;
+        self.toast(crate::tr!("status-track-from-device", title = track.title.as_str()));
+    }
+
+    /// The settled queue as it's sent, if anything is current.
+    fn build_sync_state(&self) -> Option<SyncState> {
+        let mut state = sync_state(&self.queue, self.queue_source.as_ref(), self.current_at(), crate::unix_secs(), &self.sync_device_id)?;
+        state.fit();
+        Some(state)
+    }
+
+    fn sync_signature(&self) -> u64 {
+        signature(&self.queue, self.queue_source.as_ref())
+    }
+
+    /// Every frame: send the settled queue a little after it changes, now and then while
+    /// playing, after pausing, and at once when the window loses focus with a change still
+    /// waiting. Nothing goes while a song loads: the position may still be the last one's.
+    pub(super) fn tick_sync_push(&mut self, lost_focus: bool, now: f64) {
+        if !self.share_playback || !self.sync_configured() || self.jam.active() || self.smoke.is_some() || std::env::var_os("YTM_SMOKE").is_some() {
+            // Still take note of the queue, so switching this on doesn't send an old one.
+            self.sync_sig = self.sync_signature();
+            self.sync_dirty_at = None;
+            self.sync_was_playing = self.playing();
+            return;
+        }
+        let sig = self.sync_signature();
+        // The first look is the restored session: sending it would pass an old queue off
+        // as newer than what another device has played since.
+        if self.sync_sig == 0 {
+            self.sync_sig = sig;
+        }
+        if sig != self.sync_sig {
+            self.sync_sig = sig;
+            self.sync_dirty_at = Some(now);
+        }
+        if self.buffering {
+            return;
+        }
+        let playing = self.playing();
+        if std::mem::replace(&mut self.sync_was_playing, playing) && !playing {
+            self.sync_dirty_at = Some(now);
+        }
+        let due = self.sync_dirty_at.is_some_and(|at| lost_focus || now - at >= SYNC_DEBOUNCE);
+        let heartbeat = playing && now - self.sync_last_push >= 30.0;
+        if !due && !heartbeat {
+            return;
+        }
+        self.sync_dirty_at = None;
+        let Some(state) = self.build_sync_state() else { return };
+        self.sync_last_push = now;
+        self.backend.request(Req::SyncPush { url: self.sync_url.clone(), token: self.sync_token.clone(), state: Box::new(state) });
     }
 
     /// Take up what another device was playing, paused at its start like a restored
@@ -334,9 +478,14 @@ impl App {
     /// `track` (the current one) waits at its start, paused, without loading audio: Play
     /// starts it as a new play.
     fn hold_at_start(&mut self, track: &Track) {
+        self.hold_at(track, Duration::ZERO);
+    }
+
+    /// Like `hold_at_start`, waiting at `at`.
+    fn hold_at(&mut self, track: &Track, at: Duration) {
         self.audio.status.duration_ms.store(track.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
-        self.audio.status.position_ms.store(0, Ordering::Relaxed);
-        self.resume_at = Some(Duration::ZERO);
+        self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+        self.resume_at = Some(at);
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
@@ -1088,4 +1237,56 @@ impl App {
 /// `at` moved by `ms`, not before the start.
 fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+    use crate::ui::Repeat;
+
+    fn track(id: &str) -> Track {
+        Track { id: id.into(), ..Default::default() }
+    }
+
+    fn built(q: &Queue, source: Option<&Target>) -> SyncState {
+        sync_state(q, source, Duration::from_millis(1234), 9, "dev").unwrap()
+    }
+
+    fn ids(s: &SyncState) -> Vec<&str> {
+        s.tracks.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn only_settled_songs_and_the_current_one_are_sent() {
+        let mut q = Queue::new(Repeat::Off);
+        assert!(sync_state(&q, None, Duration::ZERO, 9, "dev").is_none());
+        q.replace(vec![track("a"), track("b")], 0, None);
+        q.add_radio("b", vec![track("r1"), track("r2")]);
+        let s = built(&q, None);
+        assert_eq!((ids(&s), s.index, s.position_ms), (vec!["a", "b"], 0, 1234));
+        q.index = Some(3);
+        let s = built(&q, None);
+        assert_eq!((ids(&s), s.index), (vec!["a", "b", "r2"], 2));
+    }
+
+    #[test]
+    fn only_an_album_or_playlist_is_a_source() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![track("a")], 0, None);
+        for source in [Target::Album("x".into()), Target::Playlist("y".into())] {
+            assert_eq!(built(&q, Some(&source)).source, Some(source));
+        }
+        assert_eq!(built(&q, Some(&Target::Artist("z".into()))).source, None);
+    }
+
+    #[test]
+    fn a_long_queue_is_cut_around_the_current_song() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace((0..500).map(|i| track(&i.to_string())).collect(), 300, None);
+        let s = built(&q, None);
+        assert_eq!((s.tracks.len(), s.index, ids(&s)[0], ids(&s)[199]), (200, MAX_BEFORE, "250", "449"));
+        let before = signature(&q, None);
+        q.index = Some(301);
+        assert_ne!(signature(&q, None), before);
+    }
 }

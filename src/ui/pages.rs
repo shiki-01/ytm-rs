@@ -2787,6 +2787,16 @@ fn channel_picker(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// A sync server field: ask again once it has changed, and hold back while it's typed in.
+fn sync_field_edited(app: &mut App, ui: &Ui, edit: &egui::Response) {
+    if edit.changed() {
+        app.queue_checked = None;
+    }
+    if edit.has_focus() {
+        app.sync_editing = Some(ui.ctx().cumulative_pass_nr());
+    }
+}
+
 /// Settings › Playback.
 fn settings_playback(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-playback"), None, None, |ui| {
@@ -2803,6 +2813,18 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-share-playback"), Some(tr!("settings-share-playback-desc")), |ui| {
             toggle(ui, &mut app.share_playback, tr!("settings-share-playback"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-sync-url"), Some(tr!("settings-sync-url-desc")), |ui| {
+            let width = ui.available_width().min(210.0);
+            let edit = ui.add(egui::TextEdit::singleline(&mut app.sync_url).desired_width(width).hint_text("https://…"));
+            sync_field_edited(app, ui, &edit);
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-sync-token"), Some(tr!("settings-sync-token-desc")), |ui| {
+            let width = ui.available_width().min(210.0);
+            let edit = ui.add(egui::TextEdit::singleline(&mut app.sync_token).password(true).desired_width(width));
+            sync_field_edited(app, ui, &edit);
         });
         divider(ui);
         setting_row(ui, tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), |ui| {

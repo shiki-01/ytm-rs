@@ -664,6 +664,14 @@ impl Queue {
         }
     }
 
+    /// The generated songs have been seen in Up next, so they're settled picks from now
+    /// on. `mixed` stays, so turning shuffle off still takes Smart shuffle's out.
+    pub fn confirm_generated(&mut self) -> bool {
+        let any = !self.generated.is_empty();
+        self.generated.clear();
+        any
+    }
+
     /// アプリが自動で生成した曲かどうか (autoplay の radio、Smart shuffle で
     /// 混ぜられた曲)。開始元の曲と、ユーザーが明示的に加えた曲はそうではない:
     /// queue のうち確定しているのは、生成されたもの以外である。
@@ -686,6 +694,26 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::{Queue, QueueFill, Repeat, Track};
+
+    #[test]
+    fn generated_songs_are_settled_once_seen() {
+        let mut radio = Queue::new(Repeat::Off);
+        radio.replace(vec![track("a")], 0, None);
+        radio.add_radio("a", vec![track("r")]);
+        let mut mixed = Queue::new(Repeat::Off);
+        mixed.replace((0..7).map(|i| track(&format!("t{i}"))).collect(), 0, None);
+        mixed.toggle_shuffle();
+        mixed.mix_in(vec![track("mix")]);
+        let at = mixed.entries.iter().position(|e| e.track.id == "mix").unwrap();
+        mixed.index = Some(at - 1);
+        for q in [&mut radio, &mut mixed] {
+            assert!(!q.upcoming_is_confirmed());
+            assert!(q.confirm_generated());
+            assert!(q.upcoming_is_confirmed());
+            assert!(!q.confirm_generated());
+        }
+        assert!(mixed.is_mixed("mix"));
+    }
 
     #[test]
     fn generated_songs_are_not_the_determined_queue() {
