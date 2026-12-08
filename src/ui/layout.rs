@@ -3203,11 +3203,18 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     let mut pick = None;
     // 1つの row。source はその上に表示される。他は menu の横に開く。
     // 1つだけの場合、row はその tip でそう述べるため、label は短く保たれる。
+    let kind_of = |p: crate::lyrics::Provider| {
+        if p == crate::lyrics::Provider::LyricSlide && set.get(p).is_some_and(|l| l.sync == Sync::Word) {
+            SyncKind::Word
+        } else {
+            p.sync()
+        }
+    };
     let tip = (n == 1).then(|| crate::tr!("player-only-lyrics-source"));
-    submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
+    submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(kind_of(shown))), tip, n > 1, |ui| {
         widgets::menu_body(ui, 300.0);
         for p in &available {
-            if source_row(ui, p.name(), p.sync(), *p == shown) {
+            if source_row(ui, p.name(), kind_of(*p), *p == shown) {
                 pick = Some(*p);
                 ui.close();
             }

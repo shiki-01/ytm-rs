@@ -667,14 +667,37 @@ pub const LYRICSLIDE_DIR: &str = "lyricslide";
 
 /// 行の開始時刻のキー。`timestamp` が今の形式で、残りは古いデータ向け（拡張機能と同じ順で見る）。
 const SLIDE_START_KEYS: [&str; 5] = ["timestamp", "at", "timeMs", "ms", "time"];
+/// 単語の開始時刻のキー。`startMs` を優先し、互換キーも受け付ける。
+const SLIDE_WORD_START_KEYS: [&str; 3] = ["startMs", "start", "timestamp"];
+/// 単語の終了時刻のキー。`endMs` を優先し、互換キーも受け付ける。
+const SLIDE_WORD_END_KEYS: [&str; 3] = ["endMs", "end", "endTimestamp"];
+/// 最終単語の終了時刻・行末・曲長すべて不明時のデフォルト長 (ms)。
+const SLIDE_DEFAULT_WORD_DUR_MS: i32 = 300;
+
+/// LyricSlide の1単語分。時刻は単位の補正前のまま持つ。
+#[derive(Debug, Clone)]
+struct SlideWord {
+    start: f64,
+    end: Option<f64>,
+    text: String,
+    bg: bool,
+}
+
+/// LyricSlide の1行分。時刻は単位の補正前のまま持つ。
+#[derive(Debug)]
+struct SlideLine {
+    start: f64,
+    end: Option<f64>,
+    text: String,
+    words: Vec<SlideWord>,
+}
 
 /// LyricSlide の1曲分。時刻は単位の補正前のまま持つ。
 #[derive(Debug)]
 struct SlideEntry {
     video_id: String,
     updated_at: f64,
-    /// (開始時刻, 終了時刻, 歌詞)
-    lines: Vec<(f64, Option<f64>, String)>,
+    lines: Vec<SlideLine>,
 }
 
 /// JSON の数値。拡張機能の `Number()` に合わせて数字の文字列も受け付け、有限でなければ `None`。
@@ -687,6 +710,29 @@ fn slide_num(v: &Value) -> Option<f64> {
     .filter(|n| n.is_finite())
 }
 
+fn slide_words(v: &Value) -> Vec<SlideWord> {
+    let Some(items) = v.as_array() else { return Vec::new() };
+    items
+        .iter()
+        .filter(|w| w.is_object())
+        .filter_map(|w| {
+            let start = SLIDE_WORD_START_KEYS.iter().map(|k| &w[*k]).find(|x| !x.is_null()).and_then(slide_num)?;
+            let end = SLIDE_WORD_END_KEYS.iter().map(|k| &w[*k]).find(|x| !x.is_null()).and_then(slide_num);
+            let raw_text = [&w["text"], &w["word"]].into_iter().find_map(|x| match x {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })?;
+            let text = raw_text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            if text.is_empty() {
+                return None;
+            }
+            let bg = w["bg"].as_bool().unwrap_or(false);
+            Some(SlideWord { start, end, text, bg })
+        })
+        .collect()
+}
+
 fn slide_entry(v: &Value) -> Option<SlideEntry> {
     let video_id = v["videoId"].as_str().filter(|id| !id.is_empty())?.to_owned();
     let lines = v["lines"]
@@ -696,14 +742,21 @@ fn slide_entry(v: &Value) -> Option<SlideEntry> {
                 .iter()
                 .filter(|l| l.is_object())
                 .map(|l| {
-                    // `??` と同じく、null でない最初のキーを使う。数値にならなければ 0。
-                    let start = SLIDE_START_KEYS.iter().map(|k| &l[*k]).find(|x| !x.is_null()).and_then(slide_num).unwrap_or(0.0);
+                    let words = slide_words(&l["words"]);
+                    // `??` と同じく、null でない最初のキーを使う。無ければ先頭単語、それも無ければ 0。
+                    let start = SLIDE_START_KEYS
+                        .iter()
+                        .map(|k| &l[*k])
+                        .find(|x| !x.is_null())
+                        .and_then(slide_num)
+                        .or_else(|| words.iter().map(|w| w.start).reduce(f64::min))
+                        .unwrap_or(0.0);
                     let text = match &l["text"] {
                         Value::String(s) => s.clone(),
                         Value::Number(n) => n.to_string(),
                         _ => String::new(),
                     };
-                    (start, slide_num(&l["endTimestamp"]), text)
+                    SlideLine { start, end: slide_num(&l["endTimestamp"]), text, words }
                 })
                 .collect()
         })
@@ -722,37 +775,161 @@ fn slide_entries(text: &str) -> serde_json::Result<Vec<SlideEntry>> {
     })
 }
 
-/// 1曲分を行単位の歌詞にする。`song_ms` は曲の長さ（不明なら 0）。
-fn slide_lines(e: &SlideEntry, song_ms: i32) -> Vec<Line> {
-    let mut raw: Vec<(f64, Option<f64>, String)> = e
-        .lines
-        .iter()
-        .filter(|(_, _, t)| !t.trim().is_empty())
-        .map(|(start, end, t)| (start.max(0.0), *end, t.replace("\r\n", " ").replace(['\r', '\n'], " ").trim().to_owned()))
-        .collect();
-    // 拡張機能と同じ補正: 最大の開始時刻が曲の秒数の2倍 + 5 以下なら秒単位で書かれている。
-    let max_start = raw.iter().map(|(s, _, _)| *s).fold(0.0, f64::max);
-    if song_ms > 0 && max_start > 0.0 && max_start <= f64::from(song_ms) / 1000.0 * 2.0 + 5.0 {
-        for (start, end, _) in &mut raw {
-            *start *= 1000.0;
-            *end = end.map(|e| e * 1000.0);
+/// `line_text[*cursor..]` から `word_text` の位置を探して `*cursor` を進める。
+/// `word_text` の直前に空白を跨いだ場合は `true` を返す。
+fn consume_word_from_line(line_text: &str, cursor: &mut usize, word_text: &str) -> bool {
+    let rest = &line_text[*cursor..];
+    if rest.is_empty() || word_text.is_empty() {
+        return false;
+    }
+    if rest.starts_with(word_text) {
+        *cursor += word_text.len();
+        return false;
+    }
+    let trimmed = rest.trim_start();
+    let ws_len = rest.len() - trimmed.len();
+    if ws_len > 0 && trimmed.starts_with(word_text) {
+        *cursor += ws_len + word_text.len();
+        return true;
+    }
+    if word_text.is_ascii()
+        && trimmed.len() >= word_text.len()
+        && trimmed.is_char_boundary(word_text.len())
+        && trimmed[..word_text.len()].eq_ignore_ascii_case(word_text)
+    {
+        *cursor += ws_len + word_text.len();
+        return ws_len > 0;
+    }
+    if let Some(pos) = rest.find(word_text) {
+        let skipped = &rest[..pos];
+        if skipped.chars().count() <= 8 {
+            *cursor += pos + word_text.len();
+            return skipped.chars().any(char::is_whitespace);
         }
     }
-    raw.sort_by(|a, b| a.0.total_cmp(&b.0));
+    false
+}
+
+/// 1行分の `SlideWord` 配列から `karaoke.rs` 向けの `Vec<Part>` を組み立てる。
+/// 英語などで単語テキスト自体に空白が含まれない場合は、元テキスト `line_text` に従い空白 `Part` を補完する。
+fn build_slide_parts(words: &[SlideWord], line_text: &str, line_cap: Option<i32>) -> Vec<Part> {
+    if !words.iter().any(|w| !w.text.trim().is_empty()) {
+        return Vec::new();
+    }
     let ms = |x: f64| x.round().clamp(0.0, f64::from(i32::MAX)) as i32;
-    let starts: Vec<i32> = raw.iter().map(|(s, _, _)| ms(*s)).collect();
+    let mut sorted = words.to_vec();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let starts: Vec<i32> = sorted.iter().map(|w| ms(w.start)).collect();
+
+    let mut parts = Vec::with_capacity(sorted.len() * 2);
+    let mut cursor = 0usize;
+    let mut last_ends_ws: [Option<bool>; 2] = [None, None];
+
+    for (i, w) in sorted.iter().enumerate() {
+        let start = starts[i];
+        let had_ws = consume_word_from_line(line_text, &mut cursor, &w.text);
+        let ch = usize::from(w.bg);
+        let starts_ws = w.text.chars().next().is_some_and(char::is_whitespace);
+        if had_ws && !starts_ws && last_ends_ws[ch] == Some(false) {
+            parts.push(Part { start, dur: 0, text: " ".into(), bg: w.bg });
+        }
+
+        let dur = if w.text.trim().is_empty() {
+            0
+        } else {
+            let cap = line_cap.filter(|&c| c > start);
+            match w.end.map(ms).filter(|&e| e > start) {
+                Some(e) => {
+                    let end = cap.map_or(e, |c| e.min(c));
+                    (end - start).max(1)
+                }
+                None => {
+                    let next_start = sorted[i + 1..]
+                        .iter()
+                        .enumerate()
+                        .find(|(j, nw)| nw.bg == w.bg && starts[i + 1 + j] > start)
+                        .or_else(|| sorted[i + 1..].iter().enumerate().find(|(j, _)| starts[i + 1 + j] > start))
+                        .map(|(j, _)| starts[i + 1 + j]);
+                    match next_start {
+                        Some(n) => {
+                            let end = cap.map_or(n, |c| n.min(c));
+                            (end - start).max(1)
+                        }
+                        None => match cap {
+                            Some(c) => (c - start).max(1),
+                            None => SLIDE_DEFAULT_WORD_DUR_MS,
+                        },
+                    }
+                }
+            }
+        };
+
+        last_ends_ws[ch] = Some(w.text.chars().last().is_some_and(char::is_whitespace));
+        parts.push(Part { start, dur, text: w.text.clone(), bg: w.bg });
+    }
+    parts
+}
+
+/// 1曲分を歌詞行にする。`song_ms` は曲の長さ（不明なら 0）。
+fn slide_lines(e: &SlideEntry, song_ms: i32) -> Vec<Line> {
+    let clean = |t: &str| t.replace("\r\n", " ").replace(['\r', '\n'], " ").trim().to_owned();
+    let mut raw: Vec<SlideLine> = e
+        .lines
+        .iter()
+        .filter_map(|l| {
+            let mut words: Vec<SlideWord> = l
+                .words
+                .iter()
+                .map(|w| SlideWord { start: w.start.max(0.0), end: w.end, text: w.text.clone(), bg: w.bg })
+                .collect();
+            words.sort_by(|a, b| a.start.total_cmp(&b.start));
+            let text = clean(&l.text);
+            let text = if !text.is_empty() {
+                text
+            } else {
+                let joined: String = words.iter().map(|w| w.text.as_str()).collect();
+                clean(&joined)
+            };
+            if text.is_empty() {
+                return None;
+            }
+            Some(SlideLine { start: l.start.max(0.0), end: l.end, text, words })
+        })
+        .collect();
+    // 拡張機能と同じ補正: 最大の開始時刻が曲の秒数の2倍 + 5 以下なら秒単位で書かれている。
+    let max_start = raw.iter().flat_map(|l| std::iter::once(l.start).chain(l.words.iter().map(|w| w.start))).fold(0.0, f64::max);
+    if song_ms > 0 && max_start > 0.0 && max_start <= f64::from(song_ms) / 1000.0 * 2.0 + 5.0 {
+        for l in &mut raw {
+            l.start *= 1000.0;
+            l.end = l.end.map(|e| e * 1000.0);
+            for w in &mut l.words {
+                w.start *= 1000.0;
+                w.end = w.end.map(|e| e * 1000.0);
+            }
+        }
+    }
+    raw.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let ms = |x: f64| x.round().clamp(0.0, f64::from(i32::MAX)) as i32;
+    let starts: Vec<i32> = raw.iter().map(|l| ms(l.start)).collect();
     raw.iter()
         .enumerate()
-        .map(|(i, (_, end, text))| {
+        .map(|(i, l)| {
             let start = starts[i];
             let next = starts.get(i + 1).copied();
-            let dur = match end.map(ms).filter(|e| *e > start) {
+            let mut dur = match l.end.map(ms).filter(|e| *e > start) {
                 // 終了時刻があっても次の行には重ねない。
                 Some(e) => next.map_or(e, |n| e.min(n)) - start,
                 // 無ければ次の行まで。最終行は曲の終わりまで（長さが不明なら 0）。
                 None => next.map_or_else(|| if song_ms > 0 { (song_ms - start).max(0) } else { 0 }, |n| n - start),
             };
-            Line { start, dur, text: text.clone(), ..Default::default() }
+            let line_cap = if dur > 0 { Some(start + dur) } else { next };
+            let parts = build_slide_parts(&l.words, &l.text, line_cap);
+            if dur == 0 && !parts.is_empty() {
+                let parts_end = parts.iter().map(|p| p.start + p.dur).max().unwrap_or(start);
+                let end = next.map_or(parts_end, |n| parts_end.min(n));
+                dur = (end - start).max(0);
+            }
+            Line { start, dur, text: l.text.clone(), parts, ..Default::default() }
         })
         .collect()
 }
@@ -779,7 +956,9 @@ pub fn lyricslide_from<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>, 
     if lines.is_empty() {
         return None;
     }
-    Some(Lyrics { lines: insert_instrumentals(lines, song_ms), sync: Sync::Line, provider: Provider::LyricSlide, language: None, songwriters: vec![], unison: None })
+    let lines = insert_instrumentals(lines, song_ms);
+    let sync = derive_sync(&lines).max(Sync::Line);
+    Some(Lyrics { lines, sync, provider: Provider::LyricSlide, language: None, songwriters: vec![], unison: None })
 }
 
 /// `dir` の `*.json` を全て読んで [`lyricslide_from`] に渡す。ブロッキング I/O なので
@@ -847,7 +1026,8 @@ fn validate_slide_entry(v: &Value) -> Result<SlideSongMeta, String> {
             Value::Number(_) => true,
             _ => false,
         };
-        if has_text {
+        let has_words = slide_words(&l["words"]).iter().any(|w| !w.text.trim().is_empty());
+        if has_text || has_words {
             line_count += 1;
         }
     }
@@ -2253,5 +2433,231 @@ Two");
         assert_eq!(load_lyricslide(&store_dir, "EGo_m887aJg", 0).unwrap().lines.len(), 2);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn lyricslide_words_japanese_and_compat_keys() {
+        let j = r#"{
+            "videoId": "dQw4w9WgXcQ",
+            "title": "Sample",
+            "lines": [
+                {
+                    "timestamp": 12400,
+                    "endTimestamp": 15800,
+                    "text": "遠い未来の夢を描いて",
+                    "words": [
+                        { "text": "遠い", "startMs": 12400, "endMs": 13100 },
+                        { "text": "未来の", "startMs": 13100, "endMs": 14000 },
+                        { "text": "", "startMs": 13900, "endMs": 14000 },
+                        null,
+                        { "text": "夢を", "start": 14000, "end": 14800 },
+                        { "word": "描いて", "timestamp": "14800", "endTimestamp": "15800" }
+                    ]
+                },
+                {
+                    "timestamp": 16000,
+                    "text": "",
+                    "words": [
+                        { "text": "先へ", "startMs": 16600, "endMs": 17200 },
+                        { "text": "もっと", "startMs": 16000, "endMs": 16600 }
+                    ]
+                }
+            ]
+        }"#;
+        let l = lyricslide_from([("ja.json", j)], "dQw4w9WgXcQ", 60_000).unwrap();
+        assert_eq!((l.provider, l.sync), (Provider::LyricSlide, Sync::Word));
+        let sung: Vec<&Line> = l.lines.iter().filter(|x| !x.instrumental).collect();
+        assert_eq!(sung.len(), 2);
+        assert_eq!(sung[0].text, "遠い未来の夢を描いて");
+        assert_eq!(
+            sung[0].parts,
+            vec![
+                Part { start: 12400, dur: 700, text: "遠い".into(), bg: false },
+                Part { start: 13100, dur: 900, text: "未来の".into(), bg: false },
+                Part { start: 14000, dur: 800, text: "夢を".into(), bg: false },
+                Part { start: 14800, dur: 1000, text: "描いて".into(), bg: false },
+            ]
+        );
+        // text が空でも words を時刻順に結合して行テキストを補完する。
+        assert_eq!(sung[1].text, "もっと先へ");
+        assert_eq!(sung[1].parts.iter().map(|p| p.text.as_str()).collect::<String>(), "もっと先へ");
+        // validate_lyricslide_json も words のみの行を受理する。
+        let meta = validate_lyricslide_json(j).unwrap();
+        assert_eq!(meta[0].line_count, 2);
+    }
+
+    #[test]
+    fn lyricslide_words_english_preserves_spaces() {
+        let j = r#"{
+            "videoId": "en",
+            "lines": [
+                {
+                    "timestamp": 1000,
+                    "endTimestamp": 3000,
+                    "text": "Hello world again",
+                    "words": [
+                        { "text": "Hello", "startMs": 1000, "endMs": 1500 },
+                        { "text": "world", "startMs": 1500, "endMs": 2200 },
+                        { "text": "again", "startMs": 2200, "endMs": 3000 }
+                    ]
+                },
+                {
+                    "timestamp": 4000,
+                    "endTimestamp": 6000,
+                    "text": "Hello world",
+                    "words": [
+                        { "text": "Hello ", "startMs": 4000, "endMs": 5000 },
+                        { "text": "world", "startMs": 5000, "endMs": 6000 }
+                    ]
+                },
+                {
+                    "timestamp": 7000,
+                    "endTimestamp": 9000,
+                    "text": "Never gonna give",
+                    "words": [
+                        { "text": "Nev", "startMs": 7000, "endMs": 7300 },
+                        { "text": "er", "startMs": 7300, "endMs": 7600 },
+                        { "text": "gon", "startMs": 7600, "endMs": 8000 },
+                        { "text": "na", "startMs": 8000, "endMs": 8300 },
+                        { "text": "give", "startMs": 8300, "endMs": 9000 }
+                    ]
+                },
+                {
+                    "timestamp": 10000,
+                    "endTimestamp": 12000,
+                    "text": "Keep space",
+                    "words": [
+                        { "text": "Keep", "startMs": 10000, "endMs": 10800 },
+                        { "text": " ", "startMs": 10800, "endMs": 11000 },
+                        { "text": "space", "startMs": 11000, "endMs": 12000 }
+                    ]
+                }
+            ]
+        }"#;
+        let l = lyricslide_from([("en.json", j)], "en", 30_000).unwrap();
+        assert_eq!(l.sync, Sync::Word);
+        let sung: Vec<&Line> = l.lines.iter().filter(|x| !x.instrumental).collect();
+        // スペース無しの words でも元テキストに従い空白 Part が補完される（Helloworld にならない）。
+        assert_eq!(sung[0].parts.iter().map(|p| p.text.as_str()).collect::<String>(), "Hello world again");
+        assert_eq!(sung[0].parts[1], Part { start: 1500, dur: 0, text: " ".into(), bg: false });
+        // 既に末尾スペースを含む words には二重スペースを入れない。
+        assert_eq!(sung[1].parts.len(), 2);
+        assert_eq!(sung[1].parts.iter().map(|p| p.text.as_str()).collect::<String>(), "Hello world");
+        // 音節分割された英単語は単語内をくっつけ、単語間だけ空白を補完する。
+        assert_eq!(sung[2].parts.iter().map(|p| p.text.as_str()).collect::<String>(), "Never gonna give");
+        // 明示的な空白単語も二重にせず保持する。
+        assert_eq!(sung[3].parts.len(), 3);
+        assert_eq!(sung[3].parts[1], Part { start: 10800, dur: 0, text: " ".into(), bg: false });
+        assert_eq!(sung[3].parts.iter().map(|p| p.text.as_str()).collect::<String>(), "Keep space");
+    }
+
+    #[test]
+    fn lyricslide_words_end_fallbacks_and_clamping() {
+        let j = r#"{
+            "videoId": "fb",
+            "lines": [
+                {
+                    "timestamp": 1000,
+                    "endTimestamp": 3000,
+                    "text": "遠い未来",
+                    "words": [
+                        { "text": "遠い", "startMs": 1000 },
+                        { "text": "未来", "startMs": 1800 }
+                    ]
+                },
+                {
+                    "timestamp": 4000,
+                    "endTimestamp": 5500,
+                    "text": "超える",
+                    "words": [
+                        { "text": "超える", "startMs": 4000, "endMs": 9000 }
+                    ]
+                },
+                {
+                    "timestamp": 6000,
+                    "text": "最後",
+                    "words": [
+                        { "text": "最", "startMs": 6000 },
+                        { "text": "後", "startMs": 6500 }
+                    ]
+                }
+            ]
+        }"#;
+        // song_ms = 0（曲長不明）でも最終単語に正の dur が付き Sync::Word になる。
+        let l = lyricslide_from([("fb.json", j)], "fb", 0).unwrap();
+        assert_eq!(l.sync, Sync::Word);
+        let sung: Vec<&Line> = l.lines.iter().filter(|x| !x.instrumental).collect();
+        // 1行目: 次単語 start まで、最終単語は行末まで。
+        assert_eq!((sung[0].parts[0].dur, sung[0].parts[1].dur), (800, 1200));
+        // 2行目: 明示 endMs が行末を超える場合は行末でクランプ。
+        assert_eq!(sung[1].parts[0].dur, 1500);
+        // 3行目: 行末も曲長も不明な最終単語は正のデフォルト長。
+        assert_eq!(sung[2].parts[0].dur, 500);
+        assert!(sung[2].parts[1].dur > 0);
+        assert!(sung[2].dur >= 500 + sung[2].parts[1].dur);
+    }
+
+    #[test]
+    fn lyricslide_words_scale_seconds_to_milliseconds() {
+        let j = r#"{
+            "videoId": "sec",
+            "lines": [
+                {
+                    "timestamp": 1.5,
+                    "endTimestamp": 3.5,
+                    "text": "遠い未来",
+                    "words": [
+                        { "text": "遠い", "startMs": 1.5, "endMs": 2.4 },
+                        { "text": "未来", "startMs": 2.4, "endMs": 3.5 }
+                    ]
+                }
+            ]
+        }"#;
+        let l = lyricslide_from([("sec.json", j)], "sec", 120_000).unwrap();
+        assert_eq!(l.sync, Sync::Word);
+        let sung: Vec<&Line> = l.lines.iter().filter(|x| !x.instrumental).collect();
+        assert_eq!((sung[0].start, sung[0].dur), (1500, 2000));
+        assert_eq!(
+            sung[0].parts,
+            vec![
+                Part { start: 1500, dur: 900, text: "遠い".into(), bg: false },
+                Part { start: 2400, dur: 1100, text: "未来".into(), bg: false },
+            ]
+        );
+    }
+
+    #[test]
+    fn lyricslide_words_background_vocals() {
+        let j = r#"{
+            "videoId": "bg",
+            "lines": [
+                {
+                    "timestamp": 1000,
+                    "endTimestamp": 4000,
+                    "text": "Hello world (oh yeah)",
+                    "words": [
+                        { "text": "Hello", "startMs": 1000, "endMs": 1600 },
+                        { "text": "world", "startMs": 1600, "endMs": 2400, "bg": false },
+                        { "text": "(oh", "startMs": 2500, "endMs": 3100, "bg": true },
+                        { "text": "yeah)", "startMs": 3100, "endMs": 3800, "bg": true }
+                    ]
+                }
+            ]
+        }"#;
+        let l = lyricslide_from([("bg.json", j)], "bg", 10_000).unwrap();
+        assert_eq!(l.sync, Sync::Word);
+        let sung: Vec<&Line> = l.lines.iter().filter(|x| !x.instrumental).collect();
+        let main: String = sung[0].parts.iter().filter(|p| !p.bg).map(|p| p.text.as_str()).collect();
+        let bg: String = sung[0].parts.iter().filter(|p| p.bg).map(|p| p.text.as_str()).collect();
+        assert_eq!(main, "Hello world");
+        assert_eq!(bg, "(oh yeah)");
+    }
+
+    #[test]
+    fn lyricslide_line_only_remains_line_sync_and_empty_parts() {
+        let j = r#"{"videoId":"old","lines":[{"timestamp":1000,"endTimestamp":3000,"text":"legacy line"},{"timestamp":4000,"text":"second line","words":[]}]}"#;
+        let l = lyricslide_from([("old.json", j)], "old", 30_000).unwrap();
+        assert_eq!((l.provider, l.sync), (Provider::LyricSlide, Sync::Line));
+        assert!(l.lines.iter().all(|x| x.parts.is_empty()));
     }
 }
