@@ -1,63 +1,63 @@
-//! スムーズなスクロール。window の wheel イベントと egui の間に位置する。
+//! Smooth scrolling, between the window's wheel events and egui.
 //!
-//! マウスホイールの notch (line 単位) を集め、小さな pixel step として再生する際に、
-//! browser のような指数関数的な ease-out を付ける。touchpad は滑らかな pixel delta を報告し、
-//! GTK 4 のように拡大されて、そのままスクロールする。swipe の途中で指が離れると、
-//! content は swipe の速度で coast し続け、GTK、Firefox、
-//! Chromium のように減速して止まる。Wayland ではどちらも app 任せになる (#124: これらがないと、touchpad のスクロールは
-//! 遅く、flick しても page はほとんど動かなかった)。macOS は delta を拡大し、独自の
-//! momentum イベントを送るため、そのまま通過させる。Ctrl+wheel による zoom もそのまま通過させる。
-//! Smooth scrolling が off の場合 (#447)、マウスホイールの notch 全体は一度に全量スクロールする。
-//! part notch と touchpad は従来のままである。
+//! Mouse-wheel notches (line units) are collected and replayed as small pixel steps with
+//! an exponential ease-out, like browsers do. Touchpads report smooth pixel deltas, which
+//! scroll as they come, scaled up like GTK 4 does; when the fingers lift mid-swipe the
+//! content coasts on at the swipe's speed and slows to a stop, as in GTK, Firefox and
+//! Chromium. Wayland leaves both to the app (#124: without them, the touchpad scrolled
+//! slowly and a flick barely moved the page); macOS scales its deltas and sends its own
+//! momentum events, so they pass untouched. Ctrl+wheel zoom passes untouched. With
+//! Smooth scrolling off (#447), a mouse wheel's whole notch scrolls its whole way at once;
+//! part notches and touchpads stay as they are.
 
 use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, Vec2};
 
-/// 1 つの wheel notch でスクロールする距離 (point 単位)。
+/// How far one wheel notch scrolls, in points.
 pub(super) const NOTCH_PX: f32 = 70.0;
-/// wheel glide の時定数 (秒) (約 0.18 秒で収束する)。
+/// A wheel glide's time constant, seconds (settles in ~0.18 s).
 const GLIDE: f32 = 0.06;
-/// touchpad coast の時定数 (秒): 離したときの速度 × この値の距離だけ進む。
-/// GTK 4 の kinetic scrolling も同じように減速する (摩擦 4/s)。
+/// A touchpad coast's time constant, seconds: it goes the lift-off speed × this far.
+/// GTK 4's kinetic scrolling slows the same way (friction 4/s).
 const COAST: f32 = 0.25;
-/// swipe の終端のうち、離したときの速度を決める範囲 (秒) (GTK 4 も 150 ms を使用する)。
+/// How much of a swipe's end sets its lift-off speed, seconds (GTK 4 uses 150 ms too).
 const SPEED_WINDOW: f64 = 0.15;
 
-/// touchpad の pixel delta がスクロールする距離 (point 単位)。Wayland は libinput の scroll
-/// 単位を送り、これは 1:1 では遅くスクロールする。GTK 4 はその 2.5 倍でスクロールし (その `MAGIC_SCROLL_FACTOR`、
-/// coast を含む)、Firefox は 4 倍、Chromium は 12 倍である (#124)。
+/// How far a touchpad's pixel delta scrolls, in points. Wayland sends libinput's scroll
+/// units, which scroll slowly 1:1; GTK 4 scrolls 2.5× them (its `MAGIC_SCROLL_FACTOR`,
+/// coast included), Firefox 4× and Chromium 12× (#124).
 pub(super) const TOUCHPAD_SCALE: f32 = 2.5;
-/// 離したときに coast できる最大速度 (point/秒): 強い flick で、1 秒あたり 6000 touchpad
-/// 単位。
+/// The fastest a lift-off can coast at, points per second: a hard flick, 6000 touchpad
+/// units a second.
 const MAX_SPEED: f32 = 6000.0 * TOUCHPAD_SCALE;
-/// スクロールを終了させる pause の長さ (秒)。egui 自身の timeout と同じ。
+/// How long a pause ends a scroll, seconds, as egui's own timeout does.
 pub(super) const PAUSE: f64 = 0.15;
 
 pub(super) struct Glide {
-    /// まだスクロールすべき point。frame ごとにその分ずつ渡される。
+    /// Points still to scroll, handed out a frame's share at a time.
     pending: Vec2,
-    /// 現在の glide の時定数 (秒)。
+    /// The current glide's time constant, seconds.
     tau: f32,
     mods: Modifiers,
-    /// `pending` が wheel glide ではなく touchpad coast かどうか。
+    /// Whether `pending` is a touchpad coast, rather than a wheel glide.
     coasting: bool,
-    /// touchpad swipe の最後の動き (frame 時刻、前の frame からの経過時間、point)。
-    /// 離したときの速度を求めるため。
+    /// The touchpad swipe's last moves (frame time, time since the frame before, points),
+    /// for its lift-off speed.
     swipe: Vec<(f64, f32, Vec2)>,
-    /// 最後の frame の時刻。
+    /// The last frame's time.
     last_time: f64,
-    /// 進行中のスクロールがマウスホイールのものかどうか。Wayland では高解像度 wheel は
-    /// 全体 notch の間に part notch を pixel delta として送り、winit は
-    /// どの device が送ったかを示さない。touchpad は notch を送らないため、スクロールは最初の notch から
-    /// pause または touch まで wheel のものとなり、その pixel は拡大されずに通過する。
+    /// Whether the scroll going on is a mouse wheel's. On Wayland a high-resolution wheel
+    /// sends its part notches as pixel deltas between its whole ones, and winit doesn't say
+    /// which device sent them. A touchpad never sends a notch, so a scroll is the wheel's
+    /// from its first notch until a pause or a touch; its pixels pass unscaled.
     wheel_spin: bool,
-    /// 最後の scroll イベントの frame 時刻。
+    /// The last scroll event's frame time.
     last_scroll: f64,
-    /// touchpad swipe が拡大され、指が離れた後も coast するかどうか。
+    /// Whether a touchpad swipe scales up and coasts on after the fingers lift.
     kinetic: bool,
-    /// 最後の part line の frame 時刻: touchpad のもの (または高解像度 wheel のもの) であり、全体の
-    /// line も pause まで、設定にかかわらず glide する。
+    /// The last part line's frame time: a touchpad's (or a high-res wheel's), so whole
+    /// lines glide too until a pause, whatever the setting.
     last_part: f64,
-    /// マウスホイールの notch が glide するかどうか (Settings › Appearance › Smooth scrolling)。
+    /// Whether a mouse wheel's notches glide (Settings › Appearance › Smooth scrolling).
     pub(super) smooth: bool,
 }
 
@@ -80,22 +80,22 @@ impl Default for Glide {
 }
 
 impl Glide {
-    /// 1 frame 分の `events` を、frame 時刻 `time` (秒) で書き換える。`predicted_dt` が
-    /// 従来どおり wheel glide のペースを決める。glide が継続中で、もう 1 frame が
-    /// 必要かどうかを返す。
+    /// Rewrites one frame's `events`, at frame time `time` (seconds). `predicted_dt` paces
+    /// a wheel glide, as it always has. Returns whether a glide is still going, which
+    /// needs another frame.
     pub(super) fn filter(&mut self, events: &mut Vec<Event>, time: f64, predicted_dt: f32, viewport_h: f32) -> bool {
-        // この frame のイベントが届くまでにかかった時間。swipe の最初の frame は
-        // その最初のイベントで起きるため、その前に window がどれだけ idle だったかによらず、1 frame 分と数える。
+        // How long this frame's events took to come in. A swipe's first frame is woken by
+        // its first event, so however long the window sat idle before, it counts one frame.
         let gap = ((time - self.last_time) as f32).clamp(0.001, SPEED_WINDOW as f32);
         let first_gap = gap.min(predicted_dt.max(0.001));
         self.last_time = time;
-        // frame 内のどこかに notch があれば、そのイベントの順序にかかわらず、その frame は wheel のものになる。
+        // A notch anywhere in the frame makes it the wheel's, whatever order its events are in.
         let notched = events.iter().any(|e| {
             matches!(e, Event::MouseWheel { unit: MouseWheelUnit::Line | MouseWheelUnit::Page, modifiers, .. }
                 if !(modifiers.command || modifiers.ctrl))
         });
-        // frame 内のどこかに part line があれば、その全体 line も touchpad のものになり、
-        // pause までの後続のものも同様になる。
+        // A part line anywhere in the frame makes its whole lines a touchpad's too, and the
+        // ones after it until a pause.
         if !cfg!(target_os = "macos")
             && events.iter().any(|e| {
                 matches!(e, Event::MouseWheel { unit: MouseWheelUnit::Line, delta, modifiers, .. }
@@ -104,13 +104,13 @@ impl Glide {
         {
             self.last_part = time;
         }
-        // smoothing が off の場合、この frame における wheel のスクロールは全量を一度に、
-        // そのときに押されていた modifiers とともに処理する。
+        // With smoothing off, the wheel's scroll this frame, all of it, by the modifiers
+        // held for it.
         let mut at_once: Vec<(Vec2, Modifiers)> = Vec::new();
         for e in std::mem::take(events) {
             let Event::MouseWheel { unit, delta, phase, modifiers, source } = e else {
-                // click または key press で coast を止める。Wayland では、touchpad に置いた指は
-                // 何も送らないため、それが coast を止めるもう一つの方法になる。
+                // A click or a key press stops a coast. On Wayland, fingers resting on the
+                // touchpad send nothing, so that's the other way to stop one.
                 if matches!(e, Event::PointerButton { pressed: true, .. } | Event::Key { pressed: true, .. }) {
                     self.stop_coast();
                 }
@@ -118,7 +118,7 @@ impl Glide {
                 continue;
             };
             if modifiers.command || modifiers.ctrl {
-                // zoom すると coast を止める。そうしないと Ctrl を拾って zoom し続けてしまう。
+                // Zooming stops a coast, which would otherwise pick up the Ctrl and zoom on.
                 self.stop_coast();
                 events.push(e);
                 continue;
@@ -133,8 +133,8 @@ impl Glide {
                     events.push(e);
                     continue;
                 }
-                // wheel の part notch。egui は Start の delta を無視するため、move としても
-                // 送る。End は wheel のものにはならない。egui がこの frame の move をそれと一緒に破棄してしまうためである。
+                // A wheel's part notch. egui ignores a Start's delta, so it goes on as a move
+                // too. An End can't be the wheel's; egui would drop this frame's moves with it.
                 MouseWheelUnit::Point if self.wheel_spin => {
                     match phase {
                         TouchPhase::End => {}
@@ -151,9 +151,9 @@ impl Glide {
                     let e = Event::MouseWheel { unit, delta, phase, modifiers, source };
                     match phase {
                         TouchPhase::Start => {
-                            // touchpad に触れた指は coast を止める (wheel glide は最後まで再生される)。
-                            // egui は Start の delta を無視するため、独立した move としても
-                            // 送る。
+                            // Fingers on the touchpad stop a coast (a wheel glide plays
+                            // out). egui ignores a Start's delta, so it goes on as a move
+                            // of its own.
                             self.stop_coast();
                             self.swipe.clear();
                             self.swipe.push((time, first_gap, delta));
@@ -161,10 +161,10 @@ impl Glide {
                             events.push(Event::MouseWheel { unit, delta, phase: TouchPhase::Move, modifiers, source });
                         }
                         TouchPhase::Move => {
-                            // マウスホイールの notch の後に Start なしで来る swipe や、
-                            // pause した touch を egui が終了させる場合。いずれも coast を止め、
-                            // egui 向けに touch を開始する。そうしないと egui がその
-                            // 大きな move を wheel のように smooth して遅れてしまう。
+                            // A swipe after a mouse-wheel notch comes without a Start, and
+                            // egui ends a touch that pauses. Either way it stops a coast, and
+                            // starts the touch for egui, which would otherwise smooth its
+                            // bigger moves like a wheel's and lag.
                             self.swipe.retain(|(t, ..)| *t > time - SPEED_WINDOW);
                             let gap = if self.swipe.is_empty() {
                                 self.stop_coast();
@@ -176,9 +176,9 @@ impl Glide {
                             self.swipe.push((time, gap, delta));
                             events.push(e);
                         }
-                        // 指が離れた: coast する。End 自体は egui には入れない。egui が
-                        // この frame の move をそれと一緒に破棄し、coast を smooth してしまうためである。wheel glide の
-                        // 残りはそれと一緒に進む。
+                        // The fingers lifted: coast. The End itself stays out of egui, which
+                        // would drop this frame's moves with it and smooth the coast. What's
+                        // left of a wheel glide goes on with it.
                         TouchPhase::End => {
                             let coast = delta + lift_off_speed(&self.swipe, time) * COAST;
                             if coast.length() >= 0.5 {
@@ -197,14 +197,14 @@ impl Glide {
                     continue;
                 }
             };
-            // notch は coast の残りを加速させるのではなく、coast を止める。逆方向への
-            // 切り替えは、残りの glide と競合させるのではなく、それを cancel する。
+            // A notch stops a coast rather than speeding up the rest of it. Reversing
+            // direction cancels the remaining glide instead of fighting it.
             self.stop_coast();
             self.swipe.clear();
-            // touchpad は X11 では part line を送り、Windows でも (precision touchpad の
-            // 小さな wheel move として) 高解像度 wheel と同様に送る。これらは設定にかかわらず glide し、
-            // その間は全体 line も同様に glide する。一度にスクロールするのはマウスホイールの全体
-            // notch のみである。macOS は mouse の line も part として送る。
+            // A touchpad sends part lines on X11, and on Windows (a precision touchpad's
+            // small wheel moves), as a high-res wheel does: they glide on whatever the
+            // setting, and so does a whole line while they do. Only a mouse wheel's whole
+            // notches scroll at once. macOS sends a mouse's lines in parts too.
             let part_line = unit == MouseWheelUnit::Line && time - self.last_part <= PAUSE;
             if self.pending.y * px.y < 0.0 || self.pending.x * px.x < 0.0 {
                 self.pending = Vec2::ZERO;
@@ -218,9 +218,9 @@ impl Glide {
             self.coasting = false;
             self.mods = modifiers;
         }
-        // egui は 8 point 以上の move を smooth し、Shift は x と y を 1 つに畳むため、これは
-        // その値未満の step で、frame の他のイベントの後に送る。その中に End があると
-        // 破棄されてしまうためである。
+        // egui smooths a move of 8 points or more, Shift folding x and y into one, so this
+        // goes in steps under that, after the frame's other events: an End among them
+        // would drop it.
         for (delta, modifiers) in at_once {
             let n = ((delta.x.abs() + delta.y.abs()) / 7.5).ceil();
             for _ in 0..n as usize {
@@ -238,7 +238,7 @@ impl Glide {
             self.pending = Vec2::ZERO;
             return false;
         }
-        // coast は、frame の到来速度にかかわらず、実時間で減速する。
+        // A coast slows down in real time, however fast the frames come.
         let dt = if self.coasting { gap.min(0.05) } else { predicted_dt.clamp(0.001, 0.05) };
         let step = self.pending * (1.0 - (-dt / self.tau).exp());
         self.pending -= step;
@@ -252,7 +252,7 @@ impl Glide {
         true
     }
 
-    /// glide すべき残りをすべて破棄する。wheel のものも coast も、swipe でこれから来る coast も対象とする。
+    /// Drops whatever is still to glide, the wheel's or a coast, and a swipe's coast to come.
     pub(super) fn stop(&mut self) {
         self.pending = Vec2::ZERO;
         self.coasting = false;
@@ -267,7 +267,7 @@ impl Glide {
     }
 }
 
-/// `mods` とともに保持された scroll に `delta` を加える。他のものとともに保持されたものの後に加える。
+/// Adds `delta` to the scroll held with `mods`, after any held with others.
 fn add(at_once: &mut Vec<(Vec2, Modifiers)>, delta: Vec2, mods: Modifiers) {
     match at_once.last_mut() {
         Some((d, m)) if *m == mods => *d += delta,
@@ -276,10 +276,10 @@ fn add(at_once: &mut Vec<(Vec2, Modifiers)>, delta: Vec2, mods: Modifiers) {
     }
 }
 
-/// `time` に指を離したときの swipe の速度 (point/秒): 最後の
-/// [`SPEED_WINDOW`] の間の move であり、離す前に指が止まっていた場合は coast せず、その move が
-/// 届くまでにかかった時間で割る (最も古いものについては、その前の frame gap を使う)。`swipe` は時間
-/// 順である。
+/// A swipe's speed at lift-off at `time`, points per second: its moves over the last
+/// [`SPEED_WINDOW`], so fingers that stopped before lifting don't coast, over the time
+/// they took to come in (the oldest one over the frame gap before it). `swipe` is in time
+/// order.
 fn lift_off_speed(swipe: &[(f64, f32, Vec2)], time: f64) -> Vec2 {
     let Some(i) = swipe.iter().position(|(t, ..)| *t > time - SPEED_WINDOW) else { return Vec2::ZERO };
     let (first, gap, _) = swipe[i];
@@ -302,15 +302,15 @@ mod tests {
         wheel(MouseWheelUnit::Point, phase, y)
     }
 
-    /// coast する glide。時刻 0 で frame が既に描画されている。
+    /// A glide that coasts, with a frame already drawn at time 0.
     fn glide() -> Glide {
         let mut g = Glide { kinetic: true, ..Glide::default() };
         g.filter(&mut Vec::new(), 0.0, FRAME, 800.0);
         g
     }
 
-    /// `events` の 1 frame を実行し、egui にスクロールするよう指示された距離を返す。その際、
-    /// Start が持つ delta は egui と同様に数える (まったく数えない)。
+    /// Runs one frame of `events` and returns how far egui is told to scroll, counting
+    /// the delta a Start carries as egui does (not at all).
     fn frame(g: &mut Glide, mut events: Vec<Event>, time: f64) -> f32 {
         g.filter(&mut events, time, FRAME, 800.0);
         events.iter().map(|e| match e {
@@ -319,7 +319,7 @@ mod tests {
         }).sum()
     }
 
-    /// glide が止まるまで frame を実行し (最大 10 秒分)、その距離を返す。
+    /// Runs frames until the glide stops (at most 10 s of them); returns the distance.
     fn settle(g: &mut Glide, mut time: f64) -> f32 {
         let mut total = 0.0;
         for _ in 0..600 {
@@ -337,16 +337,16 @@ mod tests {
     fn a_wheel_notch_glides_its_whole_distance() {
         let mut g = glide();
         let first = frame(&mut g, vec![wheel(MouseWheelUnit::Line, TouchPhase::Move, -1.0)], 1.0);
-        // 最初の step は従来どおり frame 分である: predicted_dt が wheel glide のペースを決める。
+        // The first step is a frame's share, as before: predicted_dt paces a wheel glide.
         let share = NOTCH_PX * (1.0 - (-FRAME / GLIDE).exp());
         assert!((first + share).abs() < 0.01, "{first}");
         let total = first + settle(&mut g, 1.0);
         assert!((total + NOTCH_PX).abs() < 0.5, "{total}");
     }
 
-    /// 1 秒間 idle だった window での素早い flick: 1200 px/s、6 frame にわたって 1 frame あたり 20 px で、
-    /// 最後の move の後 `lift` (秒) で指を離す。戻り値は
-    /// (touch 中の距離、後の coast) である。
+    /// A quick flick on a window idle for a second: 1200 px/s, 20 px a frame for six
+    /// frames, with the fingers lifting at `lift` (s) after the last move. Returns
+    /// (distance while touching, coast after).
     fn swipe(lift: f64) -> (f32, f32) {
         let mut g = glide();
         let mut t = 1.0;
@@ -355,7 +355,7 @@ mod tests {
             t += f64::from(FRAME);
             touching += frame(&mut g, vec![pad(TouchPhase::Move, -20.0)], t);
         }
-        // Wayland の stop は距離を持たず、coast はその frame で始まる。
+        // Wayland's stop carries no distance; the coast starts in its frame.
         t += lift;
         let coast = frame(&mut g, vec![pad(TouchPhase::End, 0.0)], t);
         (touching, coast + settle(&mut g, t))
@@ -364,10 +364,10 @@ mod tests {
     #[test]
     fn a_touchpad_swipe_scrolls_every_move_then_coasts() {
         let (touching, coast) = swipe(0.0);
-        // すべての move が、拡大されて数えられ、Start のものも含む: egui はそれを破棄してしまう。
+        // Every move counts, scaled up, the Start's too: egui would drop that one.
         assert!((touching + 120.0 * TOUCHPAD_SCALE).abs() < 0.5, "{touching}");
-        // その後、同じ方向へ swipe の速度 × COAST の分だけ進む: swipe 前の idle な 1 秒は
-        // それを遅くしない。
+        // Then the swipe's speed × COAST more, in the same direction: the idle second
+        // before the swipe doesn't slow it.
         assert!((coast + 1200.0 * TOUCHPAD_SCALE * COAST).abs() < 50.0, "{coast}");
     }
 
@@ -380,13 +380,13 @@ mod tests {
 
     #[test]
     fn a_swipe_held_up_by_a_slow_frame_coasts_at_its_real_speed() {
-        // 最初の frame で 25 px、その後 120 ms の frame にたまった 125 px:
-        // 120 ms と 1 frame で 150 px であり、1/60 秒あたり 125 px ではない。
+        // 25 px in the first frame, then 125 px that piled up over a 120 ms frame:
+        // 150 px over 120 ms and a frame, not 125 px per 1/60 s.
         let mut g = glide();
         let mut moved = frame(&mut g, vec![pad(TouchPhase::Start, -25.0)], 1.0);
         let rest = (0..5).map(|_| pad(TouchPhase::Move, -25.0)).chain([pad(TouchPhase::End, 0.0)]).collect();
         moved += frame(&mut g, rest, 1.12);
-        // 指の 150 px を過ぎた分が coast である (遅い frame で始まる)。
+        // Past the fingers' 150 px, the coast (which starts in the slow frame).
         let coast = moved + settle(&mut g, 1.12) + 150.0 * TOUCHPAD_SCALE;
         let speed = 150.0 * TOUCHPAD_SCALE / (0.12 + FRAME);
         assert!((coast + speed * COAST).abs() < 50.0, "{coast}");
@@ -394,15 +394,15 @@ mod tests {
 
     #[test]
     fn a_whole_swipe_in_one_frame_coasts_no_faster_than_a_hard_flick() {
-        // swipe にかかった時間は分からないため、1 frame と数える: cap がそれを抑える。
+        // It can't tell how long the swipe took, so it counts a frame: the cap holds it.
         let mut g = glide();
         let swipe = [pad(TouchPhase::Start, -25.0)].into_iter().chain((0..5).map(|_| pad(TouchPhase::Move, -25.0))).chain([pad(TouchPhase::End, 0.0)]).collect();
         let coast = frame(&mut g, swipe, 1.0) + 150.0 * TOUCHPAD_SCALE + settle(&mut g, 1.0);
         assert!((coast + MAX_SPEED * COAST).abs() < 50.0, "{coast}");
     }
 
-    /// 時刻 0.1 で下方向に coast している touchpad: 1 frame と 25 ms で 40 px 進み、残りは
-    /// 数百 point である。
+    /// A touchpad coasting downwards at time 0.1: 40 px in a frame and 25 ms, so a few
+    /// hundred points to go.
     fn coasting() -> Glide {
         let mut g = glide();
         frame(&mut g, vec![pad(TouchPhase::Start, -20.0)], 0.05);
@@ -417,7 +417,7 @@ mod tests {
         let mut g = coasting();
         assert_eq!(frame(&mut g, vec![pad(TouchPhase::Start, 0.0)], 0.15), 0.0);
         assert_eq!(settle(&mut g, 0.15), 0.0);
-        // または、マウスホイールの notch の後のように、Start のない swipe でも止まる。
+        // Or a swipe without a Start, as after a mouse-wheel notch.
         let mut g = coasting();
         assert_eq!(frame(&mut g, vec![pad(TouchPhase::Move, 0.0)], 0.15), 0.0);
         assert_eq!(settle(&mut g, 0.15), 0.0);
@@ -434,7 +434,7 @@ mod tests {
             assert_eq!(out, vec![e]);
             assert_eq!(settle(&mut g, 0.15), 0.0);
         }
-        // button を離しても止まらない: press が既に止めたか、coast がなかったためである。
+        // Letting go of a button doesn't: the press already did, or there was no coast.
         let mut g = coasting();
         let release = Event::PointerButton { pos: egui::pos2(10.0, 10.0), button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
         assert!(g.filter(&mut vec![release], 0.15, FRAME, 800.0));
@@ -451,13 +451,13 @@ mod tests {
 
     #[test]
     fn touching_the_touchpad_leaves_a_wheel_glide_alone() {
-        // notch の後、glide 中に始まる swipe: どちらも全量スクロールし、
-        // swipe は touchpad のものとして拡大される (開始するため、wheel のものではない)。
+        // A notch, then a swipe starting while it glides: both scroll their whole way, the
+        // swipe scaled as a touchpad's (it starts, so it isn't the wheel's).
         let mut g = glide();
         let mut total = frame(&mut g, vec![wheel(MouseWheelUnit::Line, TouchPhase::Move, -1.0)], 1.0);
         let t = 1.0 + f64::from(FRAME);
         total += frame(&mut g, vec![pad(TouchPhase::Start, -10.0)], t);
-        // 指は離れる少し前に止まるため、swipe 自体は coast しない。
+        // The fingers stop a while before lifting, so the swipe itself doesn't coast.
         total += frame(&mut g, vec![pad(TouchPhase::End, 0.0)], t + 0.5);
         total += settle(&mut g, t + 0.5);
         assert!((total + NOTCH_PX + 10.0 * TOUCHPAD_SCALE).abs() < 0.5, "{total}");
@@ -470,7 +470,7 @@ mod tests {
         g.filter(&mut events, 1.0, FRAME, 800.0);
         let phases: Vec<_> = events.iter().map(|e| if let Event::MouseWheel { phase, .. } = e { *phase } else { unreachable!() }).collect();
         assert_eq!(phases, [TouchPhase::Start, TouchPhase::Move]);
-        // 一度始まれば、move は単なる move である。
+        // Once it's going, a move is just a move.
         let mut events = vec![pad(TouchPhase::Move, -5.0)];
         g.filter(&mut events, 1.0 + f64::from(FRAME), FRAME, 800.0);
         assert_eq!(events.len(), 1);
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn a_high_res_wheels_part_notches_scroll_unscaled() {
         let mut g = glide();
-        // その frame 内の notch より前に来る part notch、その後 spin 中に来るもの。
+        // A part notch ahead of the notch in its frame, then one later in the spin.
         let spin = vec![pad(TouchPhase::Move, -1.25), wheel(MouseWheelUnit::Line, TouchPhase::Move, -1.0)];
         let mut out = spin.clone();
         g.filter(&mut out, 1.0, FRAME, 800.0);
@@ -495,22 +495,22 @@ mod tests {
         let mut out = part.clone();
         g.filter(&mut out, 1.1, FRAME, 800.0);
         assert_eq!(out[0], part[0]);
-        // pause の後の touchpad は、Start の有無にかかわらず、再び拡大される。
+        // A touchpad after a pause scales up again, with or without a Start.
         settle(&mut g, 1.1);
         assert!((frame(&mut g, vec![pad(TouchPhase::Move, -4.0)], 3.0) + 4.0 * TOUCHPAD_SCALE).abs() < 0.01);
     }
 
     #[test]
     fn a_high_res_wheels_first_part_notch_scrolls_too() {
-        // wheel の最初のイベントは Start として来る。ここでは最初の notch と同じ frame にある。
+        // A wheel's first event comes as a Start, here with its first notch in one frame.
         let mut g = glide();
         let spin = vec![pad(TouchPhase::Start, -1.25), wheel(MouseWheelUnit::Line, TouchPhase::Move, -1.0)];
         let total = frame(&mut g, spin, 1.0) + settle(&mut g, 1.0);
         assert!((total + 1.25 + NOTCH_PX).abs() < 0.5, "{total}");
     }
 
-    /// events の frame 群を glide を通して egui へ送り、各 frame で egui が
-    /// スクロールする距離を返す。
+    /// Runs frames of events through the glide and into egui; returns how far egui
+    /// scrolls in each.
     fn egui_scroll(g: &mut Glide, frames: Vec<(f64, Vec<Event>)>) -> Vec<f32> {
         let ctx = egui::Context::default();
         frames.into_iter().map(|(time, mut events)| {
@@ -524,8 +524,8 @@ mod tests {
 
     #[test]
     fn a_swipe_that_pauses_scrolls_without_lag_when_it_goes_on() {
-        // egui は指が休んでいる間に touch を終了させる。次の move で再び開始するため、
-        // egui はそれを wheel のように smooth しない。
+        // egui ends the touch while the fingers rest; the next move starts it again, so
+        // egui doesn't smooth it like a wheel's.
         let mut g = glide();
         let f = f64::from(FRAME);
         let s = egui_scroll(&mut g, vec![(1.0, vec![pad(TouchPhase::Start, -10.0)]), (1.0 + f, vec![pad(TouchPhase::Move, -10.0)]), (1.3, vec![pad(TouchPhase::Move, -10.0)])]);
@@ -539,19 +539,19 @@ mod tests {
         let s = egui_scroll(&mut g, vec![(1.0, vec![notch(-1.0)]), (1.0 + f64::from(FRAME), vec![]), (1.5, vec![notch(1.0), notch(1.0)])]);
         assert!(s.iter().zip([-NOTCH_PX, 0.0, 2.0 * NOTCH_PX]).all(|(s, want)| (s - want).abs() < 0.01), "{s:?}");
         assert!(!g.filter(&mut Vec::new(), 1.6, FRAME, 800.0));
-        // 高解像度 wheel の part notch は、smoothing が on の場合と同様に通過する。
+        // A high-res wheel's part notch passes as it does with smoothing on.
         let part = vec![pad(TouchPhase::Move, -4.0), notch(-1.0)];
         let mut on = part.clone();
         glide().filter(&mut on, 3.0, FRAME, 800.0);
         let mut out = part;
         g.filter(&mut out, 3.0, FRAME, 800.0);
         assert_eq!(out[0], on[0]);
-        // frame 内の touchpad の End は、そのまま通過させても (macOS)、それを破棄しない。
+        // A touchpad's End in the frame, passed on untouched (macOS), doesn't drop it.
         let mut mac = Glide { kinetic: false, smooth: false, ..Glide::default() };
         let s = egui_scroll(&mut mac, vec![(1.0, vec![notch(-1.0), pad(TouchPhase::End, 0.0)])]);
         assert!((s[0] + NOTCH_PX).abs() < 0.01, "{s:?}");
-        // 各 scroll はそのときに押されていた modifiers を保持し、Shift が x と y を
-        // 1 つに畳む場合でも、1 step は egui が smooth する量未満のままである。
+        // Each scroll keeps the modifiers held for it, and with Shift, which folds x and y
+        // into one, a step is still under what egui smooths.
         let shifted = |unit, x, y| Event::MouseWheel { unit, delta: vec2(x, y), phase: TouchPhase::Move, modifiers: Modifiers::SHIFT, source: MouseWheelSource::Unknown };
         let mut out = vec![shifted(MouseWheelUnit::Point, 0.0, -5.0), notch(-1.0), shifted(MouseWheelUnit::Line, -1.0, -1.0)];
         g.filter(&mut out, 4.0, FRAME, 800.0);
@@ -561,22 +561,22 @@ mod tests {
         });
         assert!((sum(true) - vec2(-NOTCH_PX, -5.0 - NOTCH_PX)).length() < 0.01 && (sum(false) - vec2(0.0, -NOTCH_PX)).length() < 0.01, "{out:?}");
         assert!(out.iter().all(|e| matches!(e, Event::MouseWheel { delta, .. } if delta.x.abs() + delta.y.abs() < 8.0)), "{out:?}");
-        // touchpad swipe は依然として拡大され、coast する。
+        // A touchpad swipe still scales up and coasts.
         let mut g = Glide { smooth: false, ..glide() };
         assert!((frame(&mut g, vec![pad(TouchPhase::Start, -20.0)], 1.0) + 20.0 * TOUCHPAD_SCALE).abs() < 0.01);
         frame(&mut g, vec![pad(TouchPhase::End, 0.0)], 1.0 + f64::from(FRAME));
         assert!(g.coasting);
-        // touchpad の part line (X11、Windows precision touchpad) は従来どおり glide し、
-        // その中の全体 line も、どちらの場合も同様に glide する。macOS は mouse のものを part として送る。
+        // A touchpad's part lines (X11, a Windows precision touchpad) glide on, as they did,
+        // and so does a whole line among them, either way. macOS sends a mouse's in parts.
         let lines = !cfg!(target_os = "macos");
         let mut g = Glide { smooth: false, ..glide() };
         assert_eq!(g.filter(&mut vec![notch(-0.3)], 1.0, FRAME, 800.0), lines);
         assert_eq!(g.filter(&mut vec![notch(-1.0)], 1.0 + f64::from(FRAME), FRAME, 800.0), lines);
         assert_eq!(g.filter(&mut vec![notch(1.0)], 1.0 + 2.0 * f64::from(FRAME), FRAME, 800.0), lines);
-        // 戻る方向が glide を引き継ぐ。
+        // The way back takes over the glide.
         assert!(!lines || g.pending.y > 0.0, "{:?}", g.pending);
-        // egui が frame ごとにスクロールする量は、part line と同じ frame で最初に来る全体 line でも、
-        // part line の glide が終わった後の全体 line でも、どちらの場合も同じである。
+        // What egui scrolls, frame by frame, is the same either way for a whole line first
+        // in a frame with a part line, and for a whole line after a part line's glide ran out.
         if lines {
             let frames = |first: &[Event]| -> Vec<(f64, Vec<Event>)> {
                 (0..30).map(|i| (1.0 + f64::from(i) * f64::from(FRAME), match i { 0 => first.to_vec(), 3 => vec![notch(1.0)], _ => vec![] })).collect()
@@ -587,8 +587,8 @@ mod tests {
                 assert!(on.iter().zip(&off).all(|(a, b)| (a - b).abs() < 0.01), "{on:?}\n{off:?}");
             }
         }
-        // 設定が off になる前のものの glide 中に来たマウスホイールの notch は、
-        // 自身の frame で全量スクロールし、その後は何もスクロールしない。
+        // A mouse wheel's notch during the glide of one from before the setting went off
+        // scrolls its whole way in its own frame, and nothing after.
         let run = |second: bool| {
             let mut g = glide();
             g.filter(&mut vec![notch(-1.0)], 1.0, FRAME, 800.0);
@@ -603,8 +603,8 @@ mod tests {
 
     #[test]
     fn a_swipe_taken_for_the_wheels_keeps_its_last_moves() {
-        // notch の直後の touchpad: その move は wheel のものとして通過し、その End は
-        // egui の外に置かれる。egui がその frame 内の move をそれと一緒に破棄してしまうためである。
+        // A touchpad right after a notch: its moves pass as the wheel's, and its End
+        // stays out of egui, which would drop the moves in its frame.
         let notch = (1.0, vec![wheel(MouseWheelUnit::Line, TouchPhase::Move, -1.0)]);
         let glide_alone = egui_scroll(&mut glide(), vec![notch.clone(), (1.05, vec![])]);
         let with_swipe = egui_scroll(&mut glide(), vec![notch, (1.05, vec![pad(TouchPhase::Move, -4.0), pad(TouchPhase::End, 0.0)])]);

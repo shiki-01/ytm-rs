@@ -1,7 +1,7 @@
-//! アプリケーション UI: 状態、再生ロジック、フレームごとの layout。
+//! The application UI: state, playback logic and the per-frame layout.
 //!
-//! Layout: アニメーションする album-art 背景 (shader.rs) → sidebar、top bar、page
-//! content → player bar → now-playing overlay (上に slide) → toasts。
+//! Layout: animated album-art background (shader.rs) → sidebar, top bar and page
+//! content → player bar → now-playing overlay (slides up) → toasts.
 
 mod ab_loop;
 mod account;
@@ -78,7 +78,7 @@ pub use queue::Repeat;
 pub enum Page {
     Home,
     Explore,
-    /// browse params で指定される Moods & genres category。
+    /// A Moods & genres category, by its browse params.
     Mood(String),
     Library(LibTab),
     Search(String),
@@ -86,27 +86,27 @@ pub enum Page {
     Playlist(String),
     Artist(String),
     Settings,
-    /// Spotify からの転送。
+    /// Transfer from Spotify.
     Transfer,
-    /// 一緒に聴く。
+    /// Listen together.
     Jam,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
 pub enum LibTab {
     Playlists,
-    /// library に保存されたすべての曲 (`LIBRARY_SONGS`)。website の Songs と同じ。
+    /// Every song saved to the library (`LIBRARY_SONGS`), as the website's Songs.
     Saved,
-    /// 高評価した曲: Liked Music playlist。
+    /// Liked songs: the Liked Music playlist.
     Songs,
     Albums,
-    /// 登録した artists。
+    /// Subscribed artists.
     Artists,
-    /// 保存した podcast shows (Settings › Playback › Show podcasts が on の場合)。
+    /// Saved podcast shows (with Settings › Playback › Show podcasts on).
     Podcasts,
     History,
     Uploads,
-    /// この computer に保存された曲: file から再生するため、offline でも sign out 中でも再生できる。
+    /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
 }
 
@@ -136,14 +136,14 @@ pub enum NpTab {
     Lyrics,
     UpNext,
     Comments,
-    /// どちらの panel でもない: artwork のみ。
+    /// Neither panel: just the artwork.
     Art,
 }
 
 pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
-/// Settings › General › Window › Open on: app が開始できる pages。保存形式および
-/// 一覧表示の順序のまま。
+/// Settings › General › Window › Open on: the pages the app can start on, as saved and
+/// as listed.
 pub(super) const START_PAGES: [(&str, Page); 11] = [
     ("home", Page::Home),
     ("explore", Page::Explore),
@@ -171,13 +171,13 @@ fn start_page_label(page: &Page) -> String {
     }
 }
 
-/// 開くときに選ばれた page。保存された `start_page` key から取得する (不明な値はすべて Home)。
+/// The page picked to open on, from the saved `start_page` key (Home for anything unknown).
 fn start_choice(saved: &str) -> Page {
     START_PAGES.into_iter().find(|(k, ..)| *k == saved).map_or(Page::Home, |(.., p)| p)
 }
 
-/// app が開く page: 選ばれたもの、または今回は表示できない場合の Home (account の
-/// Library から sign out 中、Podcasts が非表示)。選択自体は次回のために残る。
+/// The page the app opens on: the one picked, or Home when it can't show this time (the
+/// account's Library signed out, Podcasts hidden). The pick itself stays for next time.
 fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     match choice {
         Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
@@ -186,22 +186,22 @@ fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     }
 }
 
-/// accent colour の取得元 (Settings › Appearance › Accent colour)。
+/// Where the accent colour comes from (Settings › Appearance › Accent colour).
 #[derive(Clone, Copy, PartialEq)]
 pub enum AccentSource {
-    /// theme 自身のもの: 固定色、cover の色、または system の色。
+    /// The theme's own: a fixed colour, the cover's, or the system's.
     Theme,
-    /// theme に関係なく system accent colour。
+    /// The system accent colour, whatever the theme.
     System,
-    /// data folder 内の `theme.conf` (すべての色) または `accent.txt` (この色のみ)。
-    /// wallust、pywal などが書き込むためのもの。
+    /// `theme.conf` (every colour) or `accent.txt` (just this one) in the data folder, for
+    /// wallust, pywal and the like to write.
     File,
     Custom(Color32),
 }
 
 impl AccentSource {
-    /// "" (theme)、"system"、"file"、"#rrggbb" のいずれかで保存される。旧 version は "system"
-    /// と "file" を theme のものとして読む。
+    /// Saved as "" (theme), "system", "file" or "#rrggbb"; older versions read "system"
+    /// and "file" as the theme's.
     fn from_key(v: &str) -> Self {
         match v {
             "system" => Self::System,
@@ -229,18 +229,18 @@ impl AccentSource {
     }
 }
 
-/// 描画中に収集された user の意図。frame の UI pass の後に適用される。
+/// User intents collected while drawing; applied after the frame's UI pass.
 pub enum Action {
     Play(Vec<Track>, usize),
-    /// list が絞り込まれた曲: list の続きがどれだけ届いても、queue 全体として残る。
-    /// の list が届いても同様。
+    /// The songs a list was narrowed to: they stay the whole queue, however much more of
+    /// the list comes in.
     PlayFound(Vec<Track>, usize),
-    /// page の Shuffle button: その曲を shuffle し、shuffle を on にする。
+    /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
-    /// card の click: 曲は radio を開始し、それ以外はその page を開く。
+    /// Click on a card: songs start a radio, everything else opens its page.
     Open(Target),
-    /// 貼り付けられた link: 曲は再生され (true の場合は queue の末尾へ)、残りは開かれる。
+    /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
     OpenLink(Link, bool),
     PlayNext(Track),
     Enqueue(Track),
@@ -248,69 +248,69 @@ pub enum Action {
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
-    /// 再生中の曲を除く queue 内のすべてが対象。
+    /// Everything in the queue but the song playing goes.
     QueueClear,
-    /// 現在表示中の toast が伝えた操作を取り消す。
+    /// Take back what the toast up now says was done.
     Undo,
-    /// 曲と曲の間隔へ drag された次に来る曲 (参照: `Queue::move_track`)。ただし
-    /// 曲 `id` がまだ `from` にある場合。
+    /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
+    /// song `id` is still at `from`.
     QueueMove { from: usize, gap: usize, id: String },
-    /// 別の list から drag され、曲と曲の間隔 `gap` で離された曲 (参照:
-    /// `Queue::insert_at`)。
+    /// A song dragged in from another list, let go at the gap between songs `gap` (see
+    /// `Queue::insert_at`).
     QueueInsert { gap: usize, track: Track },
     Seek(f32),
-    /// A-B repeat: 再生中の曲の loop がこの秒数で始まる、または終わる。
+    /// A-B repeat: the playing song's loop starts, or ends, at this many seconds.
     LoopStart(f32),
     LoopEnd(f32),
     LoopClear,
-    /// music videos 用の動画または画像の移動。
+    /// Moving video or the picture, for music videos.
     ToggleVideo,
-    /// 曲の Song/Video switch: 代わりにその music video (`true`)、または
-    /// 再びその曲。
+    /// The Song/Video switch on a song: its music video in its place (`true`), or the
+    /// song again.
     SongVideo(bool),
     Like(Track, bool),
-    /// 再生中のものに対する heart。player bar、mini player、Now playing の menu 内。
+    /// The heart of what's playing, in the player bar, the mini player and Now playing's menu.
     LikeHeard { like: bool, video_id: String, generation: u64 },
-    /// 選択した曲への like (または unlike)。
+    /// Like (or unlike) a selection of songs.
     LikeMany(Vec<Track>, bool),
     Dislike(Track),
     RemoveLike(Track),
     RemoveDislike(String),
     Share(Target),
-    /// playlist を sidebar と Library › Playlists の先頭に固定する (true) かどうか。
+    /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
     AddToPlaylist(Vec<Track>),
-    /// 開いている playlist から取り除く rows (その playlist への indices)。
+    /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
-    /// 自分の playlist の曲が行と行の間隔へ drag されたもの。`id` がまだ `from` にある場合。
+    /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
-    /// album または playlist を download する (曲が `None` の場合は全体を取得)、または
-    /// 選択範囲 (target なし) を、その名前で download する。
+    /// Download an album or playlist (fetched whole when the songs are `None`), or a
+    /// selection (no target), by its name.
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
-    /// 多数の曲の download を、その `DownloadRun::key` で停止する。
+    /// Stop a download of many songs, by its `DownloadRun::key`.
     CancelDownload(String),
-    /// playlist を download 済みに保つ (その曲と、後から加わる曲)、または停止する。
+    /// Keep a playlist downloaded (its songs, and those that join it), or stop.
     KeepDownloaded(String, bool),
     NewPlaylist(Vec<Track>),
     EditPlaylist,
-    /// 自分の playlist の sort orders の1つをそれに保存する: (playlist id、送信する内容)。
+    /// Save one of your playlist's sort orders to it: (playlist id, what to send).
     SortPlaylist(String, serde_json::Value),
-    /// 開いている playlist の collaboration settings。
+    /// The open playlist's collaboration settings.
     Collaborate,
     DeletePlaylist,
-    /// 確認後に、upload した曲を account から削除する。
+    /// Delete an uploaded song from the account, after asking.
     DeleteUpload(Track),
     SaveCollection(String, bool),
-    /// 開いている artist を subscribe する (true)、または unsubscribe する。
+    /// Subscribe to the open artist (true), or unsubscribe.
     Subscribe(bool),
     HomeChip(Option<String>),
     OpenNowPlaying(bool),
-    /// mini player へ入る (true)、または full window に戻る。
+    /// Into the mini player (true) or back to the full window.
     Mini(bool),
-    /// 既に読み込まれているものを play/pause する (再生中の item 上の card の button)。
+    /// Play/pause what's already loaded (a card's button on the playing item).
     TogglePlay,
-    /// Spotify transfer の一致候補として search page で選ばれた曲。
+    /// A song chosen on the search page as the Spotify transfer's match.
     TransferPick(Track),
 }
 
@@ -321,32 +321,32 @@ enum Unlike {
     Rating(Track),
 }
 
-/// Edit playlist の picture。変更されたもの。
+/// Edit playlist's picture, changed.
 enum NewCover {
-    /// 選ばれた picture。その image URI と送信する JPEG を伴う。
+    /// A picture picked, with its image URI and the JPEG to send.
     Picked(String, Arc<[u8]>),
-    /// YouTube Music 自身の cover に戻す。
+    /// Back to YouTube Music's own cover.
     Removed,
 }
 
 enum Dialog {
-    /// `query` は、名前にその単語を含む playlists へ list を絞り込む。
+    /// `query` narrows the list down to the playlists whose names have its words.
     PickPlaylist { tracks: Vec<Track>, query: String },
     NewPlaylist { title: String, tracks: Vec<Track> },
-    /// `thumbs`: 現在の cover。`cover`: Save がそれに対して行うこと。
+    /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
     ConfirmDelete { id: String, title: String },
-    /// upload した曲 (`Track::upload`) の削除。事前に確認する。
+    /// Deleting an uploaded song (`Track::upload`), asked about first.
     ConfirmDeleteUpload { entity: String, title: String },
-    /// cache の消去 (Settings › Storage)。事前に確認する。
+    /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
-    /// 大規模な download (残り `count` 曲)。開始前に確認する。
+    /// A large download (`count` songs to go) asked about before it starts.
     ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize },
-    /// YouTube Music が拒否した追加。`tracks` の一部が既に playlist 内にあるため:
-    /// それでも追加するか、それらを skip するか、追加しないか。`duplicates` は判明している場合に title でそれらを示す。
+    /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
+    /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
-    /// 読み込みまでは `info`、変更の送信中は `busy`、`confirm_off` は
-    /// collaboration を off にする前に確認する (collaborators が削除されるため)。
+    /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
+    /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
 }
 
@@ -358,16 +358,16 @@ enum BackupPrompt {
     Dismissed,
 }
 
-/// 一括操作のために list で選ばれた曲: Ctrl-click で1つを toggle、Shift-click で範囲を、
-/// または Select button ですべての click を選択にする。
+/// Songs picked in a list for a batch action: Ctrl-click toggles one, Shift-click a range,
+/// or the Select button makes every click pick.
 #[derive(Default)]
 pub struct Selection {
-    /// 選択が属する page。他の page では何もない。
+    /// The page the picks belong to; on any other page there are none.
     pub page: Option<Page>,
-    /// その page の list への row indices。
+    /// Row indices into that page's list.
     pub rows: std::collections::BTreeSet<usize>,
     pub anchor: Option<usize>,
-    /// Select mode: 通常の click では再生せず選択する。
+    /// Select mode: a plain click picks instead of playing.
     pub active: bool,
 }
 
@@ -380,13 +380,13 @@ impl Selection {
         *self = Self::default();
     }
 
-    /// `page` で select mode を開始する。まだ何も選ばれていない状態で。
+    /// Start select mode on `page` with nothing picked yet.
     pub fn start(&mut self, page: &Page) {
         *self = Self { page: Some(page.clone()), active: true, ..Self::default() };
     }
 
-    /// row `i` を toggle する。または `range` の場合は最後に toggle した row からそれまでのすべての row を、
-    /// `shown` のとおりに選ぶ (検索または sort された list。`None` は元の順序の list 全体)。
+    /// Toggle row `i`, or with `range` pick every row from the last one toggled to it, as
+    /// they're `shown` (a list found in or sorted; `None` is the whole list in its order).
     pub fn pick(&mut self, page: &Page, i: usize, range: bool, shown: Option<&[usize]>) {
         if self.page.as_ref() != Some(page) {
             *self = Self { page: Some(page.clone()), ..Self::default() };
@@ -407,7 +407,7 @@ pub struct HomeState {
     pub chips: Vec<Chip>,
     pub shelves: Vec<Shelf>,
     pub continuation: Option<String>,
-    /// 次の shelves が request された時刻 (app time、秒)。読み込み中の間保持される。
+    /// When the next shelves were requested (app time, s), while they load.
     pub loading_more: Option<f64>,
     pub picks_loading: bool,
     pub picks_expanded: bool,
@@ -419,8 +419,8 @@ pub struct Channels {
     pub media_rx: Receiver<MediaControlEvent>,
 }
 
-/// Settings › Network の connection test: 未実行 (`None`)、実行中 (`Some(None)`)、または
-/// その結果 (動作するか、message)。
+/// Settings › Network's connection test: not run (`None`), running (`Some(None)`), or
+/// its answer (works, message).
 type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
@@ -429,166 +429,166 @@ pub struct App {
     audio: AudioHandle,
     ch: Channels,
     media: Option<Media>,
-    /// 再生中は computer を awake に保つ。
+    /// Keeps the computer awake while playing.
     awake: Option<crate::awake::Awake>,
     discord: Option<crate::discord::Discord>,
     discord_enabled: bool,
-    /// Discord へ最後に送信した状態。実際の変更のみを送るため。
+    /// Last state sent to Discord, to send only real changes.
     discord_sent: Option<crate::discord::Card>,
-    /// card の見た目: Settings › Connections › Discord。
+    /// How the card looks: Settings › Connections › Discord.
     discord_prefs: crate::discord::Prefs,
-    /// card の badge 用の artists の pictures。artist id ごと。要求中または存在しない場合は `None`。
-    /// 存在しない場合も同様。
+    /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
+    /// there's none.
     artist_pics: HashMap<String, Option<crate::discord::Badge>>,
-    /// Stream Deck plugin 用の local WebSocket。Connections で有効化されるまで off。
+    /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
-    /// scrobbles の送信先 Last.fm account。進行中の sign-in とその結果。
+    /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
     lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// listens の送信先 ListenBrainz account。入力中の token、その確認の
-    /// 進行状況と結果。
+    /// The ListenBrainz account listens go to; the token being typed, a check of it in
+    /// progress and its outcome.
     listenbrainz_user: Option<String>,
     listenbrainz_token: String,
     listenbrainz_busy: Arc<AtomicBool>,
     listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// Last.fm と ListenBrainz が最後に把握した play generation と、それが
-    /// scrobble されたかどうか。
+    /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
+    /// scrobbled.
     scrobble: Option<(u64, bool)>,
-    /// 前回 session の曲。一時停止状態で復元される: Play はここから開始する。
+    /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
-    /// その曲は別の device の queue から来たため、ここでの再生は新しい play になる。
+    /// That song came from another device's queue, so playing it here is a new play.
     resume_counts: bool,
-    /// 一時停止中に music video の switch で選ばれた曲: Play はその曲の
-    /// version を開始する。再生中に switch が行うのと同じ。
+    /// Song picked on a music video's switch while it was paused: Play starts its song
+    /// version, as the switch does while it plays.
     resume_as_song: bool,
-    /// ここで最後に何かが再生された時刻 (unix seconds)。別の
-    /// device がその後に再生したかを判断するため。cross-device queue を最後に要求した時刻 (`now`)。
+    /// When something last played here (unix seconds), to tell whether another
+    /// device has played since. When the cross-device queue was last asked for (`now`).
     listened_at: u64,
     queue_checked: Option<f64>,
     was_focused: bool,
     /// 前 frame の `shell::phone_layout`。横向き (`false`) から縦画面 (`true`) への
     /// 遷移を検出してドロワー自動展開を行うために保持する。
     was_phone_layout: Option<bool>,
-    /// この frame の `shell::sidebar_narrow`。`ctx` を渡せない code (特に
-    /// queue/playback layer) でも読めるよう cache される。例えば、
-    /// 再生を開始したばかりの曲が Now Playing を開くべきかを判断するため (`playback::start_queue`)。
+    /// This frame's `shell::sidebar_narrow`, cached so code without a `ctx` to hand (the
+    /// queue/playback layer, in particular) can read it too, such as to decide whether a
+    /// freshly started song should open Now Playing (`playback::start_queue`).
     narrow: bool,
-    /// 最後の page 変更 (`page_changed`) は `back` から戻る step であり、より深く進む step では
-    /// なかった: phone (`pages::page`) では右からではなく左から slide in する。
-    /// `edge_swipe::back` 自身の方向と一致する。`page_loaded` 自身によって `false` に reset されるため、
-    /// `page_loaded` 自身によって設定されるため、設定が必要なのは `nav_back` 自身の branch のみ。
+    /// The last page change (`page_changed`) was a step back out of `back`, not a step
+    /// deeper: on a phone (`pages::page`) that slides in from the left instead of the
+    /// right, matching `edge_swipe::back`'s own direction. Reset to `false` by
+    /// `page_loaded` itself, so only `nav_back`'s own branch needs to set it.
     page_back: bool,
-    /// queue の開始元となった Album / playlist / artist。その card が pause を表示するため。
+    /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
-    /// card から直接再生された source の名前。保持されない (参照: `playing_from`)。
+    /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
-    /// 曲がまだ届く前に再生 (shuffle するか?) を要求されたもの: playlist の最初の page、または
-    /// album や artist の曲 (`Req::PlayCollection`)。
+    /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
+    /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,
-    /// 再生または開くための最後の link。その回答 (`Req::Link`) はまだ届いていない。
+    /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
     link_pending: Option<Link>,
-    /// search box で検索された最後の曲 link: その曲、または存在しない理由。
+    /// The last song link in the search box that was looked up: its song, or why there's none.
     link_preview: Option<(Link, Result<Track, String>)>,
     bg: Option<Background>,
 
-    // ナビゲーション
+    // navigation
     page: Page,
-    /// Settings › General › Window › Open on: app が開始する page。
+    /// Settings › General › Window › Open on: the page the app starts on.
     start_page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
     page_changed: f64,
-    /// page が上下に残す余白。その下を scroll する glass のため。
+    /// Room the page leaves at its top and bottom for glass it scrolls under.
     page_insets: [f32; 2],
-    /// video の picture が最後に背景へ移った時刻と、戻るための cover。
+    /// When a video's picture last went to the background, and the cover to go back to.
     video_art_at: f64,
     track_art: Option<crate::art::Art>,
-    /// page がどれだけ scroll されているか。
+    /// How far the page is scrolled.
     page_scrolled: f32,
     loading: bool,
-    /// 現在の page の request が失敗し cache がない: skeleton ではなく retry を表示する。
+    /// The current page's request failed with nothing cached: show a retry, not a skeleton.
     load_failed: bool,
-    /// YouTube Music に到達できないために失敗した: retry はその旨を表示し、
-    /// それなしで再生できる Downloads を提示する。
+    /// It failed because YouTube Music can't be reached: the retry says so, and offers
+    /// Downloads, which play without it.
     offline: bool,
-    /// 再び到達可能か次に確認する時刻 (`Req::Reachable`)。到達できないと表示されている間:
-    /// page がしばらくその旨を表示するまでは `None`。
+    /// When to next ask whether it can be reached again (`Req::Reachable`), while it says
+    /// so: `None` until the page has said so a while.
     online_check: Option<f64>,
-    /// その次の確認までの間隔。[`ONLINE_WAIT_MOST`] を上限に毎回2倍になる。
+    /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
     online_wait: f64,
     search_text: String,
-    /// 入力された内容、それに対する search terms、それが最も可能性高く意味する曲、artists、albums。
-    /// 最も可能性が高いもの。
+    /// What was typed, the search terms for it, and the songs, artists and albums it
+    /// most likely means.
     suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
-    /// arrow keys で選ばれた suggestion。Enter で検索する (または terms を過ぎると
-    /// 再生または開く)。
+    /// The suggestion picked with the arrow keys, which Enter searches (or, past the
+    /// terms, plays or opens).
     suggest_sel: Option<usize>,
-    /// 過去の search が削除されたとき、または account が変わったときに増加する: それ以前に request された suggestions は
-    /// 到着時に破棄され、それを復活させない。
+    /// Bumped when a past search is removed or the account changes: suggestions
+    /// requested before that are dropped when they arrive, rather than bring it back.
     suggest_round: u64,
-    /// 送信済みで未確認の removals: 完了後に list を再要求する。
+    /// Removals sent and not yet confirmed: the list is asked for again once they're done.
     forgets_pending: u32,
     suggest_due: Option<f64>,
 
-    // ページデータ
+    // page data
     home: Option<HomeState>,
     home_loading: bool,
-    /// 最後に要求された Home は通常の feed ではなく mood のもの (次回起動のために保持)。
+    /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
-    /// 最後に開いた Moods & genres category。
+    /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     search: Option<SearchResults>,
-    /// 選ばれた search tab (YT Music、Library、Uploads) と、それが選ばれた search:
-    /// 別の search は YT Music から始まる。
+    /// The search tab picked (YT Music, Library, Uploads) and the search it was picked on:
+    /// another search starts on YT Music.
     search_scope: (String, Scope),
-    /// 表示中の search に対する Library と Uploads の結果。各 tab が最初に選ばれたときに読み込まれる。
+    /// Library and Uploads results for the search shown, each loaded when its tab is first picked.
     scoped: Vec<SearchResults>,
-    /// search の Show all と、それが開かれた search: その曲または video の完全な list。
-    /// scroll に応じてさらに読み込む。Back で閉じ、別の search はそれなしで始まる。
+    /// A search's Show all, and the search it was opened on: its full song or video list,
+    /// loading more as it's scrolled. Back closes it; another search starts without it.
     search_all: Option<(String, Scope, crate::backend::SearchSection)>,
-    /// 最近開いた Albums と playlists。戻るとすぐに表示され
-    /// (静かに refresh される) ためと、進行中のそれらの読み込み。
+    /// Albums and playlists opened lately, so going back to one shows it at once (and
+    /// refreshes it quietly), and their loads under way.
     lists: Lists,
-    /// sort が要求された Playlists。その順序で読み込まれるまで (または失敗するまで)。
+    /// Playlists a sort was asked of, until they load in that order (or it fails).
     sorting: HashMap<String, lists::SortWait>,
     artist: Option<ArtistPage>,
-    /// Subscribes と unsubscribes: 進行中のものと、確定した内容。
+    /// Subscribes and unsubscribes: the one under way, and what they settled.
     subscriptions: actions::Subscriptions,
     library: Option<Library>,
-    /// library が最後に要求された時刻。sidebar spinner はしばらくすると諦める。
+    /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
     uploads: Option<Vec<Track>>,
-    /// Library › Downloads。tab が開かれたときに download index から読まれる。
+    /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
-    /// この session の saves のうち `downloads` が持つ数 (`downloads::saved_since`)。
+    /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
-    /// 現在 download 中の Albums、playlists、selections。
+    /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
-    /// collection の曲がすべて download 済みかどうか。その id ごと、page が最後に
-    /// 確認した時点のもの (当時の曲数も含む)。download 完了時に clear される。
+    /// Whether a collection's songs are all downloaded, by its id, as its page last
+    /// found (with how many songs it had then); cleared when a download finishes.
     all_downloaded: HashMap<String, (u64, bool)>,
-    /// upload dialog で選ばれた files。その thread から渡される。
+    /// Files chosen in the upload dialog, handed over from its thread.
     picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
-    /// Edit playlist のために選ばれた picture。cover 化される (`art::playlist_cover`)。picker の
-    /// thread 上で、対象の playlist とともに。
+    /// A picture chosen for Edit playlist, made a cover (`art::playlist_cover`) on the
+    /// picker's thread, with the playlist it's for.
     picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
-    /// Settings › Lyrics › LyricSlide: import/update picker で選ばれた files。
+    /// Settings › Lyrics › LyricSlide: files chosen in the import/update picker.
     picked_lyricslide: Arc<std::sync::Mutex<Option<pages::LyricSlidePick>>>,
-    /// その picker が開いている間設定される。2回目の click で別の picker を開かないため。
+    /// Set while that picker is open, so a second click doesn't open another.
     lyricslide_picking: Arc<std::sync::atomic::AtomicBool>,
     liked: HashSet<String>,
-    /// Settings › Downloads › Download liked songs: Liked Music を download 済みに保つ。
+    /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
     download_liked: bool,
-    /// download 済みに保たれる他の playlists (その page の More › Keep downloaded): それらに
-    /// 加わる曲も download される。
+    /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
+    /// that join them are downloaded too.
     kept_downloaded: Vec<String>,
-    /// download 済みに保たれる各 list について、起動後に queue へ入れられた曲。(list、曲) ごと:
-    /// 各1回のみ。そのため download できない曲が読み込みのたびに失敗せず、ある曲をある
-    /// list が download しなかった場合 (その大規模 download が辞退された) でも別の list では対象になる。
+    /// The songs queued since launch for each list kept downloaded, by (list, song): each
+    /// once, so one that can't be downloaded doesn't fail on every load, and a song one
+    /// list didn't download (its large download declined) still goes for another.
     kept_queued: HashSet<(String, String)>,
     ratings: ratings::Ratings,
     rating_settings: ratings::Settings,
@@ -596,214 +596,214 @@ pub struct App {
     find: find::ListFind,
     account_name: Option<String>,
     account_avatar: Option<String>,
-    /// sign in した account の channels と使用中のもの。Settings が要求した後に得られる。
+    /// The signed-in account's channels and which one is used, once Settings asked.
     channels: Option<crate::backend::Channels>,
-    /// それらが最後に要求された時刻 (`ui.input` time)。
+    /// When they were last asked for (`ui.input` time).
     channels_asked: Option<f64>,
-    /// 切り替え先の channel。完了後に toast で名前を示すため。
+    /// The channel being switched to, named for the toast once it's done.
     switching_to: Option<String>,
-    /// 前回起動時の playlists。library が届くまで sidebar に表示される。
+    /// Last launch's playlists, shown in the sidebar until the library arrives.
     sidebar_cache: Option<Vec<Card>>,
-    /// sidebar と Library › Playlists の先頭に固定された Playlists。最後に pinned されたものが先。
+    /// Playlists kept at the top of the sidebar and Library › Playlists, last pinned first.
     pinned: Vec<String>,
 
-    // 再生
-    /// 長い tracks (podcast episodes、mixes) がどこまで再生されたか。そこから再開するため。
+    // playback
+    /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
     resume: resume::Points,
-    /// 再生中の track。開始後に保持され、別の track が始まるときに中断位置を記録するため。
+    /// The track playing, once it has started, for where it's left to be noted when another starts.
     left_from: Option<String>,
-    /// 開始されようとしている track は選ばれたもの (click、list の再生、queue 内での jump) であり、
-    /// Next、queue の継続、radio で来たものではない: その場合のみ
-    /// 長いものは中断位置から再開する。
+    /// The track about to start was picked (clicked, a list played, one jumped to in the
+    /// queue), rather than come to by Next, the queue running on or radio: only then
+    /// does a long one pick up where it was left.
     picked: bool,
     queue: Queue,
     generation: u64,
-    /// play と staged-gapless の generation numbers を衝突なく割り当てるための単調 counter。
+    /// Monotonic counter for assigning play and staged-gapless generation numbers without collisions.
     gen_counter: u64,
-    /// gapless playback のため、現在の track の終了前に audio engine へ staging された次の曲。
+    /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
     buffering: bool,
-    /// 連続して skip された再生できない曲。連続すると queue を高速に進むのではなく
-    /// 再生を停止する。
+    /// Unplayable songs skipped in a row; a run of them stops playback instead of
+    /// racing through the queue.
     skip_streak: u32,
-    /// 現在の曲の download が失敗した後に再び開かれた回数。
+    /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
-    /// volume normalization が曲を合わせる level。
+    /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
-    /// 一時停止と再開は fade し、即座に切断・開始しない。
+    /// Pausing and playing again fade, rather than cut off and start at once.
     pause_fade: bool,
-    /// 曲は完全に無音になる箇所で終わる。
+    /// Songs end where they go silent for good.
     skip_silence: bool,
-    /// video だけでなく、音楽も screen を on で unlocked に保つ。
+    /// Music keeps the screen on and unlocked too, not only a video.
     keep_screen_on: bool,
     high_quality: bool,
     backup_stream: bool,
-    /// Settings › Playback › Find speakers on your network。network speakers に必要。
+    /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
     backup_prompt: BackupPrompt,
     reveal_backup_setting: bool,
     backup_setting_highlight_until: f64,
-    /// official music video が見つかった場合、それを曲 version として再生する。
+    /// Play an official music video as its song version when one is found.
     play_songs: bool,
-    /// music videos を動画として表示し、同期のため自身の audio を再生する。
+    /// Show music videos moving, playing their own audio to stay in time.
     show_video: bool,
-    /// music video が再生される最大の height。[`VIDEO_QUALITIES`] の1つ。
+    /// The tallest a music video plays at, one of [`VIDEO_QUALITIES`].
     video_quality: u32,
-    /// 表示中または取得中の video。id ごと。
+    /// The video on show or on its way, by id.
     video: Option<(String, Option<crate::video::Player>)>,
     video_frame: Option<egui::TextureHandle>,
-    /// Full screen は付属の black bars を越えて video で screen を満たす。
+    /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
-    /// それらの bars 内側の video の picture。frame に対する割合で、frame ごとに
-    /// 広げられる。最後に確認された時刻も保持する。
+    /// The video's picture inside those bars, as a fraction of the frame, widened frame by
+    /// frame, and when it was last looked at.
     video_content: Option<egui::Rect>,
     video_content_at: f64,
-    /// video の周囲の glow。その色から得られる。
+    /// The glow around a video, from its colours.
     ambient_light: bool,
     glow: Option<layout::Glow>,
-    /// Now playing 内の animated covers。Apple Music にその曲のものがある場合。
+    /// Animated covers in Now playing, where Apple Music has one for the song.
     animated_covers: bool,
-    /// 曲の animated cover: 検索された後、再生される。
+    /// The song's animated cover: looked up, then playing.
     cover_clip: Option<layout::CoverClip>,
-    /// animated cover の最初の frame (とその曲) の色: 表示中の accent と
-    /// background。
+    /// The colours of the animated cover's first frame (and its song's): the accent and
+    /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
-    /// explicit な曲を lists と queue から除外する。
+    /// Leave explicit songs out of lists and the queue.
     hide_explicit: bool,
-    /// Home、search、library 内の Podcast shows と episodes。
+    /// Podcast shows and episodes on Home, in search and in the library.
     show_podcasts: bool,
-    /// Now playing の Comments panel。default では off。
+    /// Now playing's Comments panel. Off by default.
     show_comments: bool,
-    /// それらとともに、YouTube にも Restricted Mode を要求する。
+    /// With them, ask YouTube for its Restricted Mode too.
     restricted_mode: bool,
-    /// Settings › Song info: titles と names が提供される language と country。
+    /// Settings › Song info: the language and country titles and names come in.
     locale: crate::locale::Locale,
-    /// 現在の music video の代わりに再生されている曲 version、または現在の曲の代わりに
-    /// 再生されている music video。
+    /// The song version playing in place of the current music video, or the music video
+    /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
-    /// Song/Video switch 用の曲の music videos: 各1回だけ検索される (`None`: 存在しない、
-    /// または回答がまだ来ていない)。
+    /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
+    /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
-    /// 音楽が再生される場所 ("Play on") とその名前。存在しない場合のため。および
-    /// そこに最後に列挙された sound cards。
+    /// Where the music plays ("Play on"), and its name, for when it's not there; and the
+    /// sound cards last listed there.
     destination: crate::destination::Destination,
     destination_name: String,
     output_devices: Vec<crate::audio::OutputDevice>,
-    /// Settings で選ばれた language (`None`: system のもの)。保存される。この run では次回起動まで
-    /// [`crate::i18n::current`] が表示される。
+    /// The language picked in Settings (`None`: the system's), saved; this run shows
+    /// [`crate::i18n::current`] until the next start.
     language: Option<String>,
     radio_pending: bool,
-    /// Smart shuffle (Settings › Playback): shuffle 中に radio の曲を混ぜる。および
-    /// そのために radio を取得中の曲。
+    /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
+    /// the song whose radio is on its way for it.
     smart_shuffle: bool,
     smart_seed: Option<String>,
-    /// 最後の曲が終わり後続がない: radio がそこから続ける。
+    /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
     seek_drag: Option<f32>,
-    /// seek bar 上の mouse wheel: 静止するまで seek 先として保持される位置。
+    /// The mouse wheel over a seek bar: where it's seeking to until it rests.
     seek_wheel: seek_wheel::SeekWheel,
 
-    // ビジュアル
+    // visuals
     art_key: Option<String>,
-    /// `art_key` の曲に cover がなかった: network が原因だった場合に備え、次回再要求する。
+    /// `art_key`'s song got no cover: asked again next time, in case it was the network.
     art_uncovered: bool,
     art_changed: f64,
     art_brightness: f32,
     accent: Color32,
-    /// 選択された theme (参照: `preset.rs`)。
+    /// Selected theme (see `preset.rs`).
     theme_id: String,
-    /// chrome (glass、corner radius) が egui style に install されている Preset。
+    /// Preset whose chrome (glass, corner radius) is installed in the egui style.
     chrome_applied: Option<String>,
-    /// Light または dark pages (ytm-rs theme のもの。参照: `light_pages`)。
+    /// Light or dark pages (the ytm-rs theme's; see `light_pages`).
     appearance: theme::Appearance,
-    /// theme の accent colour、system のもの、または listener 自身のもの。
+    /// The theme's accent colour, the system's or the listener's own.
     accent_source: AccentSource,
-    /// progress line と同様に、play button と volume slider を accent colour にする。
+    /// The play button and volume slider in the accent colour, like the progress line.
     accent_controls: bool,
     anim_bg: bool,
-    /// animated background の speed と brightness。theme の値に対する倍率。
+    /// The animated background's speed and brightness, as multiples of the theme's.
     bg_speed: f32,
     bg_brightness: f32,
-    /// interface の animation 速度。theme の値に対する倍率。
+    /// How fast the interface animates, as a multiple of the theme's.
     anim_speed: f32,
-    /// album art や gradient の代わりに、pages と Now playing の背後に置く単一色。
+    /// One colour behind the pages and Now playing, instead of the album art or gradient.
     flat_bg: bool,
-    /// 選ばれた後の色。None の場合は theme 自身の flat colour を使う。
+    /// The colour, once picked. None uses the theme's own flat colour.
     flat_color: Option<egui::Color32>,
-    /// そうする theme では、Panels が背後のものを frost する。
+    /// Panels frost what's behind them, in themes that have them do so.
     glass_on: bool,
-    /// app 自身の title bar: window buttons は右上の notch 内ではなく上端に沿って四角く並ぶ。
+    /// The app's own title bar: the window buttons square along the top right, not in a notch.
     classic_titlebar: bool,
     reactive_bg: bool,
-    /// now playing の下部に沿い音楽に合わせて動く Bars。on にしない限り off。
+    /// Bars along the bottom of now playing that move with the music (off unless switched on).
     visualizer: bool,
     /// ビジュアライザーの棒の本数（`spectrum::BAR_COUNTS` のどれか）。
     visualizer_bars: usize,
-    /// 明るい album art は now playing と pages の背後で、その上の text のために暗くされる。
+    /// Bright album art is darkened behind now playing and the pages, for the text over it.
     dim_bright: bool,
-    /// mouse wheel の notches が glide するかどうか (#447)。Touchpads は従来どおり scroll する。
+    /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
     smooth_scroll: bool,
-    /// progress line の knob を hover 時だけでなく常に表示する。
+    /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
-    /// 実行中の時刻の横に、曲の長さの代わりに残り時間を表示する (時刻を click)。
+    /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
-    /// SponsorBlock が音楽でないと mark した music videos の部分を skip する。
+    /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
-    /// 連続する曲を間隔なく再生する (Settings › Playback)。
+    /// Play consecutive songs without a pause between them (Settings › Playback).
     gapless: bool,
-    /// 曲間の Crossfade と、その秒数。
+    /// Crossfade between songs, and over how many seconds.
     crossfade: bool,
     crossfade_secs: u32,
-    /// skip 時や曲の選択時にも crossfade する。
+    /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
-    /// equalizer: on かどうか、その bands (dB)、clipping を避けるかどうか。
+    /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
     eq_on: bool,
     eq_gains: crate::audio::eq::Gains,
     eq_no_clip: bool,
-    /// Crossfeed、mono、balance。
+    /// Crossfeed, mono and balance.
     stereo: crate::audio::stereo::Settings,
-    /// Playback speed: on かどうか (保存され、player bar に button を置く)、
-    /// および speed (保存されない: 起動ごとに 1×)。
+    /// Playback speed: whether it's on (saved, and it puts a button in the player bar),
+    /// and the speed (not saved: 1× each launch).
     tempo_on: bool,
     speed: f32,
-    /// Speed は pitch ではなく tempo のみを変更する (保存される。off にしない限り on)。
+    /// Speed changes the tempo only, not the pitch (saved; on unless switched off).
     keep_pitch: bool,
-    /// speed button の card からの Transpose (semitones 単位): tempo を変えない pitch
-    /// (保存されない: speed と同様に起動ごとに 0)。
+    /// Transpose, in semitones, from the speed button's card: the pitch without the
+    /// tempo (not saved: 0 each launch, like the speed).
     transpose: i32,
-    /// この曲が終わりかけているため次の曲が始まる: それへ crossfade する。
+    /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
-    /// sleep timer。設定された時刻 (保存されない)。
+    /// The sleep timer, when it's set (not saved).
     sleep: Option<Sleep>,
-    /// video に対する SponsorBlock segments と、最後に skip された時刻。
+    /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: f64,
-    /// A-B repeat の区間と、最後にその開始位置へ戻った時刻。
+    /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
-    /// system 全体の media shortcuts。
+    /// The system-wide media shortcuts.
     hotkeys: hotkeys::State,
-    /// Background animation clock: 音楽の再生中のみ進むため、一時停止すると
-    /// 再開時に jump せず motion が freeze する。
+    /// Background animation clock: advances only while music plays, so pausing
+    /// freezes the motion instead of jumping when resumed.
     bg_time: f64,
-    /// theme の回転または pulse する cover の Clock。Background speed で進む。
+    /// Clock of a theme's turning or pulsing cover, at Background speed.
     layer_time: f64,
     last_frame: f64,
     search_rect: Option<egui::Rect>,
     search_focused: bool,
-    /// search box に focus を戻す (過去の search の削除で失われる)。
+    /// Give the search box its focus back (removing a past search takes it away).
     search_refocus: bool,
-    /// 現在の press 中に過去の search が削除された: 下の rows が保持中の pointer の下へ slide up するため、
-    /// それらも削除されてはならない。
+    /// A past search was removed during the current press: the rows below slide up
+    /// under the held pointer, and must not go too.
     forget_held: bool,
-    /// 削除中の過去の search (その token) と時刻: まず fold away する。
+    /// The past search being removed (its token) and when: it folds away first.
     forgetting: Option<(String, f64)>,
-    /// Smooth scrolling: まだ scroll すべき wheel distance、または touchpad の coast。
+    /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
     wheel: wheel::Glide,
-    /// 中央 click の autoscroll (#478)。
+    /// Middle-click autoscroll (#478).
     autoscroll: autoscroll::Autoscroll,
 
     // now playing
@@ -835,11 +835,11 @@ pub struct App {
     drag_prev_open: bool,
     drag_prev_tab: NpTab,
     queue_open: bool,
-    /// 側面の Up next の width。左端が最後に drag された位置のとおり。
+    /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
-    /// 狭い window で queue が page 上に float する位置。最後に描画されたとおり。
+    /// Where the queue floats over the page in a narrow window, as last drawn.
     queue_float: Option<egui::Rect>,
-    /// drag 中の曲 row。
+    /// A song row being dragged.
     row_drag: Option<row_drag::RowDrag>,
     /// デスクトップ: 設定が page の上の sheet として開いているか。iOS は通常の page
     /// (`Page::Settings`) として開くため使わない (`settings_as_sheet`)。
@@ -848,149 +848,149 @@ pub struct App {
     /// iOS は設定自体を通常の page (`Page::Settings`) として開く。
     settings_tab: pages::SettingsTab,
     settings_query: String,
-    /// 狭い window では、list ではなく category を表示する。
+    /// In a narrow window, a category rather than the list of them.
     settings_page: bool,
     palette: palette::Palette,
     fullscreen: bool,
-    /// Full screen は video のみ。pointer が動く間 controls が表示される。
+    /// Full screen is the video alone, its controls showing while the pointer moves.
     video_full: bool,
-    /// mini player: strip 状に縮小された window。
+    /// The mini player: the window shrunk to a strip.
     mini: mini::Mini,
-    /// 現在の曲に対するすべての source の lyrics (video ID ごと)。
+    /// Every source's lyrics for the current song (by video ID).
     lyrics: Option<(String, LyricsSet)>,
-    /// 1つの source の lines に対する Romanization/translation: (video ID、source key、language、extras)。
+    /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
-    /// 最後に要求された extras。各1回だけ要求されるため。
+    /// The extras last asked for, so each is requested once.
     extras_asked: Option<(String, String, String)>,
     show_roman: bool,
     show_trans: bool,
-    /// extension の方式で、theme の timing に関係なく Lines が速く進む。
+    /// Lines move on quickly, the extension's way, whatever the theme's timing.
     quick_lyric_scroll: bool,
-    /// Synced lyrics は 60 fps ではなく screen の refresh rate で animate する。
+    /// Synced lyrics animate at the screen's refresh rate rather than 60 fps.
     lyrics_full_rate: bool,
-    /// 前の frame の lyrics が次のものを screen の rate で要求した: `frame_pace` はそれを保持しない。
+    /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
     full_rate_frame: bool,
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
     lyricslide_files: Option<Vec<crate::lyrics::SlideFileInfo>>,
     lyricslide_status: Option<(bool, String)>,
-    /// "record" cover の Rotation (radians)。再生中のみ進む。
+    /// Rotation of a "record" cover (radians); advances only while playing.
     record_angle: f64,
 
-    // account / その他
+    // account / misc
     logged_in: bool,
-    /// Spotify transfer。network runtime 上で実行される。
+    /// The Spotify transfer, running on the network runtime.
     transfer: Arc<crate::transfer::Transfer>,
     xfer: transfer::Setup,
-    /// Recognize song (Shazam): 実行中の内容または見つけた内容。
+    /// Recognize song (Shazam): what it's doing or found.
     recognize: Arc<crate::recognize::Recognizer>,
-    /// 聴取のために再生を一時停止した。結果が得られたら再び再生する。
+    /// It paused our playback to listen; play again once it has.
     recognizing: recognize::Recognizing,
-    /// Listen together: 参加中の room (ある場合)。
+    /// Listen together: the room we're in, if any.
     jam: jam::Session,
     /// Listen together: 端末 (相手の表示名) ごとの共有設定。保存される。
     jam_share: std::collections::HashMap<String, jam::ShareSetting>,
     signing_in: Arc<AtomicBool>,
     toast: Option<(String, f64)>,
     toast_after_unlike: Option<String>,
-    /// 現在表示中の toast が undo できる内容。
+    /// What the toast up now can undo.
     undo: Option<undo::Undo>,
 
-    // アップデート
+    // updates
     updater: Option<crate::update::Updater>,
-    /// Settings › Storage が測定し消去する cache。
+    /// The cache Settings › Storage measures and clears.
     storage: crate::cache::Storage,
     auto_update: bool,
-    /// stable ではなく nightly channel からの Updates。
+    /// Updates from the nightly channel rather than stable.
     update_nightly: bool,
-    /// 最後の自動 update check が実行された時刻 (app time、秒)。
+    /// When the last automatic update check ran (app time, s).
     update_checked: Option<f64>,
     update_announced: bool,
-    /// .deb copy が最後に伝えた公開済み version。version ごとに1回だけ伝えるため。
+    /// The last version the .deb copy said was out, so it says so once per version.
     update_seen: Option<String>,
-    /// Release notes dialog (update ready、または "See all notes")。
+    /// Release notes dialog (update ready, or "See all notes").
     notes_dialog: Option<notes::NotesDialog>,
-    /// "Updated to" card が表示されている Version。update 後の最初の起動時。
+    /// Version whose "Updated to" card is showing, on the first launch after an update.
     whats_new: Option<String>,
-    /// user が "Restart to update" を選んだ: 終了時に install し、再起動する。
+    /// The user picked "Restart to update": install on exit, then relaunch.
     restart_for_update: bool,
-    /// Settings › Network: 保存された proxy setting (`proxy::active()` はこの run のもの)、
-    /// page で選ばれた mode、入力中の custom address、その error、
-    /// 最後の connection test (`Some(None)` は実行中)。
+    /// Settings › Network: the saved proxy setting (`proxy::active()` is this run's),
+    /// the mode picked on the page, the custom address being typed, its error, and
+    /// the last connection test (`Some(None)` while one runs).
     proxy_saved: crate::proxy::Setting,
     proxy_mode: crate::proxy::Setting,
     proxy_url: String,
     proxy_error: Option<String>,
     proxy_test: Arc<std::sync::Mutex<ProxyTest>>,
-    /// 閉じて再起動する (proxy が変更された)。
+    /// Close and start again (the proxy changed).
     restart_app: bool,
-    /// media controls の cover を local file として保持する (video id、`file://` path)。proxy 経由で取得される:
-    /// そうしないと Windows が URL を直接 download する。
+    /// The media controls' cover as a local file (video id, `file://` path), fetched
+    /// through the proxy: Windows would otherwise download the URL itself, directly.
     media_cover: Arc<std::sync::Mutex<Option<(String, String)>>>,
 
-    // ウィンドウ
-    /// × の Click で終了せず window を tray へ隠す。
+    // window
+    /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
-    /// Settings › General › Open when you sign in。
+    /// Settings › General › Open when you sign in.
     autostart: crate::autostart::Start,
-    /// system の起動時 apps list を変更できなかった理由。setting の下に表示される。
+    /// Why the system's list of apps to start couldn't be changed, shown under the setting.
     autostart_error: Option<String>,
-    /// sign-in 時の起動で、最初の frame が実行するまで minimized または tray 内で開くもの。
+    /// A launch at sign-in that opens minimized or in the tray, until the first frame does it.
     start_hidden: Option<crate::autostart::Start>,
-    /// tray icon の left click で window を戻さず play または pause する
-    /// (Windows と macOS: Linux では click は常に icon の menu を開く)。
+    /// A left click on the tray icon plays or pauses instead of bringing the window back
+    /// (Windows and macOS: on Linux a click always opens the icon's menu).
     tray_click_plays: bool,
-    /// play または pause する tray click が来た時刻。まだ double-click になる可能性がある間保持する。
+    /// When a tray click that plays or pauses came, while it may still turn out a double-click.
     tray_click: Option<std::time::Instant>,
-    /// Linux、Wayland session: 次回起動から X11 window にする。mini player が
-    /// 他の windows の上に残れるようにするため。
+    /// Linux, Wayland session: an X11 window from the next start, so the mini player can
+    /// stay above other windows.
     mini_x11: bool,
-    /// Settings › Advanced: 次回起動から wgpu (Vulkan) で描画する (renderer.rs)。
+    /// Settings › Advanced: draw with wgpu (Vulkan) from the next start (renderer.rs).
     pub(super) wgpu_renderer: bool,
-    /// Settings › Advanced: Windows 上の RivaTuner Statistics Server overlay を opt out する (rtss.rs)。
+    /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
     pub(super) disable_rtss: bool,
-    /// Settings › App icon (`appicon::ALL` id)。
+    /// Settings › App icon (`appicon::ALL` id).
     app_icon: &'static str,
-    /// tray icon。"Close to tray" が on の間保持される。
+    /// The tray icon, while "Close to tray" is on.
     tray: Option<crate::tray::Tray>,
-    /// 最後に設定された window の title (`sync_title`)。
+    /// The window's title as last set (`sync_title`).
     window_title: String,
-    /// Settings › Window: window が background にある間、新しい曲ごとに notification を出す。
+    /// Settings › Window: a notification for each new song while the window is in the background.
     song_notifications: bool,
-    /// 初めて必要になったときに作成される。
+    /// Made when first needed.
     notifier: Option<crate::notify::Notifier>,
-    /// notification のために最後に確認した playback generation とその曲。
+    /// The playback generation last looked at for a notification, and its song.
     notified: Option<(u64, String)>,
-    /// tray icon を作成できなかった (例: GTK がない): 再試行せず、× で終了する。
+    /// The tray icon couldn't be made (e.g. no GTK): don't try again, × quits.
     tray_failed: bool,
-    /// この system で tray が動作しない理由 (`tray::Unsupported`)。setting の下に表示される。
-    /// その setting 自体は off になった。
+    /// Why the tray can't work on this system (`tray::Unsupported`), shown under the
+    /// setting, which turned itself off.
     tray_error: Option<String>,
-    /// × により window が tray icon の背後に隠された。
+    /// × has hidden the window behind the tray icon.
     in_tray: bool,
-    /// Wayland: minimized window が focus を失ったため、focus は復帰を意味する。
+    /// Wayland: the minimized window has lost focus, so focus means it's back.
     tray_left_focus: bool,
-    /// 実際に閉じる (tray からの Quit、update のための restart): 隠さない。
+    /// Closing for real (Quit from the tray, restart to update): don't hide.
     exiting: bool,
-    /// Minimized または tray 内に隠れている: window の geometry は保存する価値がない。
+    /// Minimized, or hidden in the tray: the window's geometry isn't worth saving.
     window_hidden: bool,
-    /// 前回 visible だったときの eframe の保存済み window geometry ("window")。
+    /// eframe's saved window geometry ("window") from the last time it was visible.
     good_window: Option<String>,
-    /// sidebar が狭い icon rail になっている。
+    /// The sidebar is a narrow icon rail.
     sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     share_pending: Option<String>,
     smoke: Option<String>,
-    /// 保存される egui の memory の唯一の部分 (参照: `save`)。
+    /// The one part of egui's memory that's saved (see `save`).
     zoom: f32,
 }
 
-/// 提供される最長 crossfade。秒単位。
+/// Longest crossfade offered, in seconds.
 pub(super) const CROSSFADE_MAX: u32 = 12;
 
-/// 保存形式の equalizer の bands: comma で区切られた10個の dB values。
+/// The equalizer's bands as saved: ten comma-separated dB values.
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     let mut out = [0.0; 10];
     let mut parts = s.split(',');
@@ -1011,14 +1011,14 @@ impl App {
         language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
-        // Dev hook: YTM_FONT=<font name> は保存せずに font を試す。
+        // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
-        // Updates は classic icon で shortcuts を再 install する。
+        // Updates reinstall the shortcuts with the classic icon.
         if app_icon != crate::appicon::CLASSIC {
             crate::appicon::sync_shortcuts(app_icon, backend.data_dir());
         }
@@ -1032,7 +1032,7 @@ impl App {
         );
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
-        // あらゆる request の前: 起動時に開始された曲 (dev hooks) はこの setting を参照しなければならない。
+        // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
@@ -1048,7 +1048,7 @@ impl App {
         backend.request(Req::Home(None));
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
-        // Library で開く場合は、page への訪問時と同様に、下でそれを要求する。
+        // Opening on the Library asks for it below, as visiting the page does.
         let start_asks_library = matches!(start, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts));
         if logged_in {
             if !start_asks_library {
@@ -1211,8 +1211,8 @@ impl App {
             updater: None,
             storage: Default::default(),
             auto_update: get("auto_update").is_none_or(|v| v == "1"),
-            // nightly build は指示されるまで nightlies に留まる。Flatpak では、
-            // Flatpak が version を選ぶため、この build のものになる。
+            // A nightly build stays on nightlies until told otherwise. In a Flatpak,
+            // Flatpak picks the version, so it's whichever this build is.
             update_nightly: get("update_channel")
                 .filter(|_| !crate::update::flatpak())
                 .map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
@@ -1244,8 +1244,8 @@ impl App {
             update_announced: false,
             update_seen: get("update_seen"),
             notes_dialog: None,
-            // 前回より新しい version の最初の起動: 変更内容を表示する。
-            // YTM_WHATS_NEW=1 は version に関係なくこの version の card を表示する。
+            // First launch of a newer version than last time: show what changed.
+            // YTM_WHATS_NEW=1 shows the card for this version regardless.
             whats_new: {
                 let current = crate::update::current_version();
                 let last = get("last_version");
@@ -1273,11 +1273,11 @@ impl App {
             art_changed: -10.0,
             art_brightness: 0.0,
             accent: theme::RED,
-            // Dev hook: YTM_THEME=<preset id> は保存せずに theme を試す。
-            // 旧 "Classic theme" switch は現在 Classic theme である。
+            // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
+            // The old "Classic theme" switch is the Classic theme now.
             theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
             chrome_applied: None,
-            // Dev hook: YTM_APPEARANCE=light|dark|system は保存せずに mode を試す。
+            // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
             accent_source: AccentSource::from_key(&get("custom_accent").unwrap_or_default()),
             accent_controls: get("accent_controls").is_some_and(|v| v == "1"),
@@ -1348,7 +1348,7 @@ impl App {
             settings_query: String::new(),
             settings_page: false,
             palette: Default::default(),
-            // Dev hook: full screen layout。window は現在の位置に残す。
+            // Dev hook: the full screen layout, leaving the window where it is.
             fullscreen: dev_var("YTM_FAKE_FULLSCREEN").is_some(),
             video_full: false,
             mini: mini::Mini::load(get),
@@ -1361,7 +1361,7 @@ impl App {
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
             lyric_prefs: {
-                // Downloaded files の lyrics は同じ source order と picks に従う。
+                // Downloaded files' lyrics follow the same source order and picks.
                 let p = lyric_prefs::Prefs::load(&get);
                 p.share();
                 p
@@ -1394,22 +1394,22 @@ impl App {
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
         app.load_kept_downloaded();
-        // Settings › Open on: 訪問ではなくその場で (戻る先がない)、page transition なしで。
-        // page transition も行わない。
+        // Settings › Open on: in place, not a visit (nothing to go back to), and without
+        // the page transition.
         if start != Page::Home {
             app.page = start;
             app.page_loaded();
             app.page_changed = 0.0;
         }
-        // Dev hooks: YTM_SMOKE="query" は検索して最初の曲を再生する ("id:<videoId>[,<videoId>…]"
-        // はその video を再生する。YTM_VIDEO がある場合は video として表示)。YTM_SEARCH
-        // は検索のみ。YTM_PAGE は page を開く。YTM_NOWPLAYING は overlay を開く。
+        // Dev hooks: YTM_SMOKE="query" searches and plays the first song ("id:<videoId>[,<videoId>…]"
+        // plays that video; with YTM_VIDEO, shown as a video); YTM_SEARCH
+        // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
         if let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
             app.restore_session(&s);
         }
         let smoke = std::env::var("YTM_SMOKE").ok().filter(|q| !q.is_empty());
         if let Some(ids) = smoke.as_deref().and_then(|q| q.strip_prefix("id:")) {
-            // "id:a,b,c" は複数を queue に入れる。
+            // "id:a,b,c" queues several.
             let track = |id: &str| Track { id: id.to_owned(), title: id.to_owned(), music_video: dev_var("YTM_VIDEO").is_some(), ..Default::default() };
             app.play_list(ids.split(',').map(track).collect(), 0);
         } else if let Some(q) = smoke {
@@ -1438,11 +1438,11 @@ impl App {
             Ok(p) if p.starts_with("search:") => app.go(Page::Search(p[7..].to_owned())),
             _ => {}
         }
-        // YTM_UPLOAD=<file>[|<file>…] は、それらの files をまとめて選ばれたものとして upload する。
+        // YTM_UPLOAD=<file>[|<file>…] uploads those files as if they had been picked together.
         if let Some(f) = std::env::var("YTM_UPLOAD").ok().filter(|f| !f.is_empty()) {
             *app.picked_uploads.lock().unwrap() = Some(f.split('|').map(Into::into).collect());
         }
-        // Dev hook: YTM_PROXY_INPUT=<address> は Settings › Network を Custom で開き、それを入力する。
+        // Dev hook: YTM_PROXY_INPUT=<address> opens Settings › Network on Custom with it typed in.
         if let Some(v) = dev_var("YTM_PROXY_INPUT") {
             app.settings_tab = pages::SettingsTab::Advanced;
             app.settings_page = true;
@@ -1452,7 +1452,7 @@ impl App {
         if std::env::var("YTM_NOWPLAYING").is_ok() {
             app.np_open = true;
         }
-        // Dev hook: YTM_NP_TAB=comments|upnext|art はその panel を開く。
+        // Dev hook: YTM_NP_TAB=comments|upnext|art opens that panel.
         match std::env::var("YTM_NP_TAB").as_deref() {
             Ok("comments") => app.np_tab = NpTab::Comments,
             Ok("upnext") => app.np_tab = NpTab::UpNext,
@@ -1460,8 +1460,8 @@ impl App {
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
-        // 前回起動時の name、picture、playlists。すぐに表示するため。account
-        // menu と library が届くとそれらに置き換わる。
+        // Last launch's name, picture and playlists, so they show at once; the account
+        // menu and the library replace them when they arrive.
         if app.logged_in
             && let Some(c) = get("account_cache").and_then(|j| serde_json::from_str::<AccountCache>(&j).ok())
         {
@@ -1469,7 +1469,7 @@ impl App {
             app.account_avatar = c.avatar;
             app.sidebar_cache = Some(c.playlists).filter(|p| !p.is_empty());
         }
-        // 前回起動時の Home。すぐに表示するため。上記の request がそれに置き換わる。
+        // Last launch's Home, so it shows at once; the request above replaces it.
         if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
             .ok()
             .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
@@ -1477,7 +1477,7 @@ impl App {
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
         }
-        // Dev hook: YTM_QUEUE は queue drawer を開く。
+        // Dev hook: YTM_QUEUE opens the queue drawer.
         if std::env::var_os("YTM_QUEUE").is_some() {
             app.queue_open = true;
         }
@@ -1491,7 +1491,7 @@ impl App {
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
         app.audio.set_stereo(app.stereo);
-        // entry はそれを書いた copy から始まる: 移動した場合に備え、この copy を指すようにする。
+        // The entry starts the copy that wrote it: point it at this one, in case it moved.
         if app.autostart != crate::autostart::Start::Off
             && crate::autostart::supported()
             && let Err(e) = crate::autostart::set(true)
@@ -1499,18 +1499,18 @@ impl App {
             log::warn!("open when signing in: {e:#}");
             app.autostart_error = Some(crate::tr!("settings-autostart-failed", error = format!("{e:#}")));
         }
-        // 保存された repeat は最初の frame ではなく今送信される: name が表示され次第 widget が要求できる。
-        // name が表示され次第要求できるため。
+        // The saved repeat goes out now, not on the first frame: a widget can ask as soon
+        // as the name appears.
         if let Some(m) = &mut app.media {
             m.sync_modes(app.queue.shuffled(), app.queue.repeat);
         }
         app
     }
 
-    // ---------------------------------------------------------------- ナビゲーション
+    // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
-        // episode の show は曲の artist の位置に立つ。それが playlist であるものとして開く。
+        // An episode's show stands where a song's artist does; it opens as the playlist it is.
         let page = match page {
             Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
             p => p,
@@ -1528,7 +1528,7 @@ impl App {
             self.search_all = None;
         }
         if page == self.page {
-            // 現在いる page を click すると refresh される。
+            // Clicking the page you're on refreshes it.
             self.refresh();
             return;
         }
@@ -1537,16 +1537,16 @@ impl App {
         self.back.push(prev);
         self.forward.clear();
         self.page_loaded();
-        // bottom tab bar 自身の2つの sections の間 (それを表示する window だけでなくあらゆる window で。
-        // 別の方法でそこへ移動した場合 — sidebar link、shortcut — も
-        // 同じに読めるため): どちら側から slide in するかは tabs 自身の左から
-        // 右への順序に従い、drill-down が使う back-stack の forward/back の感覚には従わない。
+        // Between two of the bottom tab bar's own sections (on any window, not only one
+        // that shows it, so going there some other way — a sidebar link, a shortcut —
+        // reads the same): which side it slides in from follows the tabs' own left-to-
+        // right order, not the back-stack's forward/back sense a drill-down uses.
         if let (Some(from), Some(to)) = (from, shell::bottom_tab_index(&self.page)) {
             self.page_back = to < from;
         }
     }
 
-    /// full screen では、Esc と同様に back で抜ける。
+    /// In full screen, back leaves it, as Esc does.
     fn nav_back(&mut self, ctx: &egui::Context) {
         if self.np_open && self.np_tab != NpTab::Art && (shell::phone_layout(ctx)) {
             // スマートフォンのドロワー (歌詞 / 次の曲 / コメント) が開いている間は、
@@ -1604,9 +1604,9 @@ impl App {
         }
     }
 
-    /// 現在の page の data をその場で reload する: page transition はなく、新しい data が届くまで page は
-    /// そのまま。訪問とは異なり、ここ数分保持された list と既に表示された search も reload する。
-    /// search も同様。
+    /// Reload the current page's data in place: no page transition, the page stays as
+    /// it is until the new data arrives. Unlike a visit, it also reloads a list kept from
+    /// the last few minutes and the search already shown.
     fn refresh(&mut self) {
         let liked_out = matches!(self.page, Page::Library(LibTab::Songs | LibTab::Saved)) && !self.logged_in;
         if let Some(id) = self.page_list().filter(|_| !liked_out).map(str::to_owned)
@@ -1614,7 +1614,7 @@ impl App {
         {
             self.start_load(s);
         }
-        // 表示中の search tab。まだ届いていないものは page の load によって要求される。
+        // The search tab shown; one not in yet is asked for by the page's load.
         if let Page::Search(q) = &self.page {
             match self.scope_for(q) {
                 Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(Req::Search(q.clone())),
@@ -1628,7 +1628,7 @@ impl App {
         self.page_changed = changed;
     }
 
-    /// search box は、現在いる search page の query を保持し、それ以外では空である。
+    /// The search box holds the query of the search page you're on, and is empty elsewhere.
     fn reset_search(&mut self) {
         self.search_text = match &self.page {
             Page::Search(q) => q.clone(),
@@ -1649,22 +1649,22 @@ impl App {
         }
     }
 
-    /// page transition を開始し、page の data を (再) 読み込む。すべての page は訪問のたびに refresh される
-    /// (app の外部で変化するため: likes、他の devices、新しい releases)。
-    /// その間 cache された copy を表示する。
+    /// Start the page transition and (re)load the page's data. Every page refreshes on
+    /// each visit (things change outside the app: likes, other devices, new releases),
+    /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
-        self.page_changed = -1.0; // 次の pass で frame time が刻まれる
+        self.page_changed = -1.0; // stamped with the frame time on the next pass
         self.page_back = false;
-        // その marker は去った page の上にあった。
+        // Its marker was over the page that went.
         self.autoscroll.cancel();
-        // 新たに要求された page は、すぐに再び戻ってきたかを確認する。
+        // A page asked for afresh checks whether it's back soon again.
         self.online_check = None;
         self.online_wait = ONLINE_WAIT_FIRST;
         self.reset_search();
-        // link からまだ検索中の page は、最新の移動先ではなくなった。
+        // A page still looked up from a link isn't the newest place to go any more.
         self.link_pending.take_if(|l| matches!(l, Link::Resolve(_)));
         self.settings_query.clear();
-        // transfer match の選択は検索中のみ持続する。他の page で終了する。
+        // Choosing a transfer match lasts while searching; any other page ends it.
         if !matches!(self.page, Page::Search(_)) {
             self.xfer.picking = None;
         }
@@ -1699,7 +1699,7 @@ impl App {
                 }
                 None
             }
-            // この computer 上: request はなく、files は訪問のたびに再読される。
+            // On this computer: no request, and the files are read again on each visit.
             Page::Library(LibTab::Downloads) => {
                 self.read_downloads();
                 self.all_downloaded.clear();
@@ -1708,7 +1708,7 @@ impl App {
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
-        // spinner は、まだ表示するものがない page のためのみ。
+        // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
             Page::Explore => self.explore.is_some(),
@@ -1732,7 +1732,7 @@ impl App {
             Some(r) => self.backend.request(r),
             None => {}
         }
-        // search の Library または Uploads tab: 選ばれたときにのみ要求される。
+        // The Library or Uploads tab of a search: only asked for once it's picked.
         if let Page::Search(q) = &self.page {
             let q = q.clone();
             self.scoped.retain(|r| r.query == q);
@@ -1744,10 +1744,10 @@ impl App {
         }
     }
 
-    /// 表示中の search page で開いている Show all。
+    /// The Show all open on the search page shown.
     fn search_all_shown(&self) -> Option<crate::backend::SearchSection> {
         match (&self.page, &self.search_all) {
-            // それが開かれた tab がなくなった (signed out) 場合、またはその videos が隠された場合は対象外。
+            // Not once the tab it was opened on is gone (signed out), or its videos are hidden.
             (Page::Search(q), Some((on, scope, section)))
                 if on == q && *scope == self.scope_for(q) && !(*section == crate::backend::SearchSection::Videos && self.hide_search_videos) =>
             {
@@ -1757,11 +1757,11 @@ impl App {
         }
     }
 
-    /// 表示中の search page で Show all を開く、または閉じる。自身の page が届くのに合わせて。
+    /// Open a Show all on the search page shown, or close it, as a page of its own arrives.
     fn show_search_all(&mut self, section: Option<crate::backend::SearchSection>) {
         self.search_all = match (&self.page, section) {
             (Page::Search(q), Some(section)) => {
-                // page へ移動するのと同様: その先にあったものはもう先ではない。
+                // Like going to a page: what was ahead of it isn't any more.
                 self.forward.clear();
                 Some((q.clone(), self.scope_for(q), section))
             }
@@ -1770,7 +1770,7 @@ impl App {
         self.page_changed = -1.0;
     }
 
-    /// search `q` に対して表示される search tab: sign in 中にそれで選ばれたもの。
+    /// The search tab shown for the search `q`: the one picked on it, while signed in.
     fn scope_for(&self, q: &str) -> Scope {
         match &self.search_scope {
             (on, scope) if on == q && self.logged_in => *scope,
@@ -1778,7 +1778,7 @@ impl App {
         }
     }
 
-    /// page が表示する album または playlist (Library の liked songs は Liked Music)。
+    /// The album or playlist the page shows (the Library's liked songs are Liked Music).
     fn page_list(&self) -> Option<&str> {
         match &self.page {
             Page::Album(id) | Page::Playlist(id) => Some(id),
@@ -1788,22 +1788,22 @@ impl App {
         }
     }
 
-    /// "From file" accent colour の読み込み元。
+    /// Where the "From file" accent colour is read from.
     fn accent_file(&self) -> std::path::PathBuf {
         self.backend.data_dir().join("accent.txt")
     }
 
-    /// "From file" が残りの colours を読み込む元 (accent がそこにある場合はそれも)。
+    /// Where "From file" reads the rest of the colours from (and the accent, if it's there).
     fn theme_file(&self) -> std::path::PathBuf {
         self.backend.data_dir().join("theme.conf")
     }
 
-    /// theme file の colours。"From file" が選ばれている間保持される。
+    /// The theme file's colours, while "From file" is picked.
     fn file_theme(&self) -> theme::FileTheme {
         if self.accent_source == AccentSource::File { theme::file_theme(&self.theme_file()) } else { theme::FileTheme::default() }
     }
 
-    /// `accent_color` が light pages 用に深める前の accent。
+    /// The accent before `accent_color` deepens it for light pages.
     fn base_accent(&self) -> Color32 {
         match self.accent_source {
             AccentSource::Custom(c) => c,
@@ -1815,20 +1815,20 @@ impl App {
 
     fn accent_color(&self) -> Color32 {
         let c = self.base_accent();
-        // 淡い cover colour は light pages ではほとんど見えない: 深める。
+        // A pale cover colour would barely show on light pages: deepen it.
         if theme::light() { theme::deepen(c, theme::bg(), 3.0) } else { c }
     }
 
-    /// pages が light で描画されるかどうか: Settings › Appearance › Mode。あらゆる theme で。
+    /// Whether pages draw light: Settings › Appearance › Mode, in any theme.
     fn light_pages(&self, ctx: &egui::Context) -> bool {
-        // theme file の background がどちらかを示す。
+        // A theme file's background says which it is.
         if let Some(light) = theme::file_light() {
             return light;
         }
         self.appearance.is_light(ctx)
     }
 
-    /// active theme。frame ごとに1回 sync される (`sync_look`) ため、これは検索ではなく単純な index である。
+    /// The active theme. Synced once per frame (`sync_look`), so this is a plain index, not a search.
     fn look(&self) -> &'static crate::preset::Preset {
         crate::preset::active()
     }
@@ -1839,8 +1839,8 @@ impl App {
         }
     }
 
-    /// bottom player area の Height (floating bar は周囲に margin を残す)。
-    /// video が背景を占めた後に cover へ戻る。
+    /// Height of the bottom player area (a floating bar leaves a margin around it).
+    /// Back to the cover after a video had the background.
     fn restore_art(&mut self) {
         if self.look().background.video_backdrop
             && let Some(art) = self.cover_colours().cloned()
@@ -1851,8 +1851,8 @@ impl App {
         }
     }
 
-    /// 画面上の cover の colours: 表示中は animated cover のもの、それ以外は
-    /// still cover のもの (再生中の曲のものである場合)。
+    /// The colours of the cover on screen: the animated cover's while it's up, else the
+    /// still cover's (when it's the song playing's).
     fn cover_colours(&self) -> Option<&crate::art::Art> {
         let id = self.current_id()?;
         self.cover_clip
@@ -1864,7 +1864,7 @@ impl App {
             .or_else(|| self.track_art.as_ref().filter(|_| self.art_key.as_deref() == Some(id)))
     }
 
-    /// [`Self::cover_colours`] への accent と background。そこへ crossfading する。
+    /// The accent and background to [`Self::cover_colours`], crossfading there.
     fn show_cover_colours(&mut self, now: f64) {
         let Some(art) = self.cover_colours().cloned() else { return };
         self.accent = art.accent;
@@ -1875,24 +1875,24 @@ impl App {
         self.art_changed = now;
     }
 
-    /// animated cover が停止する (Now playing が閉じる、window が隠れる): colours は
-    /// それがその曲のものだった場合は still cover のものへ戻る。
+    /// The animated cover stops (Now playing closed, the window hidden): the colours go
+    /// back to the still cover's if they were its.
     fn drop_cover_clip(&mut self, now: f64) {
         if self.cover_clip.take().is_some_and(|c| c.showing() && self.clip_art.as_ref().is_some_and(|(id, _)| *id == c.id)) {
             self.show_cover_colours(now);
         }
     }
 
-    /// 狭い window の sidebar は代わりに bottom tab bar になる (`shell::bottom_tab_bar`):
-    /// その playlists と settings row の余地がないため、少数の top-level
-    /// destinations のみを保持し、thumb で届く範囲に置く。sidebar と同様に隠される: full
-    /// screen、または Now Playing が完全に上がった場合 (`covered`、bar を含むすべての上に)。
+    /// A narrow window's sidebar is a bottom tab bar instead (`shell::bottom_tab_bar`):
+    /// no room for its playlists and settings row, so it keeps the handful of top-level
+    /// destinations, in reach with a thumb. Hidden the same as the sidebar would be: full
+    /// screen, or Now Playing fully up (`covered`, over everything including the bar).
     fn shows_nav_tabs(&self, ctx: &egui::Context) -> bool {
         shell::sidebar_narrow(ctx) && !self.fullscreen
     }
 
-    /// tab bar 自身の height。home-indicator の余白を含む (その場合は window の真の
-    /// bottom edge にあるものであり、player bar ではない)。tab bar がない場合は 0。
+    /// The tab bar's own height, home-indicator room included (it's then the one at the
+    /// window's true bottom edge, not the player bar). 0 where there is no tab bar.
     /// 余白は2つ分ある: safe area 分そのもの (panel 側では egui が差し引いて
     /// いない分だけが `extra` として現れるため、予約としては全量を見込む) と、
     /// 下端に確保する追加の余白 (safe area と同量。player bar と tab bar の
@@ -1901,19 +1901,19 @@ impl App {
         if self.shows_nav_tabs(ctx) { shell::NAV_TABS_H + safe_area::insets(ctx).bottom * 2.0 } else { 0.0 }
     }
 
-    /// screen の safe area のための `ctx`: player bar は window の bottom edge まで届き、
-    /// home indicator を含み、`player_bar` は controls をそれから離して保つ — ただし
-    /// tab bar も表示されている場合は、そちらが代わりに真の edge にある。
+    /// `ctx` for the screen's safe area: the player bar reaches the window's bottom edge,
+    /// home indicator included, and `player_bar` keeps its controls clear of it — unless
+    /// the tab bar is also up, in which case that's the one at the true edge instead.
     fn player_bar_height(&self, ctx: &egui::Context) -> f32 {
         let c = &self.look().chrome;
         let base = if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height };
-        // 余分な余白は controls の下で空白である: `player_bar` は controls をそれから離して保つ。
+        // The extra room is blank, under the controls: `player_bar` keeps them clear of it.
         base + if self.shows_nav_tabs(ctx) { 0.0 } else { safe_area::insets(ctx).bottom }
     }
 
-    /// player bar と、狭い window ではその下の tab bar を合わせたもの: 他のすべての
-    /// caller (Now Playing、Settings、floating queue、toasts...) は両方を
-    /// この1回の call でまとめて避け、各々が tab bar を加えることはしない。
+    /// The player bar and, on a narrow window, the tab bar under it combined: every
+    /// other caller (Now Playing, Settings, the floating queue, toasts...) clears both
+    /// through this one call, unchanged, rather than each adding the tab bar itself.
     fn bar_height(&self, ctx: &egui::Context) -> f32 {
         self.player_bar_height(ctx) + self.nav_tabs_height(ctx)
     }
@@ -1929,14 +1929,14 @@ impl App {
         self.toast = Some((msg, -1.0));
     }
 
-    /// toast が fade するまで表示される時間: Undo がある場合はそれに届くのに十分な長さ。
+    /// How long the toast stays before it fades: long enough to reach its Undo, if it has one.
     fn toast_hold(&self) -> f32 {
         let secs = self.look().app.toast_look.secs.max(1.5);
         if self.undo.is_some() { secs.max(7.0) } else { secs }
     }
 
-    /// Settings › Storage の Clear cache。確認後。download 中または install 待ちの update は
-    /// その files を保持する。
+    /// Settings › Storage's Clear cache, once asked. An update that's downloading or
+    /// waiting to install keeps its files.
     fn clear_cache(&mut self, ctx: &egui::Context) {
         use crate::update::State;
         let keep_updates = self.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
@@ -2142,12 +2142,12 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// window material がある場合、pages の下にはそれらが描くもの以外何もない。
+    /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
-        // Opaque: pill のために作られた see-through window はここで desktop を見せてはならない。
+        // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
         let [r, g, b, _] = Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
         [r, g, b, 1.0]
     }
@@ -2167,21 +2167,21 @@ impl eframe::App for App {
                 &mut self.drawer_drag,
             );
         }
-        // この frame で何かが timing される前: toasts と recognize window はここで期限切れになる。
+        // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
         let refocused = window_refocused(&mut self.was_focused, focused);
         if refocused && self.ratings.refresh_if_stale(now) {
-            // Liked Music も Refresh する。その entries が個別の rating reads の代わりになる。
+            // Refresh Liked Music too. Its entries stand in for individual rating reads.
             self.request_liked(false);
         }
         self.sync_look();
         self.pump(ctx, now);
         self.sync_sleep();
         self.sync_staged();
-        // しばらくして再び読み込まれる sorted playlist。その新しい順序のため。
+        // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
         }
@@ -2193,25 +2193,25 @@ impl eframe::App for App {
         hotkeys::poll(self, ctx, frame);
         #[cfg(debug_assertions)]
         dev::debug_inspection_toggle(ctx);
-        // System media controls と taskbar buttons は、player の変化に追従する。
+        // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         if let Some(m) = &mut self.media {
-            // OS からの Play と pause は、`toggle` が行うことをする間は frame を skip する。
+            // Play and pause from the OS skip the frame while they'd do what `toggle` does.
             m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
-            // 読み込まずに表示された曲については対象外。前のものがまだ停止中の可能性があるため。
+            // Not for a song shown without loading, while the last one may still be stopping.
             if self.resume_at.is_none() {
                 m.sync_length(self.audio.status.stream_duration(self.generation));
             }
-            // まだ読み込まれていない曲はその開始位置にある。player はまだ停止中の可能性がある。
+            // A song not loaded yet is at its start point; the player may still be stopping.
             m.sync(playing, self.buffering, self.resume_at.unwrap_or_else(|| self.audio.status.position()));
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }
             m.sync_modes(self.queue.shuffled(), self.queue.repeat);
         }
-        // 再生中は sleep せず、表示中の video では screen を on に保つ: この曲のもの
-        // (picture in picture は後の曲のために最後のものの player を保持する)、または
-        // Settings › Playback › Keep the screen on while music plays を持つあらゆる曲のため。
+        // No sleep while playing, and the screen stays on for a video on show: this song's
+        // (picture in picture keeps the last one's player for a song after it), or for
+        // any song with Settings › Playback › Keep the screen on while music plays.
         let video = self.shown_video().is_some_and(|t| {
             self.video.as_ref().is_some_and(|(id, p)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
@@ -2219,7 +2219,7 @@ impl eframe::App for App {
             a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
         }
         self.request_lyric_extras();
-        // Upload: picker からの files、または window 上に dropped されたもの。
+        // Upload: files from the picker, or dropped onto the window.
         let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
         files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
         if !files.is_empty() {
@@ -2228,7 +2228,7 @@ impl eframe::App for App {
         self.apply_lyricslide_pick();
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
-        // sign-in 時の起動が自身を隠す前に、再び開かれた、または link が来た場合: 表示されたままになる。
+        // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
         if crate::deeplink::take_show() {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
@@ -2254,11 +2254,11 @@ impl eframe::App for App {
         jam::dev_script(self, ctx, now);
         self.dev_skip(ctx, now);
         self.stamp_page_change(now);
-        // Dev hook: YTM_FAKE_FULLSCREEN=<secs> はその時点から window に触れずに full screen として layout する。
+        // Dev hook: YTM_FAKE_FULLSCREEN=<secs> lays out as full screen from then on, without touching the window.
         if let Some(t) = dev_var("YTM_FAKE_FULLSCREEN").and_then(|v| v.parse::<f64>().ok()) {
             self.fullscreen = now >= t;
         }
-        // Dev hook: YTM_NP_TOGGLE_AT=<secs>[,<secs>…] はそれらの時刻に Lyrics chip を click する。
+        // Dev hook: YTM_NP_TOGGLE_AT=<secs>[,<secs>…] clicks the Lyrics chip at those times.
         if let Some(v) = dev_var("YTM_NP_TOGGLE_AT") {
             let times: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
             let id = egui::Id::unique("dev-np-toggles");
@@ -2273,8 +2273,8 @@ impl eframe::App for App {
             }
         }
         fit_window_to_monitor(ctx);
-        // Dev hook: YTM_MINI=<secs>[,<secs>…] はそれらの時刻に mini player と
-        // full window を切り替える (YTM_MINI=1: 1秒後に mini player)。
+        // Dev hook: YTM_MINI=<secs>[,<secs>…] switches between the mini player and the
+        // full window at those times (YTM_MINI=1: the mini player after a second).
         if let Some(v) = dev_var("YTM_MINI") {
             let times: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
             let id = egui::Id::unique("dev-mini");
@@ -2295,11 +2295,11 @@ impl eframe::App for App {
         self.tray_window(ctx, frame);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
-        // 現在 video の frames を受け取るものはない。その decoder は断続的に動作し続ける。
+        // Nothing takes a video's frames now, while its decoder would go on working in bursts.
         if self.window_hidden || self.mini.busy() {
             self.drop_cover_clip(now);
         }
-        // Picture in picture は video とともに継続する。そこへの移動と戻りも含む。
+        // Picture in picture goes on with the video, on the way there and back included.
         if (self.window_hidden || (self.mini.busy() && !mini::video_active())) && self.video.take().is_some() {
             self.video_frame = None;
             self.glow = None;
@@ -2314,7 +2314,7 @@ impl eframe::App for App {
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),
-            // Autoplay がそれから進んだことを伝える: その play button が再び開始する。
+            // Autoplay moved on from it, say: its play button starts it again.
             source: self.queue_source.clone().filter(|_| !self.queue.plays_elsewhere()),
             playing: self.playing() || self.buffering,
         };
@@ -2325,7 +2325,7 @@ impl eframe::App for App {
             if *t < 0.0 {
                 *t = now;
             } else if toast_hovered && now - *t > 0.25 {
-                // toast は、その Undo が pointer の下にある間利用可能に留まる。
+                // The toast stays available while its Undo is under the pointer.
                 *t = now - 0.25;
             } else if now - *t > hold {
                 self.toast = None;
@@ -2338,25 +2338,25 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
         } else if self.undo.is_some() {
-            // 他に何も描画されない場合でも、window が隠れている間にその時間は経過する。
+            // Its time runs out even with the window hidden, when nothing else draws.
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         recognize::tick(self, ctx);
-        // Frame pacing: idle の cost はゼロ。背景はゆっくり drift するため、pages では約15 fps で
-        // 滑らかに読める。now-playing view と再生中
-        // row の bars を表示する page は 30 fps で動作し、synced lyrics は animate 中に 60 を要求する
-        // (karaoke sweep は滑らかでなければならない)。または "Lyrics at the
-        // screen's refresh rate" が on の場合は screen の rate。各 egui frame は UI を再 layout するため、frame rate が主な CPU cost である。
+        // Frame pacing: idle costs nothing. The background drifts slowly, so ~15 fps
+        // reads as smooth on pages; the now-playing view and a page showing the playing
+        // row's bars run at 30 fps, and the synced lyrics ask for 60 while they animate
+        // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
+        // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
         if self.window_hidden {
-            // tray 内または minimized: 描画するものはなく、player の bookkeeping のみ。
+            // In the tray or minimized: nothing to draw, only the player bookkeeping.
             if playing || self.buffering {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
         } else if self.np_open && playing && !self.mini.busy() {
             pace::repaint_after(ctx, Duration::from_millis(33));
         } else if playing && widgets::equalizer_shown(ctx) {
-            // 再生中 row の bars は滑らかに読めるため、安定した full rate が必要。
+            // The playing row's bars need a steady, full rate to read as smooth.
             pace::repaint_after(ctx, Duration::from_millis(16));
         } else if playing && self.anim_bg && !self.flat_bg && shell::pages_bg_moves(self.look()) {
             pace::repaint_after(ctx, Duration::from_millis(66));
@@ -2368,9 +2368,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
-        // Full screen は now playing のもの: それを閉じるもの (L、page への link、queue が
-        // その下で空になる) は full screen も抜ける。そうしないと window が full screen のまま
-        // 中身が何もなくなる (#239)。
+        // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
+        // emptied under it) leaves full screen too, or the window would stay full screen
+        // with nothing in it (#239).
         if self.fullscreen && !(self.np_open && self.current().is_some()) && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
             self.set_fullscreen(&ctx, false);
         }
@@ -2379,10 +2379,10 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         recognize::popout(self, &ctx);
-        // tray 内、または minimized: 何も見えないため、何も描画されない。eframe は
-        // minimized window 自体は skip するが、tray に隠れたものは skip しない (Windows や
-        // X11 では判別できない)。そうしないと player が要求する frame ごとに、背景と glass を含む window 全体を描画する。
-        // player の bookkeeping はすべて `logic` 内にある。
+        // In the tray, or minimized: nothing would be seen, so nothing is drawn. eframe skips
+        // a minimized window itself, but not one hidden in the tray (it can't tell on Windows
+        // or X11), and would otherwise draw the whole window, background and glass included,
+        // for every frame the player asks for. The player's bookkeeping is all in `logic`.
         if self.window_hidden {
             return;
         }
@@ -2390,26 +2390,26 @@ impl eframe::App for App {
 
         self.sync_look();
         let look = self.look();
-        // spring の overshoot はこれには向かない: 実際になる前に "covered" と伝えてしまう。
+        // A spring's overshoot isn't for this: it would say "covered" before it is.
         let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
-        // pages は now playing がその上に slide する間 mode を保持する。Now playing は dark である。
-        // それが大部分上がると、player bar とその上に開くものも dark になる。
+        // The pages keep their mode while now playing slides over them. Now playing is dark;
+        // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
         let light = self.light_pages(&ctx) && !self.fullscreen;
         let bar_light = light && np < 0.5;
         theme::set_mode(&ctx, light);
-        // mini player、または window の size 変更中は背景のみ。
+        // The mini player, or nothing but the background while the window changes size.
         let layout = self.mini.layout(&ctx);
-        // pages が覆われた後は、player bar のみが window の material を表示する。
+        // Only the player bar shows the window's material once the pages are covered.
         crate::backdrop::follow(crate::backdrop::shows() && !self.mini.pill_showing(), light && (np < 1.0 || layout != mini::Layout::Full));
         #[cfg(target_os = "linux")]
         theme::sync_window_theme(&ctx, self.light_pages(&ctx));
-        // install された fonts が届いた: theme のものを今読み込める。最初の frame ではない。
-        // それは適用中であり texture loader を追加するため。
+        // The installed fonts arrived: the theme's can be loaded now. Not the first frame,
+        // which is applying anyway and adds a texture loader.
         if self.chrome_applied.is_some() && theme::fonts_became_ready() {
             self.chrome_applied = Some(String::new());
         }
-        // listener が選んだ lyrics look または font とともに。その font も別のものの場合がある。
+        // With the lyrics look or font picked by the listener, whose font may be another too.
         let chrome = format!("{}|{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default(), self.lyric_prefs.font.as_deref().unwrap_or_default());
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
@@ -2420,22 +2420,22 @@ impl eframe::App for App {
         }
         let accent = self.accent_color();
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
-        // download 中の各 album または playlist がどこまで進んだか。その cover の veil のため。
+        // How far each album or playlist being downloaded has got, for its cover's veil.
         let progress: Arc<Vec<(String, f32)>> = Arc::new(self.download_runs.iter().filter(|r| !r.title.is_empty()).map(|r| (r.key.clone(), r.done as f32 / r.total.max(1) as f32)).collect());
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("download-progress"), progress));
-        // download 済みに保たれる playlists。その rows と cards 上の mark のため。
+        // The playlists kept downloaded, for the mark on their rows and cards.
         let kept: Arc<Vec<String>> = Arc::new(match self.logged_in {
             true => self.kept_downloaded.iter().cloned().chain(self.download_liked.then(|| lists::LIKED_MUSIC.to_owned())).collect(),
             false => Vec::new(),
         });
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("kept-downloaded"), kept));
-        // file はここで他に何も起きていなくても変化し得る。
+        // The file can change with nothing else going on here.
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
         let app_style = &look.app;
-        // now playing が完全に上がると、player
-        // bar 以外すべてを隠すため、その下の pages と full-screen background は描画されない。
+        // Once now playing has slid all the way up it hides everything but the player
+        // bar, so the pages and the full-screen background under it aren't drawn.
         // ただしドラッグでシートが下がっている間は覆われていない: 追従量が
         // 残っている間は pages と background を通常どおり描き、背面が黒く
         // 塗られた状態にならないようにする。追従量は App フィールド
@@ -2443,13 +2443,13 @@ impl eframe::App for App {
         let covered = !self.fullscreen && np >= 1.0 && self.np_drag.follow <= 0.5;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
-        // mini player への切り替え途中、またはそこからの切り替え途中は、frame はそのまま。
+        // Mid-switch to or from the mini player, the frame stays as it is.
         titlebar::sync(&ctx, (layout != mini::Layout::Blank).then_some(layout == mini::Layout::Full));
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {
             mini::video_pip(self, ui, now);
-            // あらゆる shape: strip とは異なり、すべての edge と corner で。
+            // Any shape: by every edge and corner, unlike the strip.
             titlebar::resize_edges(&ctx);
             shell::toast(self, &ctx, now);
             self.mini.fade_in(&ctx, now, Color32::BLACK);
@@ -2468,36 +2468,36 @@ impl eframe::App for App {
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
                 titlebar::resize_sides(&ctx);
-                // "Sign in to like songs" など: 見えないまま timeout せず、ここにも表示される。
+                // "Sign in to like songs" and such: shown here too, not timed out unseen.
                 shell::toast(self, &ctx, now);
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
             }
             dev_screenshot(&ctx, now);
-            // mini player の middle clicks も同様。
+            // The mini player's middle clicks too.
             self.autoscroll.after_frame(&ctx);
             return;
         }
-        // Now playing が完全に上がると、player bar の下も含め、すべての上に描画される。
+        // Now playing all the way up paints over all of it, under the player bar too.
         if covered {
-            // 描画されないが、now playing 自身の backdrop は同じ clock で動作する。
+            // Not drawn, but now playing's own backdrop runs on the same clock.
             shell::background_clock(self, now);
         } else {
             shell::background(self, ui, screen, now);
         }
         if !self.fullscreen && !covered {
-            // window の上部から search box の row まで: その上にあるものは後に来る。
+            // The top of the window, down to the search box's row: what's on it comes after.
             titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
-        // now playing が上がっている、または上がる途中は、window 全体に対する1枚の sheet であり、
-        // player bar の下の部分も含む。広い window では bar はその後
-        // 自身の layer 上に置かれ、そのすぐ上に保持されるため、sheet は bar の背後へ slide up する。
-        // bar の上へではなく — そこでは Now Playing の上に覗くことが要点である。狭い
-        // window では、Now Playing は bar を覗かせるものではなく full-screen の占有であり、
-        // それは代わりに、本物の下に固まった2つ目の mini player として読める: そのままにされ、
-        // bar は tab bar (そのような trick はない) と同様に opaque で上に留まる — それは
-        // 単に Now Playing 自身の sheet によって描画され、画面を覆う他のすべての狭い window の chrome と同じである。
-        // chrome と同様。
+        // While now playing is up or on its way, it's one sheet over the whole window, the
+        // part under the player bar included. On a wide window the bar then goes on a
+        // layer of its own, kept just above it, so the sheet slides up behind the bar
+        // instead of over it — peeking above Now Playing is the point there. On a narrow
+        // one, where Now Playing is a full-screen take rather than a bar peeked over,
+        // that reads instead as a second, stuck mini player under the real one: left
+        // alone, the bar stays opaque and on top the same way the tab bar (no such
+        // trick) doesn't — it's simply painted over by Now Playing's own sheet, same as
+        // every other narrow-window chrome once that covers the screen.
         let over_np = (!self.fullscreen && np > 0.001 && !self.shows_nav_tabs(&ctx)).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(layout::layer(), bar);
@@ -2506,9 +2506,9 @@ impl eframe::App for App {
         if !self.fullscreen {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
-            // translucent bar (default theme 自身の `bar_alpha: 0.55`) は、広い window では page 自身の content 上の frosted
-            // look である — 狭い window の opaque な
-            // tab bar のすぐ上では、代わりに2つが重なる箇所の seam として読める。
+            // A translucent bar (the default theme's own `bar_alpha: 0.55`) is a frosted
+            // look over a page's own content on a wide window — right over the opaque
+            // tab bar on a narrow one, it instead reads as a seam where the two overlap.
             let bar_alpha = if self.shows_nav_tabs(&ctx) { 1.0 } else { app_style.bar_alpha.clamp(0.0, 1.0) };
             // バーを完全透過に指定したテーマ (bar_alpha 0) では、背面がそのまま
             // 読めて seek knob やボタンが埋もれるため、テーマの表面色の高めの
@@ -2564,7 +2564,7 @@ impl eframe::App for App {
                             p.rect_filled(egui::Rect::from_min_max(egui::pos2(tabs_r.left(), tabs_r.bottom()), egui::pos2(tabs_r.right(), screen.bottom())), 0.0, theme::panel(1.0));
                         }
                         if floating {
-                            // それが frost するために、page が下がった後にその上に描画される。
+                            // Drawn over the page once that's down, for it to frost.
                             // 角丸の浮いたバーが画面の左右端や tab bar に接しないよう、
                             // テーマの bar_margin を左右と下に適用する (広い window では
                             // Panel の frame が同じ余白を付けている)。slot の高さには
@@ -2599,7 +2599,7 @@ impl eframe::App for App {
             } else {
                 egui::Panel::bottom("player").resizable(false)
                     .exact_size(self.player_bar_height(&ctx))
-                    // now playing の上では、その fill は残りとともに bar 自身の layer 上に置かれる。
+                    // Over now playing its fill goes on the bar's own layer, with the rest of it.
                     .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
                     .show_separator_line(false)
                     .show(ui, |ui| {
@@ -2607,7 +2607,7 @@ impl eframe::App for App {
                             ui.style_mut().visuals = ctx.global_style().visuals.clone();
                         }
                         if floating {
-                            // それが frost するために、page が下がった後にその上に描画される。
+                            // Drawn over the page once that's down, for it to frost.
                             floating_slot = Some(ui.max_rect());
                             return;
                         }
@@ -2631,22 +2631,22 @@ impl eframe::App for App {
         }
         if !self.fullscreen && !covered {
             use crate::preset::SidebarStyle;
-            // 狭い window では固定 sidebar column は一切ない: navigation は
-            // 代わりに bottom tab bar (`shows_nav_tabs`) であり、左端付近の finger は
-            // drawer を開く代わりに page を戻る。
+            // On a narrow window there's no fixed sidebar column at all: navigation is
+            // the bottom tab bar (`shows_nav_tabs`) instead, and a finger near the left
+            // edge goes back a page rather than opening a drawer.
             let narrow = shell::sidebar_narrow(&ctx);
             if narrow {
                 edge_swipe::back(self, &ctx, screen);
             }
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
-            // page の上部を clear し、scroll に応じて埋まる。
+            // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
-            // logo の row は 32 points の高さ。
-            // macOS では traffic lights の下から始まる。それらは top row を占有する。
+            // The logo's row is 32 points tall.
+            // On macOS it starts below the traffic lights, which have the top row to themselves.
             let below = titlebar::below_lights(&ctx) as i8;
             let safe = safe_area::insets(&ctx);
-            // iOS では、これが狭い window でなる drawer (下記) は自身を
-            // notch と home indicator から離して保つ。固定 column も同様。
+            // On iOS, the drawer this becomes on a narrow window (below) keeps its own
+            // clear of the notch and the home indicator; so does the fixed column.
             let safe_top_i8 = safe.top.clamp(0.0, 100.0) as i8;
             let safe_bottom_i8 = safe.bottom.clamp(0.0, 100.0) as i8;
             let side_margin = egui::Margin {
@@ -2676,8 +2676,8 @@ impl eframe::App for App {
                     })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
-            // 描画される幅のとおり: collapsed 時の rail の width。sidebar が
-            // 代わりに drawer である間は閉じられる: page がその分の余白を使う。
+            // As wide as it's drawn: the rail's width once collapsed. Shut while the
+            // sidebar is a drawer instead: the page takes the room it would have.
             let side_w = if narrow {
                 shell::sidebar_resize_settle(self, &ctx);
                 0.0
@@ -2690,7 +2690,7 @@ impl eframe::App for App {
                     .show_separator_line(false)
                     .show(ui, |ui| {
                         if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
-                            // sidebar の上部を通して見える cover の blur。fade out する。
+                            // The cover's blur showing through the top of the sidebar, fading out.
                             let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
                             let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
                             let b = &look.background;
@@ -2709,7 +2709,7 @@ impl eframe::App for App {
                         }
                         shell::sidebar(self, ui)
                     });
-                // 完全に開いた後、かつ Now Playing がその上にない場合: その edge が drag される。
+                // Once it's all the way open, and Now Playing isn't over it: its edge drags.
                 if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                     shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
                 } else {
@@ -2719,8 +2719,8 @@ impl eframe::App for App {
             };
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
-                // page を圧迫せずに与える余地がない: 代わりにその上に float し、
-                // ここでは drag して狭める edge がないため、default より広くはならない。
+                // No room to give it without crushing the page: it floats over that instead,
+                // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height(&ctx)));
                 self.queue_float = Some(r);
@@ -2728,7 +2728,7 @@ impl eframe::App for App {
                     ui.set_clip_rect(r);
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
-                    // その上部は依然として window の上部: window は heading の周りでそれによって動く。
+                    // Its top is still the window's top: the window moves by it, around the heading.
                     titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
                     let inner_rect = egui::Rect::from_min_max(egui::pos2(r.left() + 14.0, r.top() + 16.0 + safe.top), egui::pos2(r.right() - 14.0, r.bottom() - 16.0));
                     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
@@ -2736,7 +2736,7 @@ impl eframe::App for App {
                     shell::queue_drawer(self, &mut inner);
                 });
             } else if q > 0.01 {
-                // drag された幅のとおり。page の余白を横に残す。
+                // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
                 let w = shell::queue_w(self, room);
                 let panel = egui::Panel::right("queue").resizable(false)
@@ -2749,7 +2749,7 @@ impl eframe::App for App {
                     }))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
-                // 完全に外へ出た後: 左 edge が drag される。
+                // Once it's all the way out: the left edge drags.
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
@@ -2766,8 +2766,8 @@ impl eframe::App for App {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
                     let under_bar = glass && app_style.glass.bar.is_some() && floating_slot.is_some();
-                    // page はどちらの配置でも1つの場所であるため、scroll 位置 (および
-                    // それが記憶する残り) は theme がそれらを切り替えても保持される。
+                    // The page is one place in either arrangement, so where it's scrolled to (and
+                    // the rest of what it remembers) stays when a theme switches between them.
                     let page_id = egui::Id::unique("main-page");
                     if !under_top && !under_bar {
                         self.page_insets = [0.0, 0.0];
@@ -2779,7 +2779,7 @@ impl eframe::App for App {
                         ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
                         return;
                     }
-                    // まず page が glass の下を動作し、次にその上にあるもの。
+                    // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
                     let row_h = app_style.search_look.height.max(42.0) + 6.0;
                     let top = if under_top { screen.top() + safe.top } else { panel.top() + row_h };
@@ -2793,7 +2793,7 @@ impl eframe::App for App {
                     }
                     pages::page(self, &mut page_ui, now);
                     if under_top {
-                        // そこに scroll されたものの上でも window の dragging は動作する。
+                        // Dragging the window still works over what's scrolled up there.
                         titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
@@ -2835,7 +2835,7 @@ impl eframe::App for App {
             self.np_drag.reset();
             self.drawer_drag.reset();
             if self.cover_clip.is_some() || self.video.is_some() {
-                // Now playing は閉じられ、その自身の cleanup は描画されている間のみ動作する。
+                // Now playing's closed, and its own cleanup only runs while it's drawn.
                 self.drop_cover_clip(now);
                 self.video = None;
                 self.video_frame = None;
@@ -2854,11 +2854,11 @@ impl eframe::App for App {
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx, now);
 
-        // Full screen はこの frame で来た、または去った可能性があり、buttons はそれに伴う。
+        // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::window_buttons(&ctx);
         titlebar::resize_edges(&ctx);
-        // mini player から戻る。
+        // Back from the mini player.
         self.mini.fade_in(&ctx, now, shell::base_color(self));
 
         if dev_var("YTM_THEME_TOUR").is_some() {
@@ -2866,11 +2866,11 @@ impl eframe::App for App {
         } else {
             dev_screenshot(&ctx, now);
         }
-        // iOS touch-offset probe。他のすべてのものの上。
+        // The iOS touch-offset probe, over everything else it's about.
         dev::touch_probe(&ctx);
-        // autoscroll の nudge を何かが受けたかどうかと、すべての上にあるその marker。
+        // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
-        // 次の frame の root は pages の mode から始まる。
+        // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
 
@@ -2881,14 +2881,14 @@ impl eframe::App for App {
         // note_pointer より前に行い、指判定にも touch として伝わるようにする。
         dev::simulate_ios_touch(ctx, raw);
         row_drag::note_pointer(ctx, &raw.events);
-        // Dev hook: YTM_LOG_WHEEL=1 は window が送る wheel events を log する。
+        // Dev hook: YTM_LOG_WHEEL=1 logs the wheel events the window sends.
         if dev_var("YTM_LOG_WHEEL").is_some() {
             for e in raw.events.iter().filter(|e| matches!(e, egui::Event::MouseWheel { .. })) {
                 log::info!("wheel t={:.3} {e:?}", raw.time.unwrap_or(0.0));
             }
         }
-        // smooth scrolling より前: seek bar 上の wheel は scroll ではなく seek する。
-        // autoscroll が on の間は対象外。それは wheel を落とす。
+        // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
+        // Not while autoscroll is on, which drops the wheel.
         if !self.autoscroll.active() {
             self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
         }
@@ -2897,12 +2897,12 @@ impl eframe::App for App {
         if self.wheel.filter(&mut raw.events, raw.time.unwrap_or(0.0), raw.predicted_dt, viewport_h) {
             ctx.request_repaint();
         }
-        // wheel の glide の後。その moves はそのままにする。自身のものは直接 egui へ行く。
+        // After the wheel's glide, whose moves it leaves alone; its own go straight to egui.
         self.autoscroll.smooth = self.smooth_scroll;
         if self.autoscroll.filter(&mut raw.events, raw.time, raw.predicted_dt) {
             ctx.request_repaint();
         }
-        // その間に回された wheel は落とされ、それが終わった後も glide しない。
+        // A wheel turned meanwhile is dropped, and doesn't glide on once it's over.
         if self.autoscroll.active() {
             self.wheel.stop();
         }
@@ -2910,15 +2910,15 @@ impl eframe::App for App {
         frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
     }
 
-    /// egui の memory は約 200 KB の scroll offsets と text cursors で、30秒ごとに書かれ
-    /// 起動のたびに parse される。それを必要とするのは zoom のみで、`save` に保存される。
+    /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
+    /// and parsed at every launch. Nothing needs it back but the zoom, saved in `save`.
     fn persist_egui_memory(&self) -> bool {
         false
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        // eframe がそれを読み戻す場所。window の size 決定前: 保存された size は
-        // この zoom における points 単位。egui の memory の他のすべては新しく始まる。
+        // Where eframe reads it back from, before it sizes the window: the saved size is
+        // in points at this zoom. Everything else in egui's memory starts fresh.
         storage.set_string("egui", format!("(options:(zoom_factor:{:?}))", self.zoom));
         if std::env::var_os("YTM_MUTE").is_none() {
             storage.set_string("volume", self.audio.own_volume().to_string());
@@ -2975,8 +2975,8 @@ impl eframe::App for App {
         storage.set_string("language", self.language.clone().unwrap_or_default());
         storage.set_string("auto_update", b(self.auto_update));
         storage.set_string("update_channel", if self.update_nightly { "nightly" } else { "stable" }.to_owned());
-        // eframe は window の geometry を保存したばかり。Minimized または tray 内ではそれは
-        // -32000 における 0×0 であり、小さな点として再び開いてしまう: 代わりに最後の実際のものを保持する。
+        // eframe has just saved the window's geometry. Minimized or in the tray that's
+        // 0×0 at -32000, which would reopen as a speck: keep the last real one instead.
         if self.window_hidden {
             if let Some(w) = &self.good_window {
                 storage.set_string("window", w.clone());
@@ -2984,7 +2984,7 @@ impl eframe::App for App {
         } else {
             self.good_window = storage.get_string("window");
         }
-        // mini player では、full window の場所が再び開く場所である。
+        // In the mini player, the full window's place is the one to reopen at.
         self.mini.save(storage);
         if let Some(w) = self.mini.full_window() {
             storage.set_string("window", w.clone());
@@ -2998,7 +2998,7 @@ impl eframe::App for App {
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
-        // Pretend versions (dev hook) は実際の "what's new" を決めてはならない。
+        // Pretend versions (dev hook) mustn't decide the real "what's new".
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());
         }
@@ -3057,13 +3057,13 @@ impl eframe::App for App {
         storage.set_string("show_trans", b(self.show_trans));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
         storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));
-        // Background test runs は listener の sources や曲ごとの picks を変更してはならない。
+        // Background test runs mustn't change the listener's sources or per-song picks.
         if std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_SAVE_SESSION").is_some() {
             self.lyric_prefs.save(storage);
         }
         storage.set_string("np_art", b(self.np_tab == NpTab::Art));
-        // Background test runs は、要求されない限り user の実際の "last song" をそのままにし、
-        // 長い tracks が中断された場所も同様。
+        // Background test runs leave the user's real "last song" alone unless asked, and
+        // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
         if let Some(s) = self.session_json().filter(|_| !test_run) {
             storage.set_string(SESSION_KEY, s);
@@ -3074,7 +3074,7 @@ impl eframe::App for App {
         }
     }
 
-    /// iOS には `glow` がないため、`eframe::App::on_exit` はそこでは context を一切受け取らない。
+    /// iOS has no `glow`, so `eframe::App::on_exit` takes no context there at all.
     #[cfg(target_os = "ios")]
     fn on_exit(&mut self) {
         self.settle_now();
@@ -3093,10 +3093,10 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// GL context に紐付かない shutdown の部分。
+    /// The part of shutdown that isn't tied to the GL context.
     fn on_exit_common(&mut self) {
-        // download された update は app が閉じるときに install される (user が restart を要求した場合は
-        // 再起動もする)。
+        // A downloaded update installs as the app closes (and relaunches it when the
+        // user asked to restart).
         let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
         if let Some(u) = &self.updater
             && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
@@ -3111,14 +3111,14 @@ impl App {
 
 const SESSION_KEY: &str = "session";
 
-/// music videos に提供される heights。Decoding は CPU 上: 720p は容易で、1080p は
-/// 約3倍かかる。
+/// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
+/// about three times as much.
 const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 
-/// pointer の移動は event ごとに frame を起こし、monitor の rate まで上がる。それらの各々が
-/// さらに要求する: listener がすべての frame を必要とする操作 (click、typing、scroll、window の移動や resize) をしていない限り、frames は 60 fps を待ち、または lyrics が
-/// すべての frame を必要とする場合、または lyrics が screen の rate で動作する場合。
-/// screen の rate で動作する場合。
+/// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
+/// asks for more: frames wait for 60 fps unless the listener is doing something that wants
+/// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
+/// run at the screen's rate.
 fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
     use egui::Event as E;
     struct State {
@@ -3139,18 +3139,18 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
     state.last = Some(std::time::Instant::now());
 }
 
-/// この process が保存して終了した後、この exe を再び開始する。
+/// Start this exe again once this process has saved and exited.
 fn relaunch() {
     let Ok(exe) = std::env::current_exe() else { return };
     log::info!("restarting");
     crate::update::start_after_exit(&exe);
 }
 
-/// 最後の filter されていない Home feed。新しいものが届くまで起動時に表示される。
+/// The last unfiltered Home feed, shown at launch until the new one arrives.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct HomeCache {
     pub logged_in: bool,
-    /// それが提供された Song info language と country (古い caches: English、US)。
+    /// The Song info language and country it came in (older caches: English, US).
     #[serde(default = "english")]
     pub hl: String,
     #[serde(default = "us")]
@@ -3168,8 +3168,8 @@ fn us() -> String {
 }
 
 impl HomeCache {
-    /// それを書く (`None` は削除する)。UI thread の外で。後から開始された write が常に勝ち、
-    /// 書きかけの file が残ることはない。
+    /// Writes it (`None` removes it) off the UI thread. A write started later always wins,
+    /// and a half-written file is never left behind.
     pub(super) fn store(dir: &std::path::Path, cache: Option<Self>) {
         static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         static WRITTEN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
@@ -3196,7 +3196,7 @@ impl HomeCache {
 
 const HOME_CACHE: &str = "home.json";
 
-/// sidebar と account button が表示する内容。次回起動のために保持される。
+/// What the sidebar and the account button show, kept for the next launch.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct AccountCache {
     name: Option<String>,
@@ -3204,7 +3204,7 @@ struct AccountCache {
     playlists: Vec<Card>,
 }
 
-/// 起動間に保存され、player が中断位置から再開するための内容。
+/// What's saved between launches so the player picks up where it left off.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Session {
     queue: Vec<Track>,
@@ -3213,14 +3213,14 @@ struct Session {
     duration_ms: u64,
     #[serde(default)]
     listened_at: u64,
-    /// 現在の music video に対して再生されていた曲 version (または現在の曲に対する music video):
-    /// position はそのもののものである。
+    /// The song version that was playing for the current music video (or the music video
+    /// for the current song): the position is its.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     playing_as: Option<Track>,
-    /// Shuffled: 戻るための順序。restart 後も shuffle が on のままになるため。
+    /// Shuffled: the order to go back to, so shuffle is still on after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unshuffled: Option<Vec<String>>,
-    /// Shuffled: Smart shuffle が混ぜた曲。shuffle を off にすると取り除かれる。
+    /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
     /// アプリが自動で生成した曲 (autoplay の radio、Smart shuffle)。確定した
@@ -3229,23 +3229,23 @@ struct Session {
     generated: Vec<String>,
 }
 
-/// sleep timer が一時停止する時期: ある時刻 (audio thread がそのとき一時停止する。参照:
-/// `AudioCmd::SleepAt`)、または再生中の曲が終わったとき。次の曲をその開始位置で保持する。
+/// When the sleep timer pauses: at a moment (the audio thread pauses then, see
+/// `AudioCmd::SleepAt`), or once the song playing ends, holding the next one at its start.
 #[derive(Clone, Copy, PartialEq)]
 enum Sleep {
     At(std::time::Instant),
     SongEnd,
 }
 
-/// music video `listed` の代わりに再生される曲 version。play `generation` におけるもの。
-/// または曲 `listed` の代わりに再生される music video。その switch で選ばれたもの。
+/// The song version playing in place of the music video `listed`, in play `generation`;
+/// or the music video playing in place of the song `listed`, picked on its switch.
 struct PlayingAs {
     generation: u64,
     listed: String,
     song: Track,
 }
 
-/// gapless handoff のため、`after` の背後で audio engine へ staging された次の track。
+/// The next track staged into the audio engine for gapless handoff behind `after`.
 struct StagedNext {
     after: u64,
     generation: u64,
@@ -3255,20 +3255,20 @@ struct StagedNext {
     song: Option<Track>,
 }
 
-/// 復元された window size は monitor を超える場合があり (例: maximizing 後に保存)、
-/// player bar が部分的に画面外になる。startup 時に1回だけ、代わりに maximize する。
+/// A restored window size can exceed the monitor (e.g. saved after maximizing),
+/// leaving the player bar partly off-screen. Once at startup, maximize instead.
 fn fit_window_to_monitor(ctx: &egui::Context) {
     let done = egui::Id::unique("fit-window-checked");
     if ctx.data(|d| d.get_temp::<bool>(done).unwrap_or(false)) {
         return;
     }
     if std::env::var_os("YTM_BACKGROUND").is_some() {
-        // eframe は builder に関係なく保存された (多くは maximized の) window state を再適用するため、
-        // 表示される前に、ここで test window を画面外へ押し出す。
+        // eframe re-applies the saved (often maximized) window state regardless of the
+        // builder, so push the test window off-screen here, before it's ever shown.
         ctx.data_mut(|d| d.insert_temp(done, true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-4000.0, 0.0)));
-        // YTM_SIZE=WxH は他の window sizes を test する (例: narrow layout)。
+        // YTM_SIZE=WxH tests other window sizes (e.g. the narrow layout).
         let size = std::env::var("YTM_SIZE").ok().and_then(|v| {
             let (w, h) = v.split_once('x')?;
             Some(egui::vec2(w.parse().ok()?, h.parse().ok()?))
@@ -3279,11 +3279,11 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
     let (outer, monitor, maximized) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size, i.viewport().maximized));
     let (Some(outer), Some(monitor)) = (outer, monitor) else { return };
     ctx.data_mut(|d| d.insert_temp(done, true));
-    // 保存された size が minimum 未満 (minimized のまま閉じると小さなものが保存され、
-    // eframe はそのまま復元する) だと、見えないほど小さい window が開く: 中央に配置してやり直す。
-    // `YTM_SIMULATE_IOS` の phone size の window (参照: `lib.rs`) は desktop の
-    // `MIN_SIZE`/`DEFAULT_SIZE` より意図的に小さい — これは起動直後に動作し、この check がないと
-    // 最初の frame で静かに desktop size へ戻してしまう。
+    // A saved size below the minimum (closed while minimized saves a tiny one, which
+    // eframe restores as-is) would open a window too small to see: start over centred.
+    // `YTM_SIMULATE_IOS`'s phone-sized window (see `lib.rs`) is below the desktop
+    // `MIN_SIZE`/`DEFAULT_SIZE` on purpose — this ran right after launch and silently
+    // reset it back to desktop size on the very first frame without this check.
     let (min, default) = if dev::simulate_ios_landscape() {
         (egui::vec2(480.0, 320.0), egui::vec2(844.0, 390.0))
     } else if dev::simulate_ios() {
@@ -3304,18 +3304,18 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
     }
 }
 
-/// `size` の window が `monitor` size の monitor に収まらないかどうか。Sizes のみ: 
-/// window の position は desktop 全体に対するものであるため、origin (0, 0) の monitor 以外の
-/// monitor 上の window は画面外ではない。(eframe は保存されたものを Windows では monitor 上へ戻し、Mac では画面外のものを落とす。X11 ではそれは window manager の役割。)
-/// monitor 上へ戻し、Mac では画面外のものを落とす。X11 では window manager の役割である。)
+/// Whether a window of `size` can't fit on a monitor of `monitor` size. Sizes only: the
+/// window's position is on the whole desktop, so a window on a monitor other than the
+/// one at its origin (0, 0) isn't off-screen. (eframe pulls a saved one back onto a
+/// monitor on Windows and drops an off-screen one on a Mac; on X11 that's the window manager's.)
 fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
-    // Windows が frame の周囲に加える不可視の resize borders のための少しの slack。
+    // A little slack for the invisible resize borders Windows adds around the frame.
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
 }
 
-/// これが installed または portable app か、.deb、Arch package、Flatpak のいずれか (新しい version があることのみを伝える): updates はそこでのみ適用される。これは
-/// か (新しい version があることのみを伝える): updates はそこでのみ適用される。これは
-/// 実行中は変化せず、check は disk に触れるため、1回だけ実行される。
+/// Whether this is the installed or the portable app, or the .deb, the Arch package or
+/// a Flatpak (which only say a new version is out): updates only apply there. It
+/// can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
@@ -3325,33 +3325,33 @@ pub fn fmt_time(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// 残り時間 ("-0:51")。`left` と、count down 元の length を伴う。両方の whole
-/// seconds。そのため経過時間と残り時間の合計が length になり、それを
-/// 超えることはない。
+/// The time still to go ("-0:51"), with `left` and a length to count down from. Whole
+/// seconds of both, so the time so far and the time left add up to the length; never
+/// past it.
 fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
     (left && total > 0.0).then(|| format!("-{}", fmt_time((total as u32).saturating_sub(pos as u32))))
 }
 
-/// seek bar に沿った time split の右端: 曲の length、または `left` がある場合は
-/// 残り時間 ("0:36 ... -0:51")。
+/// The right end of a time split along a seek bar: the song's length, or with `left` the
+/// time still to go ("0:36 ... -0:51").
 pub fn fmt_end(pos: f32, total: f32, left: bool) -> String {
     fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(total as u32))
 }
 
-/// 1つの label としての実行時間: "0:36 / 1:27"、または `left` がある場合は length の残り時間
-/// ("-0:51 / 1:27")。そのため一方は進み、もう一方はどちらの場合も固定される。
+/// A running time as one label: "0:36 / 1:27", or with `left` the time still to go of
+/// the length ("-0:51 / 1:27"), so one side runs and the other stays put either way.
 pub fn fmt_running(pos: f32, total: f32, left: bool) -> String {
     format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(total as u32))
 }
 
-/// page が YouTube Music に到達できないと表示している間、再び到達可能かを最初に確認するまでの時間。
-/// その表示の後の秒数と、checks の間の最長 wait (#366)。
+/// While a page says YouTube Music can't be reached, the first check whether it can be
+/// again, seconds after it said so, and the longest wait between checks (#366).
 const ONLINE_WAIT_FIRST: f64 = 5.0;
 const ONLINE_WAIT_MOST: f64 = 60.0;
 
-/// YouTube Music に到達できないときに伝える内容 (`Resp::Offline`)。`on_downloads`: 
-/// page は Library › Downloads であり、そこを指す必要はない。proxy 経由では、それが
-/// より可能性の高い原因であり、確認すべき場所である。
+/// What to say when YouTube Music can't be reached (`Resp::Offline`). `on_downloads`: the
+/// page is Library › Downloads, which it needn't point to. Through a proxy, that's the
+/// likelier cause, and where to look.
 fn offline_text(on_downloads: bool) -> &'static str {
     if crate::proxy::in_use() {
         crate::tr!("backend-offline-proxy")
@@ -3362,12 +3362,12 @@ fn offline_text(on_downloads: bool) -> &'static str {
     }
 }
 
-/// reqwest の errors が示す request URLs を除いた `msg` ("… for url (https://…)")。それらは
-/// listener に何も伝えず、toast を window 全体に広げる (#361)。log にはそれらが残る。
+/// `msg` without the request URLs reqwest's errors name ("… for url (https://…)"), which
+/// tell a listener nothing and run a toast across the window (#361). The log keeps them.
 fn without_urls(mut msg: String) -> String {
     const AT: &str = " for url (";
     while let Some(start) = msg.find(AT) {
-        // それを閉じる bracket まで。
+        // Up to the bracket that closes it.
         let open = start + AT.len() - 1;
         let mut depth = 0;
         let end = msg[open..].char_indices().find_map(|(i, c)| {
@@ -3390,7 +3390,7 @@ mod toast_tests {
     fn toasts_leave_request_urls_out() {
         let msg = "Home failed: error sending request for url (https://music.youtube.com/youtubei/v1/browse?prettyPrint=false)";
         assert_eq!(super::without_urls(msg.into()), "Home failed: error sending request");
-        // すべてのものと、その周囲のものは残る。
+        // Every one, and what's around them stays.
         let chain = "HTTP status server error (500 Internal Server Error) for url (https://a.example/x?q=(1)): retried for url (http://b.example/)";
         assert_eq!(super::without_urls(chain.into()), "HTTP status server error (500 Internal Server Error): retried");
         for kept in ["Couldn't play “Song”: no data for 20 s", "Added to (my) playlist", "a for url (unclosed"] {
@@ -3408,12 +3408,12 @@ mod time_tests {
         assert_eq!(fmt_end(36.7, 87.9, false), "1:27");
         assert_eq!(fmt_end(36.7, 87.9, true), "-0:51");
         assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
-        // ちょうど末尾と、それをわずかに過ぎた position。
+        // At the very end, and a position a hair past it.
         assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
         assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");
-        // 1秒未満の既知の length も依然として1つであり、その残り時間を伴う。
+        // A known length under a second is still one, with its time left.
         assert_eq!(fmt_end(0.2, 0.9, true), "-0:00");
-        // length がない (live stream、またはまだ不明): 負の値にはならない。
+        // No length (a live stream, or not known yet): nothing negative.
         assert_eq!(fmt_end(12.0, 0.0, true), "0:00");
         assert_eq!(fmt_end(f32::NAN, f32::NAN, true), "0:00");
     }
@@ -3423,7 +3423,7 @@ mod time_tests {
         assert_eq!(fmt_running(193.4, 236.2, false), "3:13 / 3:56");
         assert_eq!(fmt_running(193.4, 236.2, true), "-0:43 / 3:56");
         assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
-        // length がない: 従来どおり経過時間。
+        // No length: the time so far, as before.
         assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
     }
 }
@@ -3437,14 +3437,14 @@ mod session_tests {
         let old = r#"{"queue":[{"id":"a","title":"A","artists":[],"album":null,"duration":null,"thumbs":[],"track_nr":null,"plays":null}],"index":0,"position_ms":5000,"duration_ms":0}"#;
         let s: Session = serde_json::from_str(old).unwrap();
         assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none());
-        // 曲 (または曲 version のない session) は従来どおり保存されるため、古い
-        // version、またはその上の jam guest もそれを読める。
+        // A song (or a session without a song version) saves as before, so an older
+        // version, or a jam guest on one, reads it too.
         let saved = serde_json::to_string(&s).unwrap();
         assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as"), "{saved}");
         let video = Track { music_video: true, explicit: true, ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video && back.explicit);
-        // liked video の代わりになる曲は、その video を起動をまたいで保持する。
+        // A song standing in for a liked video keeps that video across launches.
         assert!(!saved.contains("stands_for"), "{saved}");
         let stand_in = Track { stands_for: Some("u6Pr452s_2s".into()), ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&stand_in).unwrap()).unwrap();
@@ -3460,13 +3460,13 @@ mod window_tests {
     #[test]
     fn only_a_window_larger_than_its_monitor_is_maximized_at_start() {
         let monitor = vec2(1920.0, 1080.0);
-        // floating window。desktop 上のどこにあっても (#99: 2つ目の monitor 上では
-        // 画面外とみなされ、app は maximized で開き、その状態で自身を保存した)。
+        // A floating window, wherever it is on the desktop (#99: on a second monitor it was
+        // taken for off-screen, so the app opened maximized and saved itself that way).
         assert!(!too_big(vec2(1216.0, 819.0), monitor));
-        // slack の範囲内、または screen の edge を1 pixel 過ぎた位置 (video full screen で終了)。
+        // Within the slack, or a pixel past the screen's edge (quit in video full screen).
         assert!(!too_big(vec2(1935.0, 1090.0), monitor));
         assert!(!too_big(vec2(1920.0, 1081.0), monitor));
-        // より大きな monitor で保存された。
+        // Saved on a bigger monitor.
         assert!(too_big(vec2(2576.0, 1408.0), monitor));
         assert!(too_big(vec2(1200.0, 1200.0), monitor));
     }
@@ -3558,8 +3558,8 @@ mod start_page_tests {
     }
 }
 
-/// player bar 自身の layer。now playing の上にあり、`rect` 上の pointer をその下の sheet から奪う。
-/// sheet から奪う。`Area` ではない layer は、frame ごとに自身の位置を伝える必要がある。
+/// The player bar's own layer, over now playing, takes the pointer over `rect` from the
+/// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
 }

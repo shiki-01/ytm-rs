@@ -1,4 +1,4 @@
-//! Dev フック: テスト用スクリーンショット、テーマツアー、frame pacing、`YTM_*` 変数です。
+//! Dev hooks: test screenshots, the theme tour, frame pacing and `YTM_*` variables.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -7,12 +7,12 @@ use std::time::Duration;
 use super::App;
 
 impl App {
-    /// Dev フック: `YTM_SKIP=<secs>` は、曲がその長さ再生されたら次の曲へスキップし、
-    /// スキップした数をログに残します: 多くの曲変更にわたるメモリです (#107)。
+    /// Dev hook: `YTM_SKIP=<secs>` skips to the next song once a song has played that
+    /// long, and logs how many it has skipped: memory over many song changes (#107).
     pub(super) fn dev_skip(&mut self, ctx: &egui::Context, now: f64) {
         use std::sync::Mutex;
         let Some(every) = dev_var("YTM_SKIP").and_then(|v| v.parse::<f64>().ok()) else { return };
-        // 現在の曲が再生を開始した時刻と、スキップされた曲の数です。
+        // When the current song started playing, and how many songs have been skipped.
         static STATE: Mutex<(Option<f64>, usize)> = Mutex::new((None, 0));
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut state = STATE.lock().unwrap();
@@ -28,13 +28,13 @@ impl App {
         }
     }
 
-    /// Dev フック: `YTM_THEME_TOUR=<secs>` は `YTM_SCREENSHOT_AT` からすべてのテーマプリセットを順にたどり、
-    /// それぞれについて `<YTM_SCREENSHOT stem>_<id>.png` を保存して、終了します。
+    /// Dev hook: `YTM_THEME_TOUR=<secs>` steps through every theme preset from
+    /// `YTM_SCREENSHOT_AT`, saving `<YTM_SCREENSHOT stem>_<id>.png` for each, then exits.
     pub(super) fn theme_tour(&mut self, ctx: &egui::Context, now: f64) {
         let Some(path) = dev_var("YTM_SCREENSHOT").map(std::path::PathBuf::from) else { return };
         let at: f64 = dev_var("YTM_SCREENSHOT_AT").and_then(|v| v.parse().ok()).unwrap_or(8.0);
         let step: f64 = dev_var("YTM_THEME_TOUR").and_then(|v| v.parse().ok()).unwrap_or(3.0);
-        // `YTM_TOUR_ONLY=id,id` はツアーをそれらのプリセットに限定します。
+        // YTM_TOUR_ONLY=id,id limits the tour to those presets.
         let only = dev_var("YTM_TOUR_ONLY").unwrap_or_default();
         let all: Vec<&crate::preset::Preset> = crate::preset::all().iter().filter(|p| only.is_empty() || only.split(',').any(|o| o == p.id)).collect();
         ctx.request_repaint_after(Duration::from_millis(100));
@@ -43,7 +43,7 @@ impl App {
         }
         let n = ((now - at) / step) as usize;
         if n >= all.len() {
-            // 最後のスクリーンショットが保存されるのを待って、終了します。
+            // Let the last screenshot land, then quit.
             if now - at > step * all.len() as f64 + 1.5 {
                 self.quit(ctx);
             }
@@ -72,11 +72,11 @@ impl App {
     }
 }
 
-/// Dev フック: `YTM_SCREENSHOT=out.png` は、`YTM_SCREENSHOT_AT` 秒 (デフォルト 8) の後に
-/// アプリ自体の framebuffer を保存します。OS のウィンドウキャプチャには依存しません。
-/// `YTM_SCREENSHOT_BURST=<n>` は代わりに `YTM_SCREENSHOT_AT` から次の n frame を保持し
-/// (メモリ内にあるため、保存で遅くなりません)、その後 `<stem>_<i>_<ms>.png` を書き込みます。
-/// `ms` は各 frame の時刻です: アニメーションとその frame pacing のフィルムストリップです。
+/// Dev hook: `YTM_SCREENSHOT=out.png` saves the app's own framebuffer after
+/// `YTM_SCREENSHOT_AT` seconds (default 8), independent of OS window capture.
+/// `YTM_SCREENSHOT_BURST=<n>` instead keeps the next n frames from `YTM_SCREENSHOT_AT`
+/// (in memory, so saving doesn't slow them) and then writes `<stem>_<i>_<ms>.png`,
+/// `ms` being each frame's time: a filmstrip of an animation and its frame pacing.
 pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
     let Some(path) = dev_var("YTM_SCREENSHOT") else { return };
     let at: f64 = dev_var("YTM_SCREENSHOT_AT").and_then(|v| v.parse().ok()).unwrap_or(8.0);
@@ -132,9 +132,9 @@ pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
     }
 }
 
-/// Dev フック: `YTM_SCRIPT="<secs>:<step>;…"` は、マウスも
-/// キーボードもないテストウィンドウを、最初の frame からの秒数で駆動します。ステップ: `m:x,y` はポインタを移動し、`c:x,y`
-/// はクリック、`d:x,y` と `u:x,y` はそこで押して離し (その間の移動でドラッグ)、`md:x,y` と `mu:x,y` は中央ボタンで同様、`r:w,h` はリサイズ、`t:text` は入力、`k:esc` は Esc を押し (`k:f` は F など)、`w:n` は n 行スクロール (下)、`f:n` は Wayland が送るようにタッチパッドを 0.1 秒で n ピクセルはじき (下)、`s:name` は `<YTM_SCRIPT_DIR>/name.png` を保存し、`q` は終了します。
+/// Dev hook: `YTM_SCRIPT="<secs>:<step>;…"` drives a test window that has no mouse or
+/// keyboard, with seconds from the first frame. Steps: `m:x,y` moves the pointer, `c:x,y`
+/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, and so on), `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
 pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     use std::sync::OnceLock;
     use std::time::Instant;
@@ -164,7 +164,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
             match (kind, point(value)) {
                 ("m", Some(p)) => steps.push((at, Step::Move(p))),
                 ("c", Some(p)) => steps.extend([(at, Step::Move(p)), (at + 0.2, Step::Press(p, egui::PointerButton::Primary, true)), (at + 0.3, Step::Press(p, egui::PointerButton::Primary, false))]),
-                // 押すことと離すことを、間に移動を挟んだ2ステップとして行います: ドラッグです。
+                // Press and let go as two steps, with moves between them: a drag.
                 ("d" | "md", Some(p)) => steps.extend([(at, Step::Move(p)), (at, Step::Press(p, button(kind), true))]),
                 ("u" | "mu", Some(p)) => steps.extend([(at, Step::Move(p)), (at, Step::Press(p, button(kind), false))]),
                 ("r", Some(p)) => steps.push((at, Step::Resize(p))),
@@ -175,7 +175,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
                 }
                 ("w", _) if value.parse::<f32>().is_ok() => steps.push((at, Step::Wheel(value.parse().unwrap_or(0.0)))),
                 ("f", _) if value.parse::<f32>().is_ok() => {
-                    // 20 ms 間隔で6回移動し、その後指が離れます (Wayland の axis stop)。
+                    // 6 moves 20 ms apart, then the fingers lift (Wayland's axis stop).
                     let n: f32 = value.parse().unwrap_or(0.0);
                     steps.push((at, Step::Swipe(egui::TouchPhase::Start, n / 6.0)));
                     steps.extend((1..6).map(|i| (at + 0.02 * f64::from(i), Step::Swipe(egui::TouchPhase::Move, n / 6.0))));
@@ -198,7 +198,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
             Step::Press(p, button, pressed) => raw.events.push(egui::Event::PointerButton { pos: *p, button: *button, pressed: *pressed, modifiers: egui::Modifiers::NONE }),
             Step::Resize(p) => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(p.to_vec2())),
             Step::Text(text) => raw.events.push(egui::Event::Text((*text).to_owned())),
-            // 正のスクロールは下方向で、単位は行です。
+            // Positive scrolls down, in lines.
             Step::Wheel(n) => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, -*n), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE, source: egui::MouseWheelSource::Wheel }),
             Step::Swipe(phase, n) => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -*n), phase: *phase, modifiers: egui::Modifiers::NONE, source: egui::MouseWheelSource::Unknown }),
             Step::Key(key) => {
@@ -220,11 +220,11 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
         }
     }
     NEXT.store(next, Ordering::Relaxed);
-    // ここで要求された再描画は frame の間持ちません: アイドルなウィンドウは動かし続ける必要があります。
+    // A repaint asked for here wouldn't last the frame: an idle window has to be kept going.
     static TICKING: AtomicBool = AtomicBool::new(false);
     if !TICKING.swap(true, Ordering::Relaxed) {
         let ctx = ctx.clone();
-        // スクリプトが終わるまで: その後に起こることのテストではこれらの frame は見えてはいけません。
+        // Until the script ends: a test of what happens after it shouldn't see these frames.
         std::thread::spawn(move || {
             while NEXT.load(Ordering::Relaxed) < STEPS.get().map_or(usize::MAX, Vec::len) {
                 ctx.request_repaint();
@@ -235,12 +235,12 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     }
 }
 
-/// `YTM_SCRIPT` の `s:<name>` をファイルとして表したものです: すでにない限り `.png` が追加されます (#362)。
+/// `YTM_SCRIPT`'s `s:<name>`, as a file: `.png` added unless it's there already (#362).
 fn shot_file(name: &str) -> String {
     if name.ends_with(".png") { name.to_owned() } else { format!("{name}.png") }
 }
 
-/// `YTM_*` dev フックで、一度だけ読み取られます: いくつかは毎 frame 確認されます。
+/// A `YTM_*` dev hook, read once: several are checked every frame.
 pub(super) fn dev_var(name: &str) -> Option<&'static str> {
     static VARS: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
     VARS.get_or_init(|| {
@@ -250,9 +250,9 @@ pub(super) fn dev_var(name: &str) -> Option<&'static str> {
     .map(String::as_str)
 }
 
-/// Dev フック: `YTM_PROBE=1` は、ポインタが新しい場所で止まるたびに (`YTM_SCRIPT` の
-/// `m:x,y`)、そこでの press がタイトルバーに行くか (ウィンドウの移動、ダブルクリックで
-/// 最大化)、その下にいくつの widget があるかをログに残します。
+/// Dev hook: `YTM_PROBE=1` logs, each time the pointer stops somewhere new (`YTM_SCRIPT`'s
+/// `m:x,y`), whether a press there would go to the title bar (move the window, maximize on
+/// a double-click), and how many widgets are under it.
 pub(super) fn dev_probe(ctx: &egui::Context) {
     use std::sync::Mutex;
     if dev_var("YTM_PROBE").is_none() {
@@ -273,10 +273,10 @@ pub(super) fn dev_probe(ctx: &egui::Context) {
     log::info!("probe {:.0},{:.0}: title bar {}, {} hovered, {under} under", p.x, p.y, if title { "yes" } else { "NO" }, hovered.len());
 }
 
-/// Dev フック: `YTM_MEM=<secs>` は、その頻度で、アプリ自体のキャッシュが保持するものをログに残します: GPU
-/// テクスチャ (サムネイルなど)、フォントアトラス、画像ローダーのバイト数、そして
-/// Linux ではプロセスの常駐メモリです。他の環境ではそれらは外部から取得します (Task
-/// Manager、`Get-Process`)。
+/// Dev hook: `YTM_MEM=<secs>` logs, that often, what the app's own caches hold: GPU
+/// textures (thumbnails and the rest), the font atlas, the image loaders' bytes and, on
+/// Linux, the process's resident memory. Elsewhere those come from outside (Task
+/// Manager, `Get-Process`).
 pub(super) fn dev_memory(ctx: &egui::Context, now: f64) {
     use std::sync::Mutex;
     let Some(every) = dev_var("YTM_MEM").and_then(|v| v.parse::<f64>().ok()) else { return };
@@ -317,8 +317,8 @@ pub(super) fn dev_memory(ctx: &egui::Context, now: f64) {
     );
 }
 
-/// プロセスの常駐メモリを Linux の数え方で表したもので (`; VmRSS … RssAnon … RssFile …`)、
-/// `YTM_MEM` の行だけでそれが増えているかどうかが分かります。他の環境では空です。
+/// The process's resident memory as Linux counts it (`; VmRSS … RssAnon … RssFile …`), so
+/// the `YTM_MEM` line alone shows whether it's growing; empty elsewhere.
 fn process_memory() -> String {
     let status = if cfg!(target_os = "linux") { std::fs::read_to_string("/proc/self/status").unwrap_or_default() } else { String::new() };
     let fields: Vec<String> = status
@@ -330,34 +330,34 @@ fn process_memory() -> String {
     if fields.is_empty() { String::new() } else { format!("; {}", fields.join(", ")) }
 }
 
-/// `touch_probe`: このパスで ☰ が描かれた場所と、2つのうちどちらか (`bar` は
-/// 上部バーのもの、`side` はサイドバーのもの) です。プローブはその rect を描くため、デバイスからのスクリーンショットで
-/// 指が着地した場所の隣にボタン自体が表示されます。
+/// `touch_probe`: where a ☰ was drawn this pass, and which one of the two (`bar` for the
+/// top bar's, `side` for the sidebar's). The probe draws that rect, so a screenshot off a
+/// device shows the button itself next to where the finger landed.
 pub(super) fn note_menu(ctx: &egui::Context, which: &'static str, rect: egui::Rect) {
     if !probing() {
         return;
     }
-    // それが描かれたパスで、前の frame の古いものがこの
-    // frame のものとして表示されません: ドロワーが閉じる間は両方の ☰ が描かれ、最後のものが勝ちます。
-    // `cumulative_pass_nr` は `egui::Context` 自体の read lock を取るため、下の
-    // `data_mut` が write lock を取る前に実行しなければなりません: そのクロージャの中から呼ぶとデッドロックします
-    // (同じ `RwLock`、同じスレッドで、すでに write 側を保持しています)。
+    // The pass it was drawn in, so a stale one from an earlier frame isn't shown as this
+    // frame's: while the drawer slides shut both ☰ are drawn, and the last one wins.
+    // `cumulative_pass_nr` takes `egui::Context`'s own read lock, so it has to run before
+    // `data_mut` takes the write lock below: calling it from inside that closure deadlocks
+    // (the same `RwLock`, the same thread, already holding the write side).
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("probe-menu"), (which, rect, pass)));
 }
 
-/// タッチプローブが有効かどうかです: どこでも `YTM_TOUCH_PROBE=1` で有効化されます。
+/// Whether the touch probe is on: enabled via `YTM_TOUCH_PROBE=1` anywhere.
 fn probing() -> bool {
     dev_var("YTM_TOUCH_PROBE").is_some()
 }
 
-/// Dev フック: `YTM_SIMULATE_IOS=1` は、デスクトップビルドを、すでにそれを確認しているすべての場所で
-/// 狭い iOS ウィンドウのように振る舞わせ (`shell::sidebar_narrow`)、実際の iOS ビルドが隠す
-/// 少数の設定行を隠します
-/// (`SettingsTab::hidden_on_mobile`、`settings_window` の開始ページ/トレイ行) — そのため
-/// モバイルレイアウトとその設定の両方を、デバイスや
-/// TestFlight の往復なしにローカルで確認できます。`lib.rs` もウィンドウを電話のようなサイズにし、
-/// これが設定されている場合は永続化されたデスクトップサイズの復元をスキップします。
+/// Dev hook: `YTM_SIMULATE_IOS=1` makes a desktop build behave like a narrow iOS
+/// window everywhere that already checks for one (`shell::sidebar_narrow`), and hides
+/// the handful of settings rows the real iOS build hides
+/// (`SettingsTab::hidden_on_mobile`, `settings_window`'s start-page/tray row) — so the
+/// mobile layout and its settings can both be checked locally without a device or a
+/// TestFlight round trip. `lib.rs` also sizes the window like a phone and skips
+/// restoring a persisted desktop size when this is set.
 ///
 /// 横向き iOS をシミュレートする場合は `YTM_SIMULATE_IOS=landscape` または
 /// `YTM_SIMULATE_IOS_LANDSCAPE=1` を指定します（`YTM_SIMULATE_IOS_LANDSCAPE=1` 単体でも
@@ -474,9 +474,9 @@ pub(super) fn simulate_ios_rotate_toggle(ctx: &egui::Context) {
     }
 }
 
-/// Dev フック (debug ビルドのみ): F12 で egui 自体の検査ウィンドウを切り替えます — widget の
-/// 境界、メモリ、スタイルです — 本アプリがブラウザの
-/// 「要素を検証」に最も近いものを持ちます。Web ページではないためです。
+/// Dev hook (debug builds only): F12 toggles egui's own inspection window — widget
+/// bounds, memory and style — the closest equivalent this app has to a browser's
+/// "inspect element", since it isn't a web page.
 #[cfg(debug_assertions)]
 pub(super) fn debug_inspection_toggle(ctx: &egui::Context) {
     static OPEN: AtomicBool = AtomicBool::new(false);
@@ -492,50 +492,50 @@ pub(super) fn debug_inspection_toggle(ctx: &egui::Context) {
     }
 }
 
-/// 指で、それが着地した場所から最後にあった場所までです。
+/// A finger, from where it landed to where it last was.
 #[derive(Clone, Copy)]
 struct Tap {
-    /// それが押された場所と時刻です。
+    /// Where and when it went down.
     from: egui::Pos2,
     at: f64,
-    /// それが最後にあった場所と、その最後のフェーズです。
+    /// Where it last was, and its last phase.
     to: egui::Pos2,
     phase: &'static str,
-    /// それが押されてからの時間です。
+    /// How long it has been down.
     secs: f32,
-    /// `egui` が release をクリックとしてまだ数えるかどうかです: 指が
-    /// `from` から `InputOptions::max_click_dist` (6ポイント) より遠くへ転がった場合、または
-    /// `max_click_duration` より長く押されていた場合は false です。
+    /// Whether `egui` would still let a release count as a click: false once the finger
+    /// has rolled further than `InputOptions::max_click_dist` (six points) from `from`,
+    /// or been down longer than `max_click_duration`.
     click_ok: bool,
-    /// `egui` のヒットテストがそれに与えた widget です: その id、使用した rect (前の
-    /// パスのもの)、その interact rect、そしてタッチが到着したパスで同じ widget が描かれた場所です。
-    ///
+    /// The widget `egui`'s hit test gave it: its id, the rect it used (the previous
+    /// pass's), its interact rect, and where that same widget was drawn in the pass the
+    /// touch arrived in.
     hit: Option<(egui::Id, egui::Rect, egui::Rect, Option<egui::Rect>)>,
 }
 
-/// 前 frame が実際に*レンダリング*されたピクセルサイズと、それがレンダリングされた
-/// ポイント対ピクセルです: [`egui::PaintCallbackInfo::screen_size_px`] で、`wgpu`
-/// サーフェス自体に設定されたサイズです (`egui-wgpu` の `ScreenDescriptor::size_in_pixels`、何が
-/// `surface.configure` に最後に与えられたか)。paint callback から書かれ、overlay が
-/// 次 frame で読みます。
+/// The pixel size the last frame was actually *rendered* at, with the points-to-pixels it
+/// was rendered with: [`egui::PaintCallbackInfo::screen_size_px`], which is the `wgpu`
+/// surface's own configured size (`egui-wgpu`'s `ScreenDescriptor::size_in_pixels`, what
+/// `surface.configure` was last given). Written from the paint callback, read by the
+/// overlay on the next frame.
 ///
-/// これは `egui` が毎 frame ウィンドウから導出しない、連鎖の中の唯一の数です。
-/// `egui-winit::take_egui_input` は `viewport_rect` を `Window::inner_size()` と
-/// `Window::scale_factor()` から*毎* frame 再計算する一方、`eframe` はサーフェスをリサイズするのは
-/// `winit` が `Resized` を送ったときだけです (`WindowEvent::Resized` アームの
-/// `eframe/src/native/wgpu_integration.rs` で、それ自体が `inner_size()` を再読みします)。iOS では
-/// それらのイベントは `vendor/winit/src/platform_impl/ios/view.rs` の `layoutSubviews`、`safeAreaInsetsDidChange`、
-/// `setContentScaleFactor:` から来ます。いずれかが
-/// 見逃されたり遅れて到着したりすると、`egui` はウィンドウの実際のサイズで frame をレイアウトし、それを
-/// 別のサイズの drawable にレンダリングし、CoreAnimation がその drawable を
-/// ビュー上に拡大縮小します: するとすべてが、レイアウトされた場所から固定の*比率*だけ離れて表示され — そのため
-/// その上に着地する指からも離れ — 左上隅からの距離とともに大きくなります。
-/// それが ☰ オフセットの形状であり、`px` と `vp × ppp` の対比がテストのすべてです。
+/// This is the one number in the chain `egui` doesn't derive from the window each frame.
+/// `egui-winit::take_egui_input` recomputes `viewport_rect` from `Window::inner_size()` and
+/// `Window::scale_factor()` on *every* frame, while `eframe` only resizes the surface when
+/// `winit` sends a `Resized` (the `WindowEvent::Resized` arm of
+/// `eframe/src/native/wgpu_integration.rs`, which re-reads `inner_size()` itself). On iOS
+/// those events come out of `layoutSubviews`, `safeAreaInsetsDidChange` and
+/// `setContentScaleFactor:` in `vendor/winit/src/platform_impl/ios/view.rs`. If one is ever
+/// missed or arrives late, `egui` lays a frame out at the window's real size and renders it
+/// into a drawable of some other size, and CoreAnimation scales that drawable onto the
+/// view: everything then appears a fixed *ratio* away from where it was laid out — and so
+/// from where a finger on it lands — growing with the distance from the top-left corner.
+/// That is the shape of the ☰ offset, and `px` against `vp × ppp` is the whole test.
 static RENDERED_PX: std::sync::Mutex<Option<([u32; 2], f32)>> = std::sync::Mutex::new(None);
 
-/// 何も描きません; [`RENDERED_PX`] がレンダラに渡されたサイズを知るためだけに frame の中にあります。
-/// `prepare` で十分です — それは frame 内のすべての callback で実行されますが、`paint` は
-/// 空の viewport ではスキップされます。
+/// Draws nothing; it is in the frame only so [`RENDERED_PX`] learns the size the renderer
+/// was handed. `prepare` is enough — it runs for every callback in the frame, while `paint`
+/// is skipped for an empty viewport.
 struct SurfaceProbe;
 
 impl eframe::egui_wgpu::CallbackTrait for SurfaceProbe {
@@ -554,11 +554,11 @@ impl eframe::egui_wgpu::CallbackTrait for SurfaceProbe {
     fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &eframe::egui_wgpu::CallbackResources) {}
 }
 
-/// [`SurfaceProbe`] を frame に追加します。それを描いているレンダラを経由します (iOS は
-/// 常に `wgpu` です; `renderer::load` を参照)。
+/// Adds [`SurfaceProbe`] to the frame, through whichever renderer is drawing it (iOS is
+/// always `wgpu`; see `renderer::load`).
 fn note_rendered_px(painter: &egui::Painter, rect: egui::Rect) {
-    // iOS は `wgpu` を通してのみ描き (`renderer::load`)、`eframe` の `glow` feature は
-    // それ用にビルドすらされていません — そのため2つ目の match アームではなく `cfg` を使います。
+    // iOS draws only through wgpu (`renderer::load`), and `eframe`'s `glow` feature isn't
+    // even built for it — hence the `cfg` rather than a second match arm.
     #[cfg(not(target_os = "ios"))]
     if crate::renderer::active() == crate::renderer::Renderer::OpenGl {
         let cb = eframe::egui_glow::CallbackFn::new(|info: egui::PaintCallbackInfo, _: &eframe::egui_glow::Painter| {
@@ -570,65 +570,65 @@ fn note_rendered_px(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, SurfaceProbe));
 }
 
-/// 2つの隅の参照正方形の一辺で、ポイント単位です。
+/// The side of the two corner reference squares, in points.
 const REF_SIDE: f32 = 60.0;
 
-/// プローブがデバイス外で報告した上部バーの ☰ の場所 (`menu bar 28,61 40x32`) で、
-/// 実行間やビルド間で対象がそのままの位置に留まるようハードコードされています: x、y、w、h です。
+/// Where the probe reported the top bar's ☰ off the device (`menu bar 28,61 40x32`),
+/// hard-coded so the target stays put between runs and between builds: x, y, w, h.
 const REF_MENU: [f32; 4] = [28.0, 61.0, 40.0, 32.0];
 
-/// 何も計算していない座標にある参照マーカーです: safe area も、`content_rect` も、
-/// レイアウトも、`Ui` もありません。唯一の入力は `vp` ([`egui::Context::viewport_rect`]) で、それも
-/// 遠い隅を見つけるためだけです。デバイスがこれらについて示すものは、その疑問に対する ground truth です。
-/// 以前のすべての理論が前提として退けていたこと — `egui` の座標空間内の点が
-/// ガラス上の同じ点であるかどうかです。
+/// Reference markers at coordinates nothing computed: no safe area, no `content_rect`, no
+/// layout, no `Ui`. The only input is `vp` ([`egui::Context::viewport_rect`]), and only to
+/// find the far corner. What the device shows of these is ground truth for the question
+/// every earlier theory assumed away — whether a point in `egui`'s coordinate space is the
+/// same point on the glass.
 ///
-/// - **赤い正方形、正確に (0,0) の 60x60**: `egui` の原点です。その隅は
-///   画面自体の左上隅に — ステータスバーの上、ノッチの後ろに — 位置しなければならず、その辺は
-///   60 ポイントを測らなければならず、幅390ポイントの電話の7分の1を少し超えます。
-/// - **緑の正方形、`vp` の右下隅の 60x60**: 同じ空間の遠い端で、
-///   ガラスの右下隅にぴったり合います。
-/// - **画面を横切るシアンの線**で、上から `sa.top` の位置と下から `sa.bottom` の位置にあります: デバイスも描く唯一のランドマークです。上の線は
-///   ステータスバー / Dynamic Island の下端に沿って走らなければならず、下の線は
-///   ホームインジケーターを通ります。これらが*引き伸ばし*を捉えるものです: `egui` が描く frame が
-///   画面上に拡大縮小されている場合 (`wgpu` サーフェスがあるサイズで設定され、別のサイズのビューに提示される)、
-///   両方の隅の正方形はまだその隅に着地します。引き伸ばしは
-///   隅から隅へ写像するためです — しかしその間のすべては移動し、これらの線が
-///   その量を伝えます。
-/// - **正確に (28,61)-(68,93) のオレンジ色で塗りつぶされたボックス**と、その中央の十字 (48,77) です:
-///   `egui` が上部バーの ☰ があると述べた場所です。☰ の glyph がこのボックスの中にあれば、描画と
-///   レイアウトは一致し、☰ は本当に `egui` が考える場所にあります。glyph が別の場所にあれば、
-///   一致していません。その場合は、そこに何が描かれていても十字をタップし、`tap` を
-///   overlay から読みます: `tap 48,77` は、その場所の指がその場所に到着することを意味し、不具合は
-///   レイアウトのさらに上にあります。それ以外は入力側で、その差が
-///   レイアウトのさらに上にあります。それ以外は入力側で、その差が
-///   追ってきたオフセットです。
+/// - **red square, 60x60 at exactly (0,0)**: `egui`'s origin. Its corner has to sit in the
+///   screen's own top-left corner — above the status bar, behind the notch — and its sides
+///   have to measure 60 points, a little over a seventh of a 390-point-wide phone.
+/// - **green square, 60x60 in `vp`'s bottom-right corner**: the far end of the same space,
+///   flush with the bottom-right corner of the glass.
+/// - **cyan lines right across the screen** at `sa.top` down from the top and `sa.bottom`
+///   up from the bottom: the one landmark the device draws as well. The top line has to
+///   run along the bottom edge of the status bar / Dynamic Island, the bottom one through
+///   the home indicator. These are what catches a *stretch*: if the frame `egui` paints is
+///   being scaled onto the screen (a `wgpu` surface configured at one size presented into
+///   a view of another), both corner squares still land in their corners, because the
+///   stretch maps corner to corner — but everything between them moves, and these lines
+///   say by how much.
+/// - **orange filled box at exactly (28,61)-(68,93)** with a cross at its centre (48,77):
+///   where `egui` said the top bar's ☰ was. If the ☰ glyph is inside this box, paint and
+///   layout agree and the ☰ really is where `egui` thinks; if the glyph is somewhere else,
+///   they don't. Then tap the cross, whatever is drawn there, and read `tap` off the
+///   overlay: `tap 48,77` means a finger on that spot arrives on that spot, and the fault
+///   is further up in layout; anything else is the input side, and the difference is the
+///   offset we have been chasing.
 fn ground_truth(painter: &egui::Painter, vp: egui::Rect, sa_top: f32, sa_bottom: f32) {
     use egui::{Align2, Color32, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
     let font = FontId::monospace(9.0);
     let label = |at: egui::Pos2, anchor: Align2, text: String, color: Color32| {
         painter.text(at, anchor, text, font.clone(), color);
     };
-    // (0,0) から外側へ: 原点自体に輪を付け、丸い画面で切り取られた隅でも
-    // 正方形がどちらの方向へ走るかが分かります。
+    // (0,0) outwards: the origin itself, ringed, so a corner cut off by a rounded screen
+    // still shows which way the square runs.
     let red = Color32::from_rgb(255, 40, 40);
     let origin = Rect::from_min_size(egui::Pos2::ZERO, vec2(REF_SIDE, REF_SIDE));
     painter.rect_stroke(origin, 0.0, Stroke::new(3.0, red), StrokeKind::Inside);
     painter.circle_filled(egui::Pos2::ZERO, 4.0, red);
     label(pos2(REF_SIDE + 4.0, 2.0), Align2::LEFT_TOP, format!("0,0 {REF_SIDE:.0}pt"), red);
-    // 遠い隅で、内側へです。
+    // The far corner, inwards.
     let green = Color32::from_rgb(40, 255, 90);
     let far = Rect::from_min_max(vp.max - vec2(REF_SIDE, REF_SIDE), vp.max);
     painter.rect_stroke(far, 0.0, Stroke::new(3.0, green), StrokeKind::Inside);
     painter.circle_filled(vp.max, 4.0, green);
     label(far.left_top() - vec2(4.0, 0.0), Align2::RIGHT_BOTTOM, format!("{:.0},{:.0}", far.left(), far.top()), green);
-    // safe area の縁で、デバイス自体がその周りに描きます: 引き伸ばしの確認です。
+    // The safe-area edges, which the device itself draws around: the stretch check.
     let cyan = Color32::from_rgb(0, 220, 255);
     for (y, name) in [(vp.top() + sa_top, "sa top"), (vp.bottom() - sa_bottom, "sa bottom")] {
         painter.hline(vp.x_range(), y, Stroke::new(1.0, cyan));
         label(pos2(vp.center().x, y - 2.0), Align2::CENTER_BOTTOM, format!("{name} y={y:.0}"), cyan);
     }
-    // ☰ の報告された rect で、塗りつぶされ、狙うための十字が付いています。
+    // The ☰'s reported rect, filled, with a cross to aim at.
     let orange = Color32::from_rgb(255, 150, 0);
     let [x, y, w, h] = REF_MENU;
     let menu_box = Rect::from_min_size(pos2(x, y), vec2(w, h));
@@ -640,51 +640,51 @@ fn ground_truth(painter: &egui::Painter, vp: egui::Rect, sa_top: f32, sa_bottom:
     label(menu_box.right_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, format!("tap {:.0},{:.0}", c.x, c.y), orange);
 }
 
-/// iOS のタッチオフセット用の診断 overlay です (上部バーのボタンが、それが描かれた場所とは
-/// 別の場所でタップに応答します)。どこでも `YTM_TOUCH_PROBE=1` で有効化されます。
+/// Diagnostic overlay for the iOS touch offset (the top bar's buttons answering taps
+/// somewhere other than where they're drawn). Enabled on `YTM_TOUCH_PROBE=1` anywhere.
 ///
-/// それが表示するものは、すべての上に、上部バーの下の左端に沿って並びます:
-/// - `vp`: [`egui::Context::viewport_rect`] で、アプリが自らをレイアウトするウィンドウ全体で、
-///   白で輪郭が描かれます: その輪郭が画面の縁にぴったり合わなければ、描かれたものと
-///   触れられたものは異なる場所にあり、ここから下のものは何も信頼できません。
-/// - `ct`: [`egui::Context::content_rect`] で、`egui` がノッチから離れていると考えるもので、
-///   青で輪郭が描かれます。
-/// - `sa`: `egui-winit` がこの frame に `UIWindow.safeAreaInsets` から読み取った safe area です。
-/// - `ppp`: ポイントからピクセルへの変換と、その上の `egui` 自体のズームです。
-/// - `menu`: このパスで ☰ が描かれた場所 (`note_menu`) で、緑で輪郭が描かれます。
-/// - `tap`: 最後のタッチで、それが着地した場所から最後にあった場所まで、そのフェーズ、どれだけ
-///   転がったか、どれだけ長く押されていたか、そして `egui` がそこで release をまだ
-///   クリックと呼ぶかどうかです。**問題なく見えるタップで `click no` になるのがバグです**: 指が
-///   6ポイント (`InputOptions::max_click_dist`) より多く転がり、`egui` がクリックを捨てました。
-/// - `hit`: `egui` のヒットテストが `to` でクリックしたはずの widget — その id と、それが
-///   使用した rect で、それは*前*パスの rect です — または `none` です。
-/// - `clip`: その widget の interact rect で、clip rect がそれを切り取った場合です。
-/// - `now`: タッチが来たパスで同じ widget が描かれた場所で、それが
-///   `hit` と異なる場合にのみ表示されます: その差が描画とヒットテストが
-///   離れることです。そのときに取られ今ではありません。そのため古いタッチが、偶然 id を共有した
-///   2つの異なる widget を、移動した1つのように見せることはありません。
-/// - `ptr`: `egui` がこの frame で対話しているポインタ位置です。
-/// - `px`: 前 frame が*レンダリング*されたピクセルサイズと、それがレンダリングされたポイント対ピクセルで、
-///   frame が*レイアウト*されたピクセルサイズ (`vp` × `ppp`) と対比されます。
-///   その行の `STRETCHED` は、ウィンドウとずれた `wgpu` サーフェスです: 次を参照
-///   [`RENDERED_PX`]。
-/// - `ref`: 参照マーカー [`ground_truth`] が描くものが何であると主張するかで、画面の写真が
-///   それ自体の凡例を持ちます。
+/// What it shows, over everything, down the left edge below the top bar:
+/// - `vp`: [`egui::Context::viewport_rect`], the whole window as the app lays itself out,
+///   outlined in white: if that outline isn't flush with the screen's edges, what's drawn
+///   and what's touched are in different places, and nothing below here can be trusted.
+/// - `ct`: [`egui::Context::content_rect`], what `egui` considers clear of the notch,
+///   outlined in blue.
+/// - `sa`: the safe area `egui-winit` read from `UIWindow.safeAreaInsets` this frame.
+/// - `ppp`: points to pixels, and `egui`'s own zoom on top of it.
+/// - `menu`: where a ☰ was drawn this pass (`note_menu`), outlined in green.
+/// - `tap`: the last touch, from where it landed to where it last was, its phase, how far
+///   it rolled, how long it was down, and whether `egui` would still call a release there
+///   a click. **`click no` on a tap that looks fine is the bug**: the finger rolled more
+///   than six points (`InputOptions::max_click_dist`) and `egui` threw the click away.
+/// - `hit`: the widget `egui`'s hit test would have clicked at `to` — its id and the rect
+///   it used, which is the rect from the *previous* pass — or `none`.
+/// - `clip`: that widget's interact rect, when the clip rect cut it down.
+/// - `now`: where that same widget was drawn in the pass the touch came in, shown only
+///   when it differs from `hit`: that difference is the paint and the hit test coming
+///   apart. Taken then and not now, so a stale touch can't make two different widgets
+///   that happened to share an id look like one that moved.
+/// - `ptr`: the pointer position `egui` is interacting with this frame.
+/// - `px`: the pixel size the last frame was *rendered* at, and the points-to-pixels it was
+///   rendered with, against the pixel size the frame was *laid out* at (`vp` × `ppp`).
+///   `STRETCHED` on that line is a `wgpu` surface out of step with the window: see
+///   [`RENDERED_PX`].
+/// - `ref`: what the reference markers [`ground_truth`] draws claim to be, so a photo of
+///   the screen carries its own key.
 ///
-/// そして描かれるもの: 前パスのすべての対話可能な rect を上部200ポイント以内でマゼンタにします
-/// (上部バーのボタンで、タップが実際に着地する場所)、指が
-/// 着地した場所から離れた場所までの赤い線、そして hit widget の rect を黄色にします。マゼンタのボックスが
-/// それが属するアイコンの上に位置すれば、ヒットテストと描画は一致しません。線の
-/// 開始が指から離れて着地すれば、タッチ座標が誤って入ってきます。そして、そのすべての下に、
-/// [`ground_truth`] のマーカーがあります: 上のどの数も信頼する前に画面と照らす固定座標です。
-///
+/// And, drawn: every interactive rect of the last pass in the top 200 points in magenta
+/// (the top bar's buttons, where taps actually land), a red line from where the finger
+/// landed to where it left, and the hit widget's rect in yellow. If the magenta boxes sit
+/// above the icons they belong to, the hit test and the paint disagree; if the line's
+/// start lands away from the finger, the touch coordinates come in wrong. And, under all
+/// of it, [`ground_truth`]'s markers: fixed coordinates to check the screen against before
+/// trusting any number above.
 pub(super) fn touch_probe(ctx: &egui::Context) {
     use egui::{Color32, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
     use std::sync::Mutex;
     if !probing() {
         return;
     }
-    // 最後のタッチで、frame 間に保持されます。
+    // The last touch, kept between frames.
     static LAST: Mutex<Option<Tap>> = Mutex::new(None);
     let touches: Vec<(egui::Pos2, &'static str)> = ctx.input(|i| {
         i.events
@@ -705,8 +705,8 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
     });
     if !touches.is_empty() {
         let (now, click_ok) = ctx.input(|i| (i.time, i.pointer.could_any_button_be_click()));
-        // この frame のヒットテストで、前パスの widget rect 上で実行され、その
-        // 同じ widget がこのパスでどこにあるかです: 問題のすべてはそれらが一致するかどうかです。
+        // This frame's hit test, which ran on the last pass's widget rects, and where that
+        // same widget is in this pass: the whole question is whether those agree.
         let hit = ctx.viewport(|v| v.hits.click.as_ref().map(|w| (w.id, w.rect, w.interact_rect)));
         let hit = hit.map(|(id, rect, clip)| (id, rect, clip, ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect))));
         let mut last = LAST.lock().unwrap();
@@ -756,8 +756,8 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
             );
             match tap.hit {
                 Some((id, rect, clip, now)) => {
-                    // id 自体の `Debug` はそのソース名と同じ長さです: ボタンを
-                    // 区別するのに十分で、電話より広くはありません。
+                    // The id's own `Debug` is as long as its source name: enough of it to
+                    // tell the buttons apart, and no wider than a phone.
                     let name: String = format!("{id:?}").chars().take(22).collect();
                     text += &format!("\nhit {name} {}", r(rect));
                     if clip != rect {
@@ -772,8 +772,8 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
         }
         None => text += "\ntap -\nhit -",
     }
-    // 前 frame がレンダリングされたサイズと、それがレイアウトされたサイズとの対比です: 等しいのは
-    // サーフェスとウィンドウが離れていない場合のみです (`RENDERED_PX` を参照)。
+    // The size the last frame was rendered at against the size it was laid out at: equal
+    // unless the surface and the window have come apart (see `RENDERED_PX`).
     text += &match *RENDERED_PX.lock().unwrap() {
         Some(([w, h], ppp)) => {
             let (want_w, want_h) = (vp.width() * ppp, vp.height() * ppp);
@@ -785,7 +785,7 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
         }
         None => "\npx  -".to_owned(),
     };
-    // 下のマーカーが何であると主張するかで、画面の写真がそれ自体の凡例を持ちます。
+    // What the markers below claim, so a photo of the screen carries its own key.
     text += &format!(
         "\nref red 0,0 {0:.0}x{0:.0}, green {1:.0},{2:.0} {0:.0}x{0:.0}\n    box {3:.0},{4:.0} {5:.0}x{6:.0}, cross {7:.0},{8:.0}",
         REF_SIDE,
@@ -803,28 +803,28 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
         None => "\nptr -".to_owned(),
     };
 
-    // `layer_painter` は `content_rect` でクリップします。それは電話ではノッチの下から始まるため:
-    // これがないとプローブ自体の `vp` の輪郭はその上端を失い、下の参照
-    // マーカー — その要点のすべては、誰も
-    // 計算していない座標に位置することです — が、見る価値のある唯一の場所で切り取られてしまいます。
+    // `layer_painter` clips to `content_rect`, which on a phone starts below the notch:
+    // without this the probe's own `vp` outline loses its top edge, and the reference
+    // markers below — the whole point of which is that they sit at coordinates no one
+    // computed — would be cut off at the one place worth looking at.
     let painter = ctx
         .layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("touch-probe")))
         .with_clip_rect(Rect::EVERYTHING);
-    // アプリから見たウィンドウとノッチのない領域で、画面自体の
-    // 縁と対比します: 描かれたものと触れられたものが座標空間を共有するかの唯一の確認です。
+    // The window and the notch-free area as the app sees them, against the screen's own
+    // edges: the one check that what's drawn and what's touched share a coordinate space.
     painter.rect_stroke(vp.shrink(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
     painter.rect_stroke(ct.shrink(0.5), 0.0, Stroke::new(1.0, Color32::from_rgb(80, 160, 255)), StrokeKind::Inside);
-    // 前パスの hit rect で、上部バーがある場所です: これらが
-    // アイコンの上に位置しなければ、描画とヒットテストは離れています。
+    // The hit rects of the last pass, where the top bar is: if these don't sit on the
+    // icons, the paint and the hit test have come apart.
     for rect in ctx.interactive_rects_last_pass() {
         if rect.top() < vp.top() + 200.0 && rect.width() < vp.width() {
             painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(255, 0, 200)), StrokeKind::Inside);
         }
     }
     if let Some((_, rect)) = menu {
-        // 輪郭だけでなく塗りつぶします: 電話の写真では、白いアイコンの隣にある2ポイントの緑の線は
-        // アイコンの一部として読み取られやすく、問われている問題は
-        // まさにアイコンがこの rect の中にあるか、それとも全く別の場所にあるかです。
+        // Filled, not just outlined: on a photo of a phone a two-point green line next to
+        // a white icon is easy to read as part of the icon, and the question being asked
+        // is exactly whether the icon is inside this rect or somewhere else entirely.
         painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 255, 120, 60));
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0, 255, 120)), StrokeKind::Outside);
     }
@@ -835,13 +835,13 @@ pub(super) fn touch_probe(ctx: &egui::Context) {
             painter.rect_stroke(rect, 0.0, Stroke::new(2.0, Color32::YELLOW), StrokeKind::Outside);
         }
         let cross = Stroke::new(1.0, Color32::RED);
-        // それが着地した場所には十字、離れた場所には輪、そしてその間の転がりです。
+        // Where it landed, crossed; where it left, ringed; and the roll between them.
         painter.line_segment([tap.from - vec2(14.0, 0.0), tap.from + vec2(14.0, 0.0)], cross);
         painter.line_segment([tap.from - vec2(0.0, 14.0), tap.from + vec2(0.0, 14.0)], cross);
         painter.circle_stroke(tap.to, 8.0, cross);
         painter.line_segment([tap.from, tap.to], cross);
     }
-    // それが対象とする上部バーから離れ、下部のプレイヤーバーからも離れます。
+    // Clear of the top bar it's about, and of the player bar at the bottom.
     let at = pos2(vp.left() + 8.0, vp.top() + 210.0);
     let galley = painter.layout_no_wrap(text, FontId::monospace(10.0), Color32::WHITE);
     painter.rect_filled(Rect::from_min_size(at, galley.size()).expand(4.0), 4.0, Color32::from_black_alpha(200));

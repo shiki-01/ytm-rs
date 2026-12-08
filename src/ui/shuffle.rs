@@ -1,7 +1,7 @@
-//! 人にとってランダムに聞こえる shuffle: 1 人の artist の曲が queue 全体に広がって配置され、
-//! 連続して並ばず、その album もその中に広がって配置される。
-//! Spotify の "dithered" shuffle (2014): 各 artist の曲はランダムな開始位置から均等な間隔の位置を得て、
-//! それぞれ位置が少しずつずれ、すべてが位置順に merge される。
+//! Shuffle that sounds random to a person: one artist's songs spread out across the
+//! queue instead of landing back to back, and their albums spread out among them.
+//! Spotify's "dithered" shuffle (2014): each artist's songs get evenly spaced places
+//! from a random start, each a little off its spot, and all merge by place.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -9,17 +9,17 @@ use std::collections::{BinaryHeap, HashMap};
 use super::queue::Queue;
 use crate::model::Track;
 
-/// `before` の後に再生される `v` を shuffle する。可能な順序がある場合は、同じ artist の曲を 2 曲連続させず、
-/// `before` の最後の artist の曲を最初にもしない。可能な順序がない場合は、
-/// (ほとんどが 1 人の artist の場合) 連続する曲数を可能な限り少なくする。
+/// Shuffle `v`, which plays after `before`. No two songs by one artist in a row, nor the
+/// first by the artist that ends `before`, where any order can manage that; where none
+/// can (mostly one artist), as few in a row as can be.
 pub fn shuffle(v: &mut [Track], before: &[Track]) {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     spread(v, before, &mut Rng::new(seed));
 }
 
-/// `q` の代わりに shuffle して再生しようとする list: 再生中の曲の後に続き、その曲は
-/// 最初にはならない (その Play は一時停止するだけである)。また、`q` が除外する explicit な曲は
-/// 最後に配置し、除外しても同じ artist の曲が 2 曲連続しないようにする。
+/// A list about to play shuffled in place of `q`'s: after its song playing, which doesn't
+/// go first (its Play would only pause it), and with the explicit songs `q` leaves out
+/// put last, so leaving them out doesn't bring two by one artist together.
 pub fn shuffle_to_play(t: &mut [Track], q: &Queue) {
     let mut shown = t.len();
     if q.hide_explicit {
@@ -35,7 +35,7 @@ pub fn shuffle_to_play(t: &mut [Track], q: &Queue) {
 
 fn spread(v: &mut [Track], before: &[Track], rng: &mut Rng) {
     let artists = groups(v.iter().enumerate().map(|(i, t)| (i, artist(t))));
-    // 各 artist の曲を順序付きで: album が順番に交代し、各 album の曲は shuffle される。
+    // Each artist's songs in order: their albums taking turns, each album's songs shuffled.
     let songs: Vec<Vec<usize>> = artists
         .iter()
         .map(|songs| {
@@ -48,7 +48,7 @@ fn spread(v: &mut [Track], before: &[Track], rng: &mut Rng) {
             merge(&albums, None, rng)
         })
         .collect();
-    // `before` の最後の artist と、その artist の曲が連続して終わる数。
+    // The artist that ends `before`, and how many of theirs in a row it ends with.
     let last = before.last().and_then(artist).and_then(|k| {
         let g = artists.iter().position(|s| artist(&v[s[0]]).as_ref() == Some(&k))?;
         Some((g, before.iter().rev().take_while(|t| artist(t).as_ref() == Some(&k)).count()))
@@ -60,31 +60,31 @@ fn spread(v: &mut [Track], before: &[Track], rng: &mut Rng) {
     }
 }
 
-/// `groups` のすべての item: 各 group に均等な間隔の位置が (その順序で) 与えられ、
-/// すべてが位置順に merge され、`last` を数えて、同じ group の連続を可能な限り少なくする:
-/// `last` は直前の group と、その item が連続して終わった数である。
+/// All of `groups`' items: each group's given evenly spaced places (in its order) and
+/// all merged by place, with as few from one group in a row as can be, counting `last`:
+/// the group just before, and how many of its items in a row that ended with.
 ///
-/// Heap により大規模な library でも高速に処理できる: 各 item は group の数によらず数 step で処理でき、
-/// 各 item についてすべての group を調べる方法では数秒かかっていた。
+/// Heaps keep it quick for a big library: each item costs a few steps whatever the
+/// number of groups, where looking through every group for each item took seconds.
 fn merge(groups: &[Vec<usize>], last: Option<(usize, usize)>, rng: &mut Rng) -> Vec<usize> {
     let placed: Vec<Vec<(f64, usize)>> = groups.iter().map(|g| dither(g, rng)).collect();
     let n = placed.iter().map(Vec::len).sum::<usize>();
-    // どの順序でも達成できる連続数の最小値: group の run (`last` の場合は、前に続く最初の run) では、
-    // 2 つの run の間に他の group の item が 1 つ必要である。
+    // The fewest in a row any order manages: a group's runs (for `last`'s, the first going
+    // on from before) need one of the others between each two.
     let ahead = |g| last.filter(|l| l.0 == g).map_or(0, |l| l.1);
     let most = placed.iter().enumerate().map(|(g, q)| (q.len() + ahead(g)).div_ceil(n - q.len() + 1)).max().unwrap_or(1).max(1);
-    // 各 group の進行位置と、残りの数。
+    // How far into each group, and how many it has left.
     let mut taken = vec![0; placed.len()];
     let left_in = |g: usize, taken: &[usize]| placed[g].len() - taken[g];
-    // 各 group の次の place (最も早い順) と、各 group の残り数 (多い順)。
-    // 既に取得された item の entry や、変更された count の entry は skip される。
+    // Each group's next place, earliest first; and each group by how many it has left, most
+    // first. An entry for an item already taken, or a count since changed, is skipped.
     let mut fronts: BinaryHeap<Reverse<Front>> = placed.iter().enumerate().filter(|(_, q)| !q.is_empty()).map(|(g, q)| Reverse(Front { place: q[0].0, group: g, at: 0 })).collect();
     let mut sizes: BinaryHeap<(usize, Reverse<usize>)> = placed.iter().enumerate().map(|(g, q)| (q.len(), Reverse(g))).collect();
     let (mut order, mut last) = (Vec::with_capacity(n), last.map(|l| l.0));
     for left in (1..=n).rev() {
-        // 他の group では run をその短さに保てないほど残りが多い group は今すぐ処理する
-        // (該当するのは最大の group のみである: 2 つ同時では残り数を超えるため)。それ以外は、
-        // 最後の group 以外で最も早い place を持つ group を選ぶ。
+        // A group with too many left for the others to keep its runs that short goes now
+        // (only the biggest can be: two at once would need more than are left); otherwise
+        // the earliest place by another group than the last.
         while sizes.peek().is_some_and(|&(len, Reverse(g))| len != left_in(g, &taken)) {
             sizes.pop();
         }
@@ -103,11 +103,11 @@ fn merge(groups: &[Vec<usize>], last: Option<(usize, usize)>, rng: &mut Rng) -> 
     order
 }
 
-/// group の次の item。place 順 (同点の場合は group 順)。
+/// A group's next item, by its place (and the group, for a tie).
 struct Front {
     place: f64,
     group: usize,
-    /// group の何番目の item か: 取得されると、その group の次ではなくなる。
+    /// Which of the group's items: no longer its next once that's taken.
     at: usize,
 }
 
@@ -131,7 +131,7 @@ impl PartialEq for Front {
 
 impl Eq for Front {}
 
-/// 次の item の place が最も早く、`skip` 以外の group。
+/// The group whose next item has the earliest place, other than `skip`.
 fn earliest(fronts: &mut BinaryHeap<Reverse<Front>>, taken: &[usize], skip: Option<usize>) -> Option<usize> {
     let mut held = None;
     let found = loop {
@@ -148,15 +148,15 @@ fn earliest(fronts: &mut BinaryHeap<Reverse<Front>>, taken: &[usize], skip: Opti
     found
 }
 
-/// `items` に対する 0..1 の均等な間隔の place (その順序で): ランダムな start から、各 place は
-/// 間隔の 10 分の 1 までその位置からずれる (そのため隣接する item を超えることはない)。
+/// Evenly spaced places in 0..1 for `items`, in their order: from a random start, each up
+/// to a tenth of the spacing off its spot (so never past its neighbours).
 fn dither(items: &[usize], rng: &mut Rng) -> Vec<(f64, usize)> {
     let (n, start) = (items.len() as f64, rng.unit());
     items.iter().enumerate().map(|(j, &i)| ((j as f64 + start + (rng.unit() - 0.5) * 0.2) / n, i)).collect()
 }
 
-/// key で group 化された `items` (最初に現れた順)。key がない item はそれ自体が 1 つの group
-/// になる。
+/// `items` grouped by key, in order of first appearance; one without a key is a group
+/// of its own.
 fn groups(items: impl Iterator<Item = (usize, Option<String>)>) -> Vec<Vec<usize>> {
     let mut at = HashMap::new();
     let mut out: Vec<Vec<usize>> = Vec::new();
@@ -169,7 +169,7 @@ fn groups(items: impl Iterator<Item = (usize, Option<String>)>) -> Vec<Vec<usize
     out
 }
 
-/// 曲の (最初の) artist (名前による): 一部の row は channel id なしで名前だけを指定する。
+/// The song's (first) artist, by name: some rows name one without a channel id.
 fn artist(t: &Track) -> Option<String> {
     key(t.artists.first().map(|a| a.name.as_str()))
 }
@@ -178,7 +178,7 @@ fn key(name: Option<&str>) -> Option<String> {
     name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty())
 }
 
-/// xorshift64: shuffle には本格的な RNG crate は不要である。
+/// xorshift64: shuffling doesn't need a real RNG crate.
 struct Rng(u64);
 
 impl Rng {
@@ -197,7 +197,7 @@ impl Rng {
         (self.next() % n as u64) as usize
     }
 
-    /// 0..1 の範囲。
+    /// In 0..1.
     fn unit(&mut self) -> f64 {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64
     }
@@ -209,7 +209,7 @@ mod tests {
     use crate::model::{Link, Track};
     use crate::ui::queue::{Queue, Repeat};
 
-    /// `songs` は "artist/album/title" 形式である。
+    /// `songs` as "artist/album/title".
     fn tracks(songs: &[&str]) -> Vec<Track> {
         songs
             .iter()
@@ -239,7 +239,7 @@ mod tests {
         artists(v).windows(2).filter(|w| w[0] == w[1] && !w[0].is_empty()).count()
     }
 
-    /// 1 人の artist による連続の最大数。
+    /// The most by one artist in a row.
     fn longest(v: &[Track]) -> usize {
         let a = artists(v);
         (0..a.len()).map(|i| a[i..].iter().take_while(|x| **x == a[i]).count()).max().unwrap_or(0)
@@ -251,7 +251,7 @@ mod tests {
         for seed in 0..500 {
             assert_eq!(repeats(&shuffled(&songs, &[], seed)), 0, "seed {seed}");
         }
-        // ちょうど半分が 1 人の artist の曲: 1 曲おきになる。
+        // Exactly half by one artist: every other song.
         let half = ["a/x/1", "a/x/2", "a/x/3", "b/y/1", "c/z/1", "d/w/1"];
         for seed in 0..500 {
             assert_eq!(repeats(&shuffled(&half, &[], seed)), 0, "seed {seed}");
@@ -265,7 +265,7 @@ mod tests {
             assert_ne!(artists(&v)[0], "a", "seed {seed}");
             assert_eq!(repeats(&v), 0, "seed {seed}");
         }
-        // 一部の repeat が避けられない場合でも、再生中の曲の直後にはならない。
+        // When some repeat can't be helped, it isn't right after the song playing.
         for seed in 0..200 {
             assert_eq!(artists(&shuffled(&["a/x/1", "a/x/2", "b/y/1"], &["a/x/0"], seed)), ["b", "a", "a"], "seed {seed}");
         }
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn a_run_before_counts_whole() {
-        // 再生中の曲と次の曲が 1 人の artist の曲: その後に同じ artist の 3 曲目は続かない。
+        // The song playing and the next are by one artist: no third of theirs after them.
         for seed in 0..200 {
             let mut v = tracks(&["a/x/0", "a/x/9"]);
             v.extend(shuffled(&["a/x/1", "a/x/2", "b/y/1"], &["a/x/0", "a/x/9"], seed));
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn mostly_one_artist_still_spreads_out() {
-        // 9 曲中 6 曲が 1 人の artist の曲: 連続は最大で 2 曲まで。
+        // Six by one artist among nine: never more than two in a row.
         let songs = ["a/x/1", "a/x/2", "a/x/3", "a/x/4", "a/x/5", "a/x/6", "b/y/1", "c/z/1", "d/w/1"];
         for seed in 0..500 {
             let v = shuffled(&songs, &[], seed);
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn an_artists_albums_take_turns() {
-        // 2 曲ずつの album が 2 つ: 交互になる (どちらが先でもよい)。
+        // Two albums of two: alternating (whichever comes first).
         for seed in 0..200 {
             let v = shuffled(&["a/x/1", "a/x/2", "a/y/1", "a/y/2"], &[], seed);
             let albums: Vec<String> = v.iter().map(|t| t.album.as_ref().unwrap().name.clone()).collect();
@@ -318,7 +318,7 @@ mod tests {
             let songs: Vec<String> = (0..count).map(|i| format!("{}/{}/{i}", rng.below(by), rng.below(3))).collect();
             let songs: Vec<&str> = songs.iter().map(String::as_str).collect();
             let v = shuffled(&songs, &[], seed);
-            // 最も多く再生される artist の曲は、その run の間に他の曲が必要である。
+            // The most-played artist's songs need the others between their runs.
             let a = artists(&v);
             let most = a.iter().map(|x| a.iter().filter(|y| *y == x).count()).max().unwrap();
             assert_eq!(longest(&v), most.div_ceil(a.len() - most + 1), "seed {seed}: {a:?}");
@@ -339,7 +339,7 @@ mod tests {
             played.replace(t, 0, None);
             assert_eq!(artists(&played.tracks), ["a", "b", "a"]);
         }
-        // 再生中の曲も最初にはならない。
+        // Nor does the song playing go first.
         let mut q = Queue::new(Repeat::Off);
         q.replace(tracks(&["a/x/1"]), 0, None);
         for _ in 0..50 {
@@ -351,13 +351,13 @@ mod tests {
 
     #[test]
     fn a_big_library_shuffles_quickly() {
-        // 最も遅い種類: すべての曲がそれぞれ固有の artist の曲 (または artist なし)。
+        // The slowest kind: every song by an artist of its own (or none).
         for artist in ["", "a"] {
             let songs: Vec<String> = (0..5000).map(|i| format!("{artist}{}/x/{i}", if artist.is_empty() { String::new() } else { i.to_string() })).collect();
             let songs: Vec<&str> = songs.iter().map(String::as_str).collect();
             let start = std::time::Instant::now();
             assert_eq!(repeats(&shuffled(&songs, &[], 1)), 0);
-            // debug build で約 1 s。遅い CI runner 向けにそれよりはるかに余裕を持たせている。
+            // About 1 s in a debug build; far more room than that for slow CI runners.
             assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
         }
     }
@@ -366,15 +366,15 @@ mod tests {
     fn edge_cases() {
         assert!(shuffled(&[], &["a/x/0"], 1).is_empty());
         assert_eq!(shuffled(&["a/x/1"], &["a/x/0"], 1)[0].id, "a/x/1");
-        // artist が 1 人: それでもすべての曲が含まれ、何らかの順序で並ぶ。
+        // One artist: still every song, in some order of all of them.
         let one: std::collections::HashSet<_> = (0..50).map(|s| shuffled(&["a/x/1", "a/x/2", "a/x/3"], &[], s)[0].id.clone()).collect();
         assert_eq!(one.len(), 3);
-        // artist がない曲は repeat として数えられない。
+        // Songs with no artist never count as a repeat.
         assert_eq!(repeats(&shuffled(&["/x/1", "/x/2", "/x/3", "a/y/1"], &[], 3)), 0);
     }
 
-    /// 最初に書かれた merge: 各 item についてすべての group を調べる。大規模な library では遅いが、
-    /// 明らかに正しい。
+    /// The merge as first written, looking through every group for each item: slow for a
+    /// big library, but plainly right.
     fn merge_simple(groups: &[Vec<usize>], last: Option<(usize, usize)>, rng: &mut Rng) -> Vec<usize> {
         use std::collections::VecDeque;
         let mut queues: Vec<VecDeque<(f64, usize)>> = groups.iter().map(|g| dither(g, rng).into()).collect();
@@ -402,7 +402,7 @@ mod tests {
     fn the_quick_merge_gives_the_same_order_as_the_simple_one() {
         let mut make = Rng::new(5);
         for seed in 0..3000 {
-            // 数個から数百個の group、サイズは任意、一部は空。前に run がある場合もある。
+            // A few groups to a few hundred, of any sizes, some empty; sometimes a run before.
             let count = 1 + make.below(if seed % 10 == 0 { 300 } else { 12 });
             let mut next = 0;
             let groups: Vec<Vec<usize>> = (0..count)

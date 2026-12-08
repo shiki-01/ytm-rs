@@ -1,6 +1,6 @@
-//! ページ本体。広い window では、各ページは遷移時に fade しながらせり上がり、
-//! 狭い window では、来た方向の端から全体が slide して入ります。これは
-//! `edge_swipe::back` 自体の方向と一致します (`page()` を参照)。
+//! Page bodies. Every page fades and rises in when navigated to on a wide window; on a
+//! narrow one it instead slides the whole way in from the edge it came from, matching
+//! `edge_swipe::back`'s own direction (see `page()`).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -24,17 +24,17 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
     if t < 1.0 {
-        // fade-in は、他に frame を描画するものがなくても完了します。
+        // The fade-in finishes even when nothing else is drawing frames.
         ui.ctx().request_repaint();
     }
     if app.narrow {
-        // スマートフォンらしい感触です。新しいページは、来た方向の端から全体が
-        // slide して入ります (深く進む場合は右から、戻る場合は左からで、これは
-        // `edge_swipe::back` が読み取る端と同じです)。以下で説明する広い window の穏やかな
-        // fade-and-rise とは異なります。ここでは fade は使いません。push/pop は dissolve ではなく clean な切り替えです。
-        // 各 item 自体の小さな rise (`arrive::item`) も無効化されます。ページ全体が横に
-        // 移動している上にこれがあると、plain な fade ではなく斜めに飛ぶように
-        // 見えるためです。
+        // A phone's own feel: the new page slides the whole way in from the edge it
+        // came from (the right going deeper, the left coming back — the same edge
+        // `edge_swipe::back` reads from), rather than the wide window's gentle
+        // fade-and-rise below. No fade here: a push/pop is a clean cut, not a dissolve.
+        // Its items' own little rise (`arrive::item`) is turned off too, on top of the
+        // whole page already moving sideways it read as a diagonal flight instead of a
+        // plain fade.
         arrive::set_rise(ui.ctx(), false);
         let clip = ui.max_rect();
         let dx = clip.width() * (1.0 - t) * if app.page_back { -1.0 } else { 1.0 };
@@ -80,18 +80,18 @@ fn page_body(app: &mut App, ui: &mut Ui, now: f64, t: f32) {
         let bar = &mut ui.spacing_mut().scroll;
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
     }
-    // 各ページ (各 album、各 search) は独自の scroll 位置を保持します。
-    // search の Show all も同様で、閉じると結果があった場所に戻ります。
+    // Each page (each album, each search) keeps its own scroll position.
+    // A search's Show all too, so closing it goes back to where the results were.
     let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
-    // window の右端です。window の resize が行われる場所から離します。
+    // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
-    // 開発用 hook です。YTM_SCROLL=<px> でページの scroll を固定し、下部 section の screenshot 用に使います。
+    // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
-    // 狭い window 自体の遷移は横方向の slide (`page`) です。この小さな
-    // 追加の settle は、広い window の fade-and-rise に重ねると、そうしない場合に
-    // 下で上方向の動きとして見えてしまうためです。
+    // The narrow window's own transition is a sideways slide (`page`); this little
+    // extra settle, on top of the wide window's fade-and-rise, would still read as
+    // upward motion underneath it otherwise.
     let settle = if app.narrow { 0.0 } else { 18.0 * (1.0 - t) };
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
@@ -112,11 +112,11 @@ fn page_body(app: &mut App, ui: &mut Ui, now: f64, t: f32) {
     });
     app.page_scrolled = out.state.clamped_offset().y;
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
-    // home の infinite scroll です。下部に近づいたら次の shelf 群を取得します。
+    // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
         if let Some(h) = &mut app.home {
-            // 取得に失敗しても何も報告されません (quiet な request です)。後で retry できるようにします。
+            // A failed fetch reports nothing (it's a quiet request): allow a retry later.
             if h.loading_more.is_some_and(|t| now - t > 20.0) {
                 h.loading_more = None;
             }
@@ -130,7 +130,7 @@ fn page_body(app: &mut App, ui: &mut Ui, now: f64, t: f32) {
     }
 }
 
-/// すべての song row が app から必要とするもの。frame ごとに1回集めます。
+/// What every song row needs from the app, gathered once per frame.
 pub(super) struct Rows {
     current: widgets::PlayingSong,
     playing: bool,
@@ -150,7 +150,7 @@ impl Rows {
         }
     }
 
-    /// `t` が一覧に表示されるかどうかです。非表示対象の間は explicit な song ではありません。
+    /// `t` is listed: it isn't an explicit song while those are hidden.
     pub(super) fn shows(&self, t: &Track) -> bool {
         !(self.hide_explicit && t.explicit)
     }
@@ -174,11 +174,11 @@ impl Rows {
     }
 }
 
-/// ページの data がまだ届いていない場合です。読み込み中は shimmer する placeholder を表示し、
-/// request が失敗した場合は retry を表示します。
+/// A page's data hasn't arrived: shimmering placeholders while it loads, a retry if the
+/// request failed.
 fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
     if app.load_failed {
-        // offline の場合です。静かに再度問い合わせ、長引くほど間隔を広げます。到達できれば読み込みます (#366)。
+        // Offline: asked again quietly, less often the longer it lasts; reachable, it loads (#366).
         if app.offline {
             let mut next = *app.online_check.get_or_insert(now + app.online_wait);
             if now >= next {
@@ -209,12 +209,12 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
     }
 }
 
-/// ページの main の Play button です。このページの album / playlist / artist が
-/// 再生中の場合は Pause を表示し、既に読み込み済みの場合は再開ではなく toggle します。
+/// A page's main Play button. Shows Pause while this page's album / playlist / artist
+/// is playing, and toggles instead of restarting when it's already loaded.
 fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, tracks: &[Track], find: &ListFind, page: &Page) {
     let active = widgets::active_state(ui, target);
     let (label, glyph) = if active == Some(true) { (crate::tr!("ui-pause"), icon::PAUSE) } else { (crate::tr!("ui-play"), icon::PLAY) };
-    // button の下に配置します。button が自身の位置を示した後に置きます。
+    // Under the button, placed once the button has said where it is.
     let shadow_at = ui.painter().add(egui::Shape::Noop);
     let resp = pill(ui, label, Some(glyph), true);
     if let Some([y, blur, a]) = crate::preset::active().app.header_play_shadow {
@@ -231,7 +231,7 @@ fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, tracks: &[Tra
     }
 }
 
-/// list の Play button です。`page` 上で sort された順序で、先頭からすべて再生します。
+/// A list's Play button: all of it from the top, in the order it's sorted on `page`.
 fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
     match find.sorted(page, tracks) {
         Some(order) => Action::PlayFound(order.iter().map(|&i| tracks[i].clone()).collect(), 0),
@@ -254,9 +254,9 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
     });
 }
 
-/// column に `rows` 行ずつ配置された song 群で、横に scroll します (Quick picks)。
-/// song を click するとその radio が開始します。矢印が末尾に到達したかどうかを返します。そこでは
-/// `more` を取り込む場合があります。
+/// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
+/// song starts its radio. Returns whether the arrows reached the end, where there can be
+/// `more` to bring in.
 #[allow(clippy::too_many_arguments)]
 fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, more: bool) -> bool {
     let g = arrive::group(ui, id);
@@ -287,20 +287,20 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     reached_end
 }
 
-/// song list の置き場所です。その選択が属するページと、自身の
-/// playlist かどうか (song を取り除けるかどうか) です。
+/// Where a song list lives: the page its selection belongs to, and whether it's your own
+/// playlist (so songs can be taken out of it).
 struct ListCtx<'a> {
     sel: &'a mut Selection,
     find: &'a ListFind,
     drag: &'a mut Option<RowDrag>,
-    /// row を drag して別の順序にできます。
+    /// Rows can be dragged into another order.
     movable: bool,
     page: &'a Page,
     own: bool,
 }
 
-/// 長い song list です。画面上の row のみを構築します。1つを click するとそこから `tracks` を再生するか、
-/// 選択中はそれを選択します。Ctrl-click で1曲、Shift-click で連続した範囲を選択します。
+/// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
+/// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
     let ListCtx { sel, find, drag, movable, page, own } = cx;
@@ -308,21 +308,21 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let selecting = sel.on(page);
     let mods = ui.input(|i| i.modifiers);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
-    // 順序を変更できるのは、独自の順序を持つ list 全体のみです。非表示の explicit な song は
-    // 別として、row は表示中のものの間で drag され、その後 list 全体の中で数え直されます。
+    // Only the whole list in its own order has an order to change. Hidden explicit songs
+    // aside: rows are dragged among the ones on show, then counted back in the whole list.
     let reordered = find.reordered(page);
     let movable = movable && !selecting && !find.searching(page) && !reordered;
     let n = shown.as_ref().map_or(tracks.len(), Vec::len);
-    // drag 中に表示中の row が変わると (find に入力されるなど) 別の list になります。drag は終了します。
+    // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
     let g = arrive::group(ui, ("list", page));
     widgets::visible_rows(ui, n, |ui, k| {
         let i = shown.as_ref().map_or(k, |s| s[k]);
         let t = &tracks[i];
-        // song と場所の両方を key とします。順序がその下で変わると、song の開いた menu は
-        // 別の song のものになるのではなく閉じます。
+        // Keyed on the song as well as the place: a song's open menu closes when the order
+        // changes under it, instead of turning into another song's.
         ui.push_id(&t.id, |ui| {
-            // どの song も sidebar の playlist へ drag できます。
+            // Any song can be dragged onto a playlist in the sidebar.
             row_drag::grip(ui, drag, drag_list, k, t);
             let o = RowOpts {
                 selected: selecting.then(|| sel.rows.contains(&i)),
@@ -332,11 +332,11 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             };
             if arrive::item(ui, g, k, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
                 if selecting || mods.command || mods.shift {
-                    // 連続した選択は、表示中の row を画面上の順序で選んだものです。
+                    // A run of picks is of the rows on show, in their order on screen.
                     sel.pick(page, i, mods.shift, shown.as_deref());
                 } else if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
-                    // 表示中のものが、その順序で再生されます。(非表示の explicit な song のみの場合、queue は
-                    // それらを除外します。)
+                    // What's on show plays, in its order. (Hidden explicit songs alone: the queue
+                    // leaves those out.)
                     acts.push(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k));
                 } else {
                     acts.push(Action::Play(tracks.to_vec(), i));
@@ -347,26 +347,26 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     if !movable {
         row_drag::carry(ui, drag, drag_list);
     } else if let Some(d) = row_drag::feedback(ui, drag, drag_list, row_drag::Rows { top, first: 0, lowest: 0, end: n, accent: rows.accent, spaced: None }) {
-        // 表示中の最後の row を過ぎた位置が、list 全体 の末尾です。
+        // Past the last row on show is the end of the whole list.
         let whole = |r: usize| shown.as_ref().map_or(r, |s| s.get(r).copied().unwrap_or(tracks.len()));
         acts.push(Action::PlaylistMove { from: whole(d.from), gap: whole(d.gap), id: d.id });
     }
 }
 
-/// Sort button と、ページの song list を絞り込む box です。button の row の
-/// 右端に配置します。
+/// The Sort button and the box that narrow a page's song list, against the right edge of
+/// its row of buttons.
 fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
     find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true);
 }
 
-/// Sort button の次に find box です。`right` は row の右端に配置します。自身の
-/// playlist (`saved` にその順序があります) は YouTube Music の Sort を使い、それ以外は app 独自のものを使います。
-/// `busy` は当面 sort できない場合、`sorting` はその sort が進行中の場合です。
+/// The Sort button, then the find box; `right`: against the right edge of the row. Your own
+/// playlist (`saved` has its orders) gets YouTube Music's Sort, the rest the app's own;
+/// `busy`: it can't be sorted for now; `sorting`: because a sort of it is under way.
 #[allow(clippy::too_many_arguments)]
 fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool) {
     let avail = ui.available_width();
     if right && avail >= super::find::BOX_W + SORT_W + 16.0 {
-        // 独自の高さを持つ row です。広い button row の右端に配置します。
+        // A row of its own height: against the right edge of a wide button row.
         ui.allocate_ui_with_layout(vec2(avail, 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             find_field(ui, find, sel, page, tracks);
             match page {
@@ -389,7 +389,7 @@ fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
     }
 }
 
-/// 検索対象が変わると、見えなくなった選択は残りません。
+/// What's looked for changing leaves no picks behind that can't be seen.
 fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
     if find.show(ui, page, tracks) && sel.page.as_ref() == Some(page) {
         sel.rows.clear();
@@ -397,15 +397,15 @@ fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
     }
 }
 
-/// [`sort_pill`] が占める幅です。最も広い場合の値です。
+/// The room [`sort_pill`] takes, at its widest.
 const SORT_W: f32 = 175.0;
 
-/// `page` の list を表示できる順序です。独自の順序が先頭です。album の場合は None で、
-/// track の順序を保持します。
+/// The orders `page`'s list can be shown in, its own order first. None for an album, which
+/// keeps its track order.
 fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
-    // 新しいものが先に来る list は反転できます。見るためだけに YouTube Music 独自の sort を読み込むことは
-    // できません。最初の100曲を過ぎると、その page は sort されていない状態で返るためです。(自身の
-    // playlist は代わりにその menu を使い、順序を保存します。`saved_sort_pill` を参照してください。)
+    // Lists that come newest first can turn around. Loading YouTube Music's own sorts just to
+    // look can't be used: past the first 100 songs its pages come back unsorted. (Your own
+    // playlists use its menu instead, which saves the order: see `saved_sort_pill`.)
     let (own, newest_first) = match page {
         Page::Playlist(id) if id == super::LIKED_MUSIC => (crate::tr!("ui-recently-liked"), true),
         Page::Playlist(_) => (crate::tr!("ui-custom-order"), false),
@@ -425,7 +425,7 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
     options
 }
 
-/// list の Sort button です。その順序は menu 内にあります。list がまだ届いている間は表示されません。
+/// A list's Sort button, with its orders in a menu. Away while the list is still coming in.
 fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
     let options = sort_options(page);
     if options.is_empty() || find.holding(page) {
@@ -447,18 +447,18 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
     });
 }
 
-/// 自身の playlist の Sort button です。YouTube Music の順序で、そこでのように playlist に保存され、
-/// その後新しい順序で再読み込みされます。list がまだ届いている間は表示されません。
+/// Your own playlist's Sort button: YouTube Music's orders, saved to the playlist as there,
+/// which then loads again in the new order. Away while the list is still coming in.
 #[allow(clippy::too_many_arguments)]
 fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>) {
     if find.holding(page) {
         return;
     }
-    // ここで選んだ順序で届きます。その上に app 独自の sort は重ねません。
+    // It comes in the order picked here: none of the app's own sorts on top.
     if find.sort(page) != Sort::Default {
         find.set_sort(page, Sort::Default);
     }
-    // 一度に1つの sort です。check されたものは、playlist が再読み込みされるまで古い状態です。
+    // One sort at a time: what's ticked is stale until the playlist has loaded again.
     let label = match saved.iter().find(|s| s.on && !s.manual) {
         _ if sorting => crate::tr!("ui-sorting").to_owned(),
         Some(s) => tr!("ui-sort-by", name = s.name.as_str()),
@@ -475,7 +475,7 @@ fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, save
     });
 }
 
-/// list ページの "Select" button です。選択 mode の on/off を切り替えます。
+/// A list page's "Select" button: turns select mode on and off.
 fn select_pill(ui: &mut Ui, sel: &mut Selection, page: &Page) {
     let on = sel.on(page);
     if pill(ui, if on { crate::tr!("ui-done") } else { crate::tr!("ui-select") }, Some(icon::LIST_CHECKS), false).clicked() {
@@ -483,7 +483,7 @@ fn select_pill(ui: &mut Ui, sel: &mut Selection, page: &Page) {
     }
 }
 
-/// ページが一覧表示する song 群と、それが自身の playlist のものかどうかです。
+/// The songs a page lists, and whether they're your own playlist's.
 fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
     match page {
         Page::Album(id) | Page::Playlist(id) => {
@@ -498,16 +498,16 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
     }
 }
 
-/// 選択中は、ページ下部に浮かぶ bar で、選択したものに対する操作を示します。
+/// While selecting: a bar floating over the bottom of the page with what to do with the picks.
 fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     if !app.selection.on(page) {
         return;
     }
     let Some((tracks, own)) = selectable(app, page) else { return };
-    // find で list が絞り込まれている場合、"all" は表示中のものです。
+    // With a list narrowed by find, "all" is what's on show.
     let shown = app.find.rows(page, tracks);
     let n = shown.as_ref().map_or(tracks.len(), Vec::len);
-    // 画面上の順序です。
+    // In the order on screen.
     let picked: Vec<Track> = match &shown {
         Some(s) => s.iter().filter(|i| app.selection.rows.contains(i)).map(|&i| tracks[i].clone()).collect(),
         None => app.selection.rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect(),
@@ -515,7 +515,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     let all = !picked.is_empty() && picked.len() == n;
     let all_liked = !picked.is_empty() && picked.iter().all(|t| app.liked.contains(&t.id));
     let unlike_target = all_liked.then(|| egui::Id::unique((page, picked.iter().map(|track| (&track.id, &track.stands_for)).collect::<Vec<_>>())));
-    // 余裕がある場合は label 付き button、window が狭い場合は tooltip 付き icon です。
+    // Labelled buttons when there's room, icons with tooltips when the window is narrow.
     let wide = area.width() > 820.0;
     let button = |ui: &mut Ui, label: &str, glyph: char, primary: bool| {
         if wide { pill(ui, label, Some(glyph), primary) } else { widgets::icon_button(ui, glyph, 18.0, label, false) }
@@ -526,7 +526,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     egui::Area::new(egui::Id::unique("selection-bar"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
-        // 浮かぶ player bar の上にページが潜る、その上方に配置します。
+        // Above a floating player bar the page runs under.
         .fixed_pos(pos2(area.center().x, area.bottom() - 18.0 - app.page_insets[1]))
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -579,7 +579,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     app.actions.extend(acts);
 }
 
-// ------------------------------------------------------------------ ホーム
+// ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
     if let Some(h) = &app.home
@@ -597,15 +597,15 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
             }
         };
         if app.narrow {
-            // スマートフォンでこれらを2行目に折り返すと、それだけで画面の大部分を占めていました。
-            // filter pill の row であり、section 全体ではないためです。すぐ下の shelf と同様に、単一の
-            // scroll する row にすることで、代わりに幅を使います。
+            // Wrapping these onto a second line, on a phone, was most of a screenful by
+            // itself for what's a row of filter pills, not a whole section — a single
+            // scrolling row, like the shelf right below, uses the width instead.
             widgets::h_free_scroll(ui, "home-chips", |ui| ui.horizontal(row));
         } else {
             ui.horizontal_wrapped(row);
         }
     }
-    // refresh では現在の feed を表示し続けます。skeleton は空の場合のみです。
+    // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
         placeholder(app, ui, now, 3, CARD);
         return;
@@ -618,7 +618,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let mut more_picks = None;
     let picks = crate::model::quick_picks(&h.shelves, app.locale.hl);
-    // 各 chip の feed は独自に scroll します。
+    // Each chip's feed scrolls on its own.
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
     for (i, s) in h.shelves.iter().enumerate() {
         let id = format!("{:?}", ("home", i, &s.title, chip));
@@ -657,7 +657,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// shelf の title の下で横に scroll する card 群です。
+/// Cards scrolling sideways under a shelf's title.
 #[allow(clippy::too_many_arguments)]
 fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card]) {
     let g = arrive::group(ui, id);
@@ -672,7 +672,7 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
     });
 }
 
-// ------------------------------------------------------------------ 探索
+// ------------------------------------------------------------------ explore
 
 fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     page_title(ui, crate::tr!("nav-explore"));
@@ -692,7 +692,7 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// 標準の browse label を翻訳し、YouTube の title と filter params はそのまま保持します。
+/// Translate standard browse labels while keeping YouTube's titles and filter params intact.
 fn browse_label(title: &str) -> &str {
     match title {
         "Moods & genres" => tr!("nav-mood-genres"),
@@ -746,14 +746,14 @@ fn browse_label(title: &str) -> &str {
     }
 }
 
-/// Moods & genres の group です。その category を収まるだけの column 数で配置し、各 category はそのページを開きます。
+/// A group of Moods & genres: its categories in as many columns as fit, each opening its page.
 fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
     let arr = arrive::group(ui, ("moods", &g.title));
     arrive::item(ui, arr, 0, 10.0, |ui| shelf_header(ui, browse_label(&g.title), None, None, None));
     let gap = 14.0;
     let w = ui.available_width();
     let cols = ((w + gap) / (190.0 + gap)).floor().max(1.0);
-    // 正確な配分より少し小さくし、丸めで最後のものが新しい行に押し出されないようにします。
+    // A little under the exact share, so rounding never pushes the last one to a new line.
     let bw = ((w - gap * (cols - 1.0)) / cols - 0.5).max(60.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, gap);
@@ -765,7 +765,7 @@ fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
     });
 }
 
-/// category の button です。その名前と、左端に沿った自身の色の stripe です。
+/// A category's button: its name, and the stripe of its own colour down the left edge.
 fn mood_button(ui: &mut Ui, m: &crate::ytm::Mood, w: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 48.0), Sense::click());
     let title = browse_label(&m.title);
@@ -786,7 +786,7 @@ fn mood_button(ui: &mut Ui, m: &crate::ytm::Mood, w: f32) -> egui::Response {
     resp
 }
 
-/// Moods & genres の category です。playlist の shelf 群です。
+/// A Moods & genres category: its shelves of playlists.
 fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
     let Some(m) = app.mood.as_ref().filter(|m| m.params == params) else {
         placeholder(app, ui, now, 3, CARD);
@@ -815,7 +815,7 @@ pub(super) fn page_title(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).font(theme::bold(34.0)).color(theme::text()));
 }
 
-// ------------------------------------------------------------------ 検索
+// ------------------------------------------------------------------ search
 
 fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let pick = super::transfer::pick_banner(app, ui);
@@ -832,25 +832,25 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         return;
     }
     let rows = Rows::new(app, now);
-    // ここから再生された song は、YouTube Music と同様に radio を開始します。他の
-    // 結果がその後に queue されるのではありません。再生中のものは pause または resume します。
+    // A song played from here starts its radio, as in YouTube Music, rather than the other
+    // results queued after it; the one playing pauses or resumes.
     let current = app.playing_song();
     let play = |t: &Track| search_play(t, pick, &current);
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
-    // Songs と Videos は、その Show all から全体を開きます。
+    // Songs and Videos open in full from their Show all.
     let mut show_all: Option<SearchSection> = None;
     let acts = &mut app.actions;
     let liked = &app.liked;
-    // ここの song は sidebar の playlist へ drag できますが、別の順序にはできません。
+    // Songs here can be dragged onto a playlist in the sidebar, but not into another order.
     let drag = &mut app.row_drag;
     let ids = |section: &str| egui::Id::unique(("search", section));
-    // 各 search の shelf は独自に scroll します。以前の query で scroll されたものが
-    // ここで scroll された状態で開くことはありません。
+    // Each search's shelves scroll on their own: one scrolled for an earlier query
+    // doesn't open scrolled here.
     let shelf = |name: &str| format!("s-{name}-{scope:?}-{q}");
     let tracks: Vec<&Track> = r.tracks.iter().filter(|t| rows.shows(t)).collect();
     let videos: Vec<&Track> = r.videos.iter().filter(|t| rows.shows(t)).collect();
     let episodes: Vec<&Track> = r.episodes.iter().filter(|t| rows.shows(t)).collect();
-    // すべての row が非表示の list (explicit なものなど) でも、表示するものがさらにある場合があります。
+    // A list whose rows are all hidden (explicit ones, say) can still have more to show.
     let more = r.tracks_more.is_some() || r.videos_more.is_some();
     if !more && tracks.is_empty() && videos.is_empty() && r.artists.is_empty() && r.albums.is_empty() && r.playlists.is_empty() && r.community.is_empty() && r.podcasts.is_empty() && episodes.is_empty() {
         page_title(
@@ -864,7 +864,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         return;
     }
     ui.add_space(8.0);
-    // Top result です。query が artist を指す場合は最初の artist、そうでない場合は最初の song です。
+    // Top result: the first artist when the query names one, otherwise the first song.
     let top_card = |ui: &mut Ui, acts: &mut Vec<Action>| {
         if let Some(top) = r.artists.first().filter(|a| a.title.eq_ignore_ascii_case(q.trim())) {
             top_result(ui, top, false, false, acts);
@@ -883,17 +883,17 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let mut songs = |ui: &mut Ui, acts: &mut Vec<Action>| {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                // pill の高さを最初から確保し、見出しがその横で中央に揃うようにします。
+                // The pill's height from the start, so the heading is centred beside it.
                 if !pick && !tracks.is_empty() {
                     ui.set_min_height(38.0);
                 }
                 ui.label(RichText::new(crate::tr!("nav-songs")).font(theme::bold(24.0)));
-                // 単独で再生された song は radio を開始します。これは見つかった song を順序通りに再生します
-                // (これらと More songs) 。list が行うのと同様です。
+                // A song played alone starts its radio; this plays the songs found, in order
+                // (these and More songs), as a list does.
                 if !pick && !tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
                     acts.push(Action::PlayFound(tracks.iter().map(|&t| t.clone()).collect(), 0));
                 }
-                // ここに置くのは、配置する More songs がない場合です。
+                // Here when there's no More songs to put it on.
                 if tracks.len() <= 4 && r.tracks_more.is_some() && show_all_pill(ui) {
                     show_all = Some(SearchSection::Songs);
                 }
@@ -902,7 +902,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             let plays_col = tracks.iter().take(4).any(|t| t.plays.is_some());
             let g = arrive::group(ui, "search-songs");
             for (i, t) in tracks.iter().copied().take(4).enumerate() {
-                // 独自の scope を持ち、拾われた row が単独で暗くなります。
+                // Its own scope, so a picked-up row dims alone.
                 ui.push_id(i, |ui| {
                     row_drag::grip(ui, drag, ids("songs"), i, t);
                     let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
@@ -914,7 +914,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             row_drag::carry(ui, drag, ids("songs"));
         });
     };
-    // row のための余地がある場合はその横に、そうでない場合はその下に song を配置します。
+    // Songs beside it while there's room for their rows, else under it.
     if ui.available_width() >= TOP_RESULT_W + TOP_RESULT_GAP + SONGS_MIN_W {
         ui.horizontal_top(|ui| {
             top_card(ui, acts);
@@ -979,7 +979,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
                 let o = RowOpts { pick, ..rows.opts(liked, t, None, false) };
                 if track_row(ui, t, &o, acts).clicked() {
-                    // episode は単独で再生します。そこから radio を再生すると song がその後に queue されてしまうためです。
+                    // An episode plays alone: a radio from it would queue songs after it.
                     acts.push(match play(t) {
                         Action::Radio(t) => Action::Play(vec![t], 0),
                         other => other,
@@ -994,11 +994,11 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     }
 }
 
-/// search ページが表示する video 群です。Show all に残りがあります。
+/// The videos the search page shows: Show all has the rest.
 const VIDEOS_SHOWN: usize = 10;
 
-/// 見つかった song を click したときの動作です。transfer の一致候補を選んでいる場合はそれを選択し、再生中のものは
-/// pause または resume し、それ以外は radio を開始します。
+/// What clicking a found song does: picking a transfer match picks it, the one playing
+/// pauses or resumes, any other starts its radio.
 fn search_play(t: &Track, pick: bool, current: &widgets::PlayingSong) -> Action {
     if pick {
         Action::TransferPick(t.clone())
@@ -1013,7 +1013,7 @@ fn show_all_pill(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| pill(ui, crate::tr!("nav-show-all"), None, false).clicked()).inner
 }
 
-/// search section の見出しです。表示するものより多い場合は、その末尾に Show all があります。
+/// A search section's heading, with Show all at its end when there's more than it shows.
 fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).font(theme::bold(24.0)));
@@ -1022,8 +1022,8 @@ fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
     .inner
 }
 
-/// search の Show all です。見つかったすべての song または video で、list の末尾が近づくと次の page が読み込まれ、
-/// YouTube Music にそれ以上なくなるまで続きます。
+/// A search's Show all: every song or video found, the next page loading as the end of
+/// the list comes near, until YouTube Music has no more.
 fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick: bool, now: f64) {
     let scope = app.scope_for(q);
     if shown_results(&app.search, &app.scoped, q, scope).is_none() {
@@ -1067,8 +1067,8 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         });
     }
     row_drag::carry(ui, drag, list);
-    // 別の page がある間は、まだ来ていない row が list の末尾になります。次の page は
-    // それらが1画面分未満になった時点で、1 page ずつ要求されます。
+    // While there's another page, rows still to come end the list; the next page is
+    // asked for once they're less than a screen away, one page at a time.
     let mut load = false;
     if more {
         let top = ui.cursor().top();
@@ -1083,10 +1083,10 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
     }
 }
 
-/// search の song または video の次の page を要求します。存在し、かつ
-/// 要求中のものがない場合に限ります。
+/// Ask for the next page of a search's songs or videos, while there is one and none is
+/// on its way.
 fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
-    // page 単位で届くのは YouTube Music 独自の結果のみです。
+    // Only YouTube Music's own results come in pages.
     if scope != Scope::Everywhere {
         return;
     }
@@ -1101,9 +1101,9 @@ fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
     }
 }
 
-/// search の結果の上にある YT Music、Library、Uploads です。music.youtube.com と同様に、すべての
-/// YouTube Music か、library 内のもの、または upload したもののみかです。library の
-/// tab と同様にその場で切り替わり、表示中のものは refresh されます。
+/// YT Music, Library and Uploads over a search's results, as on music.youtube.com: all of
+/// YouTube Music, or only what's in your library or what you uploaded. Like the library's
+/// tabs they swap in place, and the one shown refreshes.
 fn scope_tabs(app: &mut App, ui: &mut Ui, q: &str) {
     let shown = app.scope_for(q);
     let mut picked = None;
@@ -1127,7 +1127,7 @@ fn scope_tabs(app: &mut App, ui: &mut Ui, q: &str) {
     }
 }
 
-/// 表示中の search tab の結果です。届いた後のものです。
+/// The results of the search tab shown, once they're in.
 fn shown_results<'a>(search: &'a Option<SearchResults>, scoped: &'a [SearchResults], q: &str, scope: Scope) -> Option<&'a SearchResults> {
     match scope {
         Scope::Everywhere => search.as_ref().filter(|r| r.query == q),
@@ -1135,18 +1135,18 @@ fn shown_results<'a>(search: &'a Option<SearchResults>, scoped: &'a [SearchResul
     }
 }
 
-/// Top result card の幅と、Songs がその横にある場合のその後の gap です。
+/// The Top result card's width, and the gap after it when Songs are beside it.
 const TOP_RESULT_W: f32 = 420.0;
 const TOP_RESULT_GAP: f32 = 24.0;
-/// Top result の横に表示される最も狭い Songs column です。これ未満では Songs はその下に行きます。
+/// The narrowest Songs column shown beside Top result: below it, Songs go under it.
 const SONGS_MIN_W: f32 = 320.0;
 
-/// `pick` は transfer の一致候補を選ぶことです。song を click するとそれを選択します。
+/// `pick`: choosing a transfer match, so clicking a song picks it.
 fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Action>) {
     ui.vertical(|ui| {
         ui.label(RichText::new(crate::tr!("nav-top-result")).font(theme::bold(24.0)));
         ui.add_space(8.0);
-        // それには狭すぎる window ではより狭くなります。
+        // Narrower in a window too narrow for it.
         let w = ui.available_width().clamp(260.0, TOP_RESULT_W);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 236.0), Sense::click());
         let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1157,7 +1157,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let x = rect.left() + 20.0;
         widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
         widgets::linked_text(ui, pos2(x, img.bottom() + 52.0), &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 40.0, acts);
-        // 浮かぶ play button です。
+        // Floating play button
         let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));
         let active = widgets::active_state(ui, &c.target);
@@ -1167,7 +1167,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         ui.painter().circle_filled(pc, 26.0, theme::with_alpha(Color32::WHITE, 0.4 + 0.6 * h));
         widgets::play_pause_glyph(ui, pc, 10.0, Color32::from_gray(15), playing);
         let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-        // card 上のどこを右 click しても、その menu が開きます。play button や link された名前の上でも同様です。
+        // Right-click anywhere on the card opens its menu, even over the play button or a linked name.
         widgets::right_click_menu(&resp)
             .close_behavior(behavior)
             .show(|ui| widgets::card_menu_contents(ui, c, liked, None, acts));
@@ -1186,7 +1186,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
     });
 }
 
-// ------------------------------------------------------------------ アルバム / プレイリスト
+// ------------------------------------------------------------------ album / playlist
 
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.opened(id).is_none() {
@@ -1196,25 +1196,25 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let rows = Rows::new(app, now);
     let downloaded = all_downloaded(app, id);
     let run = app.download_runs.iter().find(|r| r.key == id).map(|r| (r.done, r.total, r.cancelled));
-    // playlist は sign in した状態で download したまま保持できます。album は変わらないため、その Download で十分です。
+    // A playlist can be kept downloaded, signed in; an album doesn't change, so its Download is enough.
     let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.keeps_downloaded(id));
     let Some(o) = app.lists.get(id) else { return };
-    // すべてが揃ってから sort します。それまでは届いた順に再生されます。
+    // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
     let (c, more) = (&o.c, app.receiving(id));
-    // その sort が進行中です。読み込み中は開始されません (check されたものが古い場合があります)。また
-    // drag がまだ保存中の場合も開始されません (sort 後の読み込みがそれを待つためです)。
+    // A sort of it is under way. None starts while it loads (what's ticked may be stale) or a
+    // drag is still being saved (the load after the sort would wait for it).
     let sorting = app.sorting.contains_key(id);
     let busy = sorting || app.lists.loading(id) || app.lists.moving(id);
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
     let look = &crate::preset::active();
-    // art の下で、header の下方へ fade out します。cover 用に既に読み込まれた、もう1枚の picture です。
+    // Under the art, fading out down the header: one more picture, already loaded for the cover.
     if let Some(a) = look.app.immersive_header {
         let top = ui.cursor().min;
         let band = Rect::from_min_max(pos2(ui.max_rect().left(), top.y), pos2(ui.max_rect().right(), top.y + 340.0));
-        // 淡いページでは picture は薄いままです。その上に dark な text が乗ります。
+        // On a pale page the picture stays faint: dark text goes over it.
         let shown = look.app.header_image_alpha.unwrap_or(a) * if theme::light() { 0.35 } else { 1.0 };
         widgets::paint_cover_fill(ui, band, &c.thumbs, theme::with_alpha(Color32::WHITE, shown));
         match look.app.header_gradient {
@@ -1223,7 +1223,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
     }
     ui.add_space(18.0);
-    // 自身の playlist の cover は Edit playlist を開き、そこでもその picture が変わります。
+    // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     let draw_cover = |ui: &mut Ui, acts: &mut Vec<Action>, side: f32| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(side), if editable { Sense::click() } else { Sense::hover() });
@@ -1232,7 +1232,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
         paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
-        // download の veil の上に配置し、pencil がそれで分割されないようにします。
+        // Over the download's veil, so the pencil isn't split by it.
         if editable {
             let resp = widgets::named(img_resp, tr!("dialog-edit-playlist")).on_hover_cursor(egui::CursorIcon::PointingHand);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("edit"), resp.hovered() || resp.has_focus(), 0.15);
@@ -1281,8 +1281,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         });
         ui.add_space(16.0);
-        // これらの button が占める最大幅です (Save to library が最も広いです)。それ未満では、
-        // find box は独自の行を占めます。
+        // The most these buttons take (Save to library's the widest); below that, the
+        // find box takes a line of its own.
         const BUTTONS_W: f32 = 820.0;
         let tools_w = super::find::BOX_W + if is_album { 0.0 } else { SORT_W };
         let beside = !stacked && full >= BUTTONS_W + tools_w;
@@ -1302,15 +1302,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             if !tracks.is_empty() {
                 select_pill(ui, selection, page);
             }
-            // Liked Music と Episodes for later は account 独自の list です。それらは
-            // 保存、削除、編集、消去はできません。
+            // Liked Music and Episodes for later are the account's own lists: they can't be
+            // saved, removed, edited or deleted.
             let auto = matches!(id, "LM" | "SE");
             if logged_in && !auto {
                 let saved = library.is_some_and(|l| {
                     let cards = if is_album { &l.albums } else { &l.playlists };
                     cards.iter().any(|card| card.target == target)
                 });
-                // 保存は、他者の playlist または album にのみ適用されます。
+                // Saving only applies to someone else's playlist or an album.
                 let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
                 if let Some(save_id) = save_id
                     && pill(ui, if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, None, false).clicked()
@@ -1319,7 +1319,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 }
             }
             if let Some((.., true)) = run {
-                // cancel された場合です。途中の song が先に完了します。
+                // Cancelled: the songs on their way finish first.
                 pill(ui, crate::tr!("ui-stopping"), None, false);
             } else if let Some((done, total, _)) = run {
                 if pill(ui, &tr!("ui-download-progress", done = done, total = total), Some(icon::X), false).on_hover_text(crate::tr!("ui-cancel-download")).clicked() {
@@ -1329,10 +1329,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 let tip = if c.is_show() { tr!("ui-all-episodes-downloaded") } else { tr!("ui-all-downloaded") };
                 pill(ui, crate::tr!("ui-downloaded"), Some(icon::CHECK), false).on_hover_text(tip);
             } else if !tracks.is_empty() && pill(ui, crate::tr!("settings-download"), Some(icon::DOWNLOAD), false).clicked() {
-                // list 全体はそのまま送られます。一部の場合は backend により全体が取得されます。
+                // A whole list goes as it is; a partial one is fetched in full by the backend.
                 acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), complete.then(|| tracks.clone())));
             }
-            // 編集または削除できるのは自身の playlist のみです (mix や他者の playlist はできません)。
+            // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
             let own = logged_in && !auto && !is_album && c.owned;
             let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
             widgets::menu_popup(&more).show(|ui| {
@@ -1392,8 +1392,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(26.0);
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
-    // すべてが揃い、古い順序を戻すような読み込みがない場合のみです。
-    // そして custom order の場合で、YouTube Music の sort のいずれでもない場合です。
+    // Only with all of it here and no load that would bring the old order back.
+    // And in the custom order, not one of YouTube Music's sorts.
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
     list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own }, acts);
     if more {
@@ -1401,12 +1401,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
 }
 
-/// 完全に読み込まれた album または playlist のすべての song が download されているかどうかです。一度だけ算出されます
-/// list ごと (その song 群と downloads folder) に算出され、download が変わるまで保持されます。
+/// Whether every song of a fully loaded album or playlist is downloaded; worked out once
+/// per list (its songs and the downloads folder) and kept until a download changes it.
 fn all_downloaded(app: &mut App, id: &str) -> bool {
     use std::hash::{Hash, Hasher};
     let Some(o) = app.lists.get(id).filter(|o| o.complete) else { return false };
-    // download 中ではありません。その file は1つずつ届き、run がどこまで進んだかを示します。
+    // Not while it downloads: its files land one by one, and the run says how far it is.
     if app.download_runs.iter().any(|r| r.key == id) {
         return false;
     }
@@ -1425,7 +1425,7 @@ fn all_downloaded(app: &mut App, id: &str) -> bool {
     all
 }
 
-/// download 中の album または playlist の cover です。その保持された copy またはその card から取得します。
+/// The cover of an album or playlist being downloaded, from its kept copy or its card.
 fn run_thumbs<'a>(app: &'a App, key: &str) -> &'a [crate::model::Thumb] {
     if let Some(o) = app.opened(key) {
         return &o.c.thumbs;
@@ -1436,8 +1436,8 @@ fn run_thumbs<'a>(app: &'a App, key: &str) -> &'a [crate::model::Thumb] {
         .map_or(&[], |c| &c.thumbs)
 }
 
-/// Library › Downloads における多数の song の download です。その cover (進行に応じて veil がかかります)、その
-/// 名前、どこまで進んだか、cancel する button です。cancel された場合は true です。
+/// A download of many songs in Library › Downloads: its cover (veiled as it goes), its
+/// name, how far it's got, and a button to cancel it. True when cancelled.
 fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::model::Thumb], width: f32) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
     let p = ui.painter();
@@ -1468,7 +1468,7 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
     widgets::icon_button(&mut child, icon::X, 16.0, crate::tr!("ui-cancel-download"), false).clicked()
 }
 
-// ------------------------------------------------------------------ アーティスト
+// ------------------------------------------------------------------ artist
 
 fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.artist.as_ref().is_none_or(|a| a.id != id) {
@@ -1483,8 +1483,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let drag = &mut app.row_drag;
     let top: Vec<Track> = a.top.iter().filter(|t| rows.shows(t)).cloned().collect();
     let top = &top;
-    // 表示される Top songs がない channel では、video がその代わりになります (user channel や cover
-    // artist など)。それがなければページは空になります。artist のページにはその song があります。
+    // Videos stand in for Top songs on a channel with none shown (a user channel, a cover
+    // artist), whose page would be empty without them; an artist's page has its songs.
     let videos: Vec<&Card> = if top.is_empty() {
         a.videos.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect()
     } else {
@@ -1498,15 +1498,15 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             _ => None,
         }).collect()
     };
-    // upload した artist です。website と同様に、その artist による自身のすべての song です。
+    // An artist of your uploads: all your songs by them, as on the website.
     let uploaded = crate::ytm::uploaded(id);
-    // ページへ fade する hero banner です。
+    // Hero banner fading into the page.
     let w = ui.available_width();
     let hero_h = (w * 0.34).clamp(240.0, 380.0);
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
     if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
         let img_ratio = if t.height > 0 { t.width as f32 / t.height as f32 } else { 16.0 / 9.0 };
-        // Cover-fit です。画像の上部 band を hero の aspect に合わせて crop します。
+        // Cover-fit: crop the image's top band to the hero's aspect.
         let vis_h = (img_ratio / (w / hero_h)).min(1.0);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
         ui.painter().rect_filled(hero, 14.0, theme::glass_panel(0.07));
@@ -1514,19 +1514,19 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     } else {
         ui.painter().rect_filled(hero, 14.0, theme::with_alpha(accent, 0.25));
     }
-    // theme の暗転です。中央より40 px 上から fade in します。その上部の alpha は banner の上端まで届き、
-    // そこで hard な線から始まるのではありません。
+    // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
+    // to the banner's top edge instead of starting there in a hard line.
     let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
     super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, wash, from, to);
     let narrow_hero = w < 560.0;
     let pad_x = if narrow_hero { 18.0 } else { 28.0 };
     let base = hero.left_bottom() + vec2(pad_x, if narrow_hero { -22.0 } else { -30.0 });
-    // 名前と subscriber 数の背後です。少なくとも default の暗転と同程度に暗くし、
-    // theme の暗転がそこに残すものにかかわらず、淡い picture でも読めるようにします。それに加えて必要なものは、
-    // 必要な場合に限り、さらに下方ほど大きくなります。そのため、数のすぐ下の row (descender を含む) が
-    // その量を示します。名前の上部から下方に保持され、その上方で fade in します。
-    // 上から下へ、その上方で fade in します。
+    // Behind the name and the subscriber count, at least as dark as the default darkening has
+    // it, so they read on a pale picture whatever the theme's darkening leaves there. What
+    // that takes on top of the theme's, wherever it's needed at all, only grows further down,
+    // so a row just under the count (descenders and all) says how much: held from the name's
+    // top down, fading in above it.
     let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
     let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
     if scrim > 0.002 {
@@ -1554,7 +1554,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                 acts.push(Action::Radio(first.clone()));
             }
-        // subscribe または unsubscribe が実行中は grey out されます。その間の click は数えられません。
+        // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
         if a.channel_id.is_some()
             && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
         {
@@ -1575,9 +1575,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         });
         ui.add_space(12.0);
         let plays_col = top.iter().take(5).any(|t| t.plays.is_some());
-        // sidebar の playlist へ drag できます。
+        // They can be dragged onto a playlist in the sidebar.
         let list = egui::Id::unique(("artist-top", id));
-        // 広いページでは2 column です。それを持つ theme においてです。
+        // Two columns on a wide page, in the themes that have them.
         let cols = crate::preset::active().app.top_songs_cols.clamp(1, 2) as usize;
         if cols == 2 && !uploaded && ui.available_width() >= 900.0 {
             let shown = top.len().min(8);
@@ -1594,7 +1594,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             });
         } else {
         for (i, t) in top.iter().enumerate().take(if uploaded { top.len() } else { 5 }) {
-            // 独自の scope を持ち、拾われた row が単独で暗くなります。
+            // Its own scope, so a picked-up row dims alone.
             ui.push_id(i, |ui| {
                 row_drag::grip(ui, drag, list, i, t);
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
@@ -1610,7 +1610,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if !videos.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos);
     }
-    // 保存したその artist の song です。explicit として非表示のものを除きます。
+    // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library);
@@ -1628,7 +1628,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
 }
 
-// ------------------------------------------------------------------ ライブラリ
+// ------------------------------------------------------------------ library
 
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
@@ -1638,7 +1638,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         let podcasts = app.show_podcasts;
         for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
             if chip(ui, t.label(), tab == t).clicked() {
-                // tab はその場で切り替わります (history entry はありません)。現在のものは refresh されます。
+                // Tabs swap in place (no history entry); the current one refreshes.
                 if tab == t {
                     app.refresh();
                 } else {
@@ -1649,7 +1649,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
     });
     ui.add_space(12.0);
-    // Downloads はこの computer 上にあります。それ以外は account のものです。
+    // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
         ui.add_space(10.0);
         widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
@@ -1659,14 +1659,14 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         return;
     }
-    // `pinned` は Library › Playlists 上のもので、playlist が pin される場所です。
+    // `pinned`: on Library › Playlists, where playlists are pinned.
     let narrow = app.narrow;
     let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], pinned: Option<&[String]>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
         if narrow {
-            // 画面幅の半分強の card の column が1つまたは2つで、app の他の場所の shelf が既に使っている量より
-            // 少ない量しか使っていませんでした。代わりに、それらと同じ形状の単一の
-            // scroll する row にします。
+            // A column or two of cards, each barely over half the screen's width, used
+            // less of it than the shelves elsewhere on the app already do: a single
+            // scrolling row, the same shape as those, instead.
             h_scroll(ui, "library-grid", 0, order.len(), CARD, 20.0, false, |ui| {
                 ui.spacing_mut().item_spacing.x = 20.0;
                 for (k, &i) in order.iter().enumerate() {
@@ -1784,7 +1784,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     find_tools(ui, &mut app.find, &mut app.selection, &app.page, songs, &[], false, false, &mut Vec::new(), false);
                 }
             }
-            // 横に並べ、280以上の幅に収まるだけ1行に配置します。
+            // Side by side, as many to a line as fit at 280 wide or more.
             let mut cancel = None;
             let (gap, full) = (8.0, ui.available_width());
             let cols = (((full + gap) / (280.0 + gap)).floor() as usize).max(1);
@@ -1817,7 +1817,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
         }
-        // Liked Music と、library に保存された song です。任意の playlist と同様に保持されます。
+        // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
             let id = if tab == LibTab::Songs { super::LIKED_MUSIC } else { super::LIBRARY_SONGS };
             if app.opened(id).is_none() {
@@ -1895,9 +1895,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     }
 }
 
-// ------------------------------------------------------------------ 設定
+// ------------------------------------------------------------------ settings
 
-/// Settings の category 群です。その sheet の側面に group ごとに一覧表示されます。
+/// Settings' categories, listed in groups down the side of its sheet.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum SettingsTab {
     Playback,
@@ -1921,14 +1921,14 @@ pub(super) enum SettingsTab {
     About,
 }
 
-/// category の row がその名前の横に表示するものです。icon font の glyph のいずれか、または Lucide の
-/// outline で、font が持っていないものです。
+/// What a category's row shows beside its name: one of the icon font's glyphs, or a Lucide
+/// outline the font hasn't got.
 enum TabIcon {
     Glyph(char),
     Path(&'static str),
 }
 
-/// Lucide 0.460 の outline (icon font と同様に ISC) です。その24単位の box 内の path data としてです。
+/// Lucide 0.460's outlines (ISC, as the icon font), as path data in its 24-unit box.
 mod tab_icons {
     pub const SLIDERS: &str = "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4";
     pub const CLAPPERBOARD: &str = "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3ZM6.2 5.3l3.1 3.9M12.4 3.4l3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z";
@@ -1943,7 +1943,7 @@ mod tab_icons {
 }
 
 impl SettingsTab {
-    /// 一覧表示される順序です。
+    /// In the order they're listed.
     pub(super) const ALL: [Self; 18] = [
         Self::Playback,
         Self::Sound,
@@ -1965,7 +1965,7 @@ impl SettingsTab {
         Self::About,
     ];
 
-    /// その group の見出しの下にある category 群です。
+    /// The categories under their group's heading.
     fn groups() -> [(&'static str, &'static [Self]); 4] {
         use SettingsTab::*;
         [
@@ -1976,10 +1976,10 @@ impl SettingsTab {
         ]
     }
 
-    /// iOS では表示するものがない desktop 専用 category です。浮かぶ mini player、
-    /// Discord presence の連携、keyboard のない device 用の keyboard shortcuts、
-    /// taskbar/menu entry の icon picker です (`settings_app_icon` 自体の note に既にある通り、
-    /// これは Windows/Linux の desktop icon であり、iOS 独自の別 icon mechanism ではありません)。
+    /// Desktop-only categories with nothing to show on iOS: a floating mini player, a
+    /// Discord presence integration, keyboard shortcuts for a device with no keyboard,
+    /// and a taskbar/menu-entry icon picker (`settings_app_icon`'s own note already says
+    /// it's a Windows/Linux desktop icon, not iOS's own separate alternate-icon mechanism).
     fn hidden_on_mobile(self) -> bool {
         (cfg!(target_os = "ios") || super::dev::simulate_ios()) && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts | Self::AppIcon)
     }
@@ -1998,7 +1998,7 @@ impl SettingsTab {
             Self::AppIcon => tr!("settings-app-icon"),
             Self::Account => tr!("settings-account"),
             Self::Connections => tr!("settings-connections"),
-            // 名前です。その section 自体が持つものと同様です。
+            // A name, as its own section has it.
             Self::Discord => "Discord",
             Self::General => tr!("settings-general"),
             Self::Downloads => tr!("settings-downloads"),
@@ -2040,15 +2040,15 @@ impl SettingsTab {
     }
 }
 
-/// Settings の search box が探しているものです。描画中の frame に対するものです。Settings のみが
-/// それを設定するため、他のページが借りる row や card はそのままです。
+/// What Settings' search box is looking for, for the frame being drawn. Only Settings
+/// sets it, so the rows and cards other pages borrow stay as they are.
 #[derive(Default)]
 struct SettingsFilter {
     words: Vec<String>,
-    /// 描画中の section と category です。各 row の text の一部として数えられます。
+    /// The section and category being drawn, which count as part of each row's text.
     section: String,
     tab: &'static str,
-    /// これまでに表示されたものです。この section 内とページ全体です。
+    /// What's shown so far, in this section and on the whole page.
     in_section: usize,
     total: usize,
 }
@@ -2057,7 +2057,7 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// すべての単語が `text` またはその section 名に含まれます。`words` は lowercase です。
+/// Every word is in `text` or the name of its section. `words` are lowercase.
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
     let (section, text) = (section.to_lowercase(), text.to_lowercase());
     words.iter().all(|w| section.contains(w.as_str()) || text.contains(w.as_str()))
@@ -2067,13 +2067,13 @@ pub(super) fn filtering() -> bool {
     FILTER.with_borrow(|f| !f.words.is_empty())
 }
 
-/// 探しているものが `text` に含まれるかどうかで、表示済みとして数えられていません。
+/// Whether what's looked for is in `text`, and it isn't counted as shown.
 fn filter_hit(text: &str) -> bool {
     FILTER.with_borrow(|f| f.words.is_empty() || words_match(&f.words, &f.section, text))
 }
 
-/// `text` で説明されるものが表示されるかどうかです。search では数えられ、上にあるものから区切られます。
-/// 間に入るはずだった row がそこにないためです。
+/// Whether something described by `text` is shown. In a search it's counted, and set off
+/// from what's above it, as the rows that would have gone between aren't there.
 pub(super) fn filter_show(ui: &mut Ui, text: &str) -> bool {
     if !filtering() {
         return true;
@@ -2092,77 +2092,77 @@ pub(super) fn filter_show(ui: &mut Ui, text: &str) -> bool {
     true
 }
 
-/// これより狭い window では Settings がそれを満たし、その category は独自のページになります。
+/// A window narrower than this has Settings fill it, its categories a page of their own.
 const SETTINGS_NARROW: f32 = 860.0;
-/// sheet の最大 size です。大きな monitor 用です。
+/// The sheet's largest size, for a big monitor.
 const SETTINGS_NAV: f32 = 236.0;
 const SETTINGS_HEAD: f32 = 56.0;
 const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
 
 const SETTINGS_MAX: Vec2 = vec2(1180.0, 860.0);
-/// Settings です。app の上に sheet として表示され、その category が側面に、選んだものが
-/// その横にあります。`region` は player bar の上の window で、その下でも使用可能なままです。
+/// Settings, as a sheet over the app: its categories down the side and the one picked
+/// beside them. `region`: the window above the player bar, which stays usable under it.
 pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
-    // 線形に fade します。ease すると、消える途中の大部分で画面に残ってしまいます。
+    // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
     if e <= 0.001 {
-        // 再度開いた場合、狭い window は category の list から始まります。
+        // Opened again, a narrow window starts at the list of categories.
         app.settings_page = false;
         return;
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
-    // narrow mode です。sheet ではなく、window chrome の下でページ全体を満たします。
+    // Narrow mode: full page fill under the window chrome, not a sheet.
     let safe = super::safe_area::insets(ctx);
     let top = (if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0_f32 } else { 16.0_f32 }).max(safe.top + 8.0);
     
-    // narrow (任意の platform) または iOS では、settings は chrome の下の window 領域全体を占め、
-    // popup sheet ではなくページ全体となります。
+    // Narrow (any platform) or iOS: settings takes the entire window area under chrome,
+    // full page rather than a popup sheet.
     let fullscreen = narrow;
     let sheet = if fullscreen {
-        // chrome の下で全幅・全高です。fade animation はありません。
+        // Full-width, full-height under chrome, no fade animation.
         region.with_min_y(region.top() + top)
     } else {
         let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
-    // 下の content の上です (fullscreen の場合はまったくありません)。
+    // Over the content underneath (or not at all when fullscreen).
     ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet")));
     let mut scrim_clicked = false;
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle)
         .fixed_pos(region.min).constrain(fullscreen).show(ctx, |ui| {
         ui.set_clip_rect(region);
 
-        // app が透けて見え、暗くなります (fullscreen の場合はまったくありません)。
+        // The app shows through, dimmed (or not at all when fullscreen).
         if !fullscreen {
             scrim_clicked = ui.allocate_rect(region, Sense::click()).clicked();
             ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
             super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
         } else {
-            // iOS/narrow の fullscreen では、sheet は header title bar で drag できます。
+            // On iOS/narrow fullscreen, the sheet is draggable by the header title bar.
             let drag_top = if cfg!(target_os = "ios") { 34.0 } else { top.max(44.0) };
             super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_top)), "settings-full-scrim");
         }
-        // fullscreen と sheet の両 mode に opacity を適用します (macOS 用)。
+        // Apply opacity to both fullscreen and sheet modes (for macOS).
         if !fullscreen || cfg!(target_os = "macos") {
             ui.multiply_opacity(e);
         }
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        // fullscreen は端から端までで、その角を過ぎてページが見えることはありません。そのため、
-        // popup sheet の丸い角ではなく、そこでは四角くなります。
+        // Fullscreen is edge to edge, with nothing of the page left showing past its
+        // corners, so it's square there rather than the popup sheet's rounded one.
         let radius = if fullscreen { egui::CornerRadius::ZERO } else { frame.corner_radius };
         let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
-        // fullscreen は `sheet` だけでなく region 全体を描画し (click も受け付けます)
-        // (header 自体の safe-area clearance のために上部から inset されています)。そうしないと、
-        // `sheet` の上の strip からページが透けて見え、narrow な top bar 自体の
-        // その下にある ☰ が tap を受け続けてしまいます。
+        // Fullscreen paints (and claims clicks over) the whole region, not just `sheet`
+        // (inset from its top for the header's own safe-area clearance): otherwise the
+        // strip above `sheet` would show the page through, and the narrow top bar's own
+        // ☰ underneath it would still catch taps.
         let backing = if fullscreen { region } else { sheet };
         ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(backing));
-        // sheet 上の click は sheet 自体のものです。
+        // Clicks on the sheet are its own.
         ui.interact(backing, ui.scope_id().with("sheet"), Sense::click());
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
@@ -2175,10 +2175,10 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
                 let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
                 settings_body(app, ui, rest);
             } else {
-                // 選んだ category は、list の上を右からそのページを押し込み、
-                // list は左へ slide out します。back chevron または edge swipe
-                // (`edge_swipe::back`、drawer がこの端で使ったのと同じ gesture) で
-                // 逆方向に戻ります。`0` は list、`1` はページです。
+                // A category picked pushes its page in from the right over the list,
+                // which slides out to the left; the back chevron or an edge swipe
+                // (`edge_swipe::back`, same gesture the drawer used on this edge) pops it
+                // back the other way. `0` is the list, `1` is the page.
                 let slide = theme::anim_bool(ctx, "settings-page-slide", app.settings_page, 0.3);
                 let w = below.width();
                 ui.set_clip_rect(below.intersect(ui.clip_rect()));
@@ -2288,8 +2288,8 @@ fn settings_page(app: &mut App, ui: &mut Ui) {
     FILTER.take();
 }
 
-/// 表示中のものの上です。どこにあり、何がそれを閉じるかです。ここで変更された settings が待つ restart は
-/// その中の button であり、そのためにページ上の何も動きません。
+/// Above what's on show: where it is, and what closes it. A restart that settings changed
+/// here are waiting on is a button in it, so nothing on the page moves for it.
 fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let page = if filtering() { tr!("settings-search-results") } else { app.settings_tab.label() };
@@ -2321,7 +2321,7 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
     });
 }
 
-/// 次回起動時から有効になる変更です。各項目が述べる通りです。
+/// What's been changed that only takes effect from the next start, as each one says it.
 fn restart_reasons(app: &App) -> Vec<&'static str> {
     use super::mini;
     use crate::renderer::{self, Renderer};
@@ -2331,8 +2331,8 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if crate::i18n::resolve(app.language.as_deref()) != crate::i18n::current() {
         why.push(tr!("settings-language-restart-desc"));
     }
-    // Wayland window は minimize のみ可能で、自ら戻ることはできません。次回
-    // 起動時からは、代わりに app は X11 window を開きます。これが on の間です。
+    // A Wayland window can only be minimized, and can't bring itself back: from the next
+    // start the app opens an X11 window instead while this is on.
     if app.close_to_tray && crate::wayland_window() {
         why.push(tr!("settings-close-to-tray-restart-desc"));
     }
@@ -2346,7 +2346,7 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if app.disable_rtss != crate::rtss::active() {
         why.push(tr!("settings-rtss-restart-desc"));
     }
-    // window の type は次回起動時から従います (Close to tray のものが on の場合をカバーします)。
+    // The window type follows from the next start (Close to tray's covers it on).
     if crate::wayland_session() && app.mini_x11 == crate::wayland_window() && !app.close_to_tray {
         why.push(tr!("settings-keep-on-top-wayland-restart-desc"));
     }
@@ -2362,8 +2362,8 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     why
 }
 
-/// 表示中の settings です。`rect` の中央を下る column 内にあります。search では、一致する
-/// すべてのものです。
+/// The settings on show, in a column down the middle of `rect`; in a search, every one
+/// that matches.
 fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     // 本文の左右の余白を揃えます。page 領域は CentralPanel の frame 余白の
     // 分だけ左が内側から始まりますが (狭い幅では 16)、右端は window の端
@@ -2377,7 +2377,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let left_gap = (rect.left() - viewport.left()) - over.max(0.0);
     let rect = if super::shell::ios_ui() && over >= -0.5 && left_gap > 0.0 && left_gap <= 40.0 { rect.with_max_x(rect.right() - left_gap) } else { rect };
     let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
-    // 開発用 hook です。YTM_SCROLL=<px> でページの scroll を固定し、下部 section の screenshot 用に使います。
+    // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
@@ -2415,9 +2415,9 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                 content(ui);
             });
         }
-        // search の結果は入力されたものに従います。
+        // A search's results follow what's typed.
         if !filtering() {
-            // room 自体の spacing が占める分も数えられます。短いページは scroll しません。
+            // The space the room's own spacing takes counts too: a short page doesn't scroll.
             let h = ui.min_rect().height() + ui.spacing().item_spacing.y;
             let room = settle_room(ui.ctx(), viewport.bottom() - h, (viewport.height() - h).max(0.0), h);
             if room > 0.0 {
@@ -2427,17 +2427,17 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     });
 }
 
-/// settings の下の空き room です。現在の高さは `h` です。section が折りたたまれる場合 (Discord のものなど、
-/// off にされた場合) に scroll down している間です。ページが縮む間、scroll された位置に留まるために必要なすべての room (`needed`) を確保し、
-/// section は pointer の下で折りたたまれ、ページが下に引かれるのではありません。その後徐々に減り、ページはその末尾へ滑ります。
-/// `fill` は window より短いページを埋めるだけのもので、何も移動させないため、
-/// glide の一部ではありません。
-/// glide の一部ではありません。
+/// Empty room under the settings, `h` tall now, when a section folds away (Discord's,
+/// switched off) while scrolled down: while the page shrinks, all the room it takes to
+/// stay where it's scrolled to (`needed`), so the section folds up under the pointer
+/// rather than pull the page down; then less and less, so the page glides to its end.
+/// `fill`: what only fills out a page shorter than the window, which moves nothing, so
+/// it isn't part of the glide.
 fn settle_room(ctx: &egui::Context, needed: f32, fill: f32, h: f32) -> f32 {
     #[derive(Clone, Copy, Default)]
     struct Settle {
         h: f32,
-        /// ページを元の位置に保持する room です。`fill` を過ぎた分です。
+        /// The room that keeps the page where it was, past `fill`.
         scroll: f32,
         since: f64,
     }
@@ -2453,7 +2453,7 @@ fn settle_room(ctx: &egui::Context, needed: f32, fill: f32, h: f32) -> f32 {
     s.h = h;
     ctx.data_mut(|d| d.insert_temp(id, s));
     let t = ((now - s.since) / theme::secs(SECS)) as f32;
-    // その間に scroll して戻ると、より早く戻ります。
+    // Scrolling back up meanwhile gives it back sooner.
     let room = (fill + s.scroll * (1.0 - theme::ease_in_out(t.clamp(0.0, 1.0)))).min(needed);
     if t < 1.0 && s.scroll > 0.0 {
         ctx.request_repaint();
@@ -2461,7 +2461,7 @@ fn settle_room(ctx: &egui::Context, needed: f32, fill: f32, h: f32) -> f32 {
     room
 }
 
-/// category を選ぶと search は終了します。それは探していた行き先です。
+/// Picking a category ends a search: it's where you were looking to go.
 fn settings_open(app: &mut App, tab: SettingsTab) {
     app.settings_tab = tab;
     app.settings_query.clear();
@@ -2505,7 +2505,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Advanced => {
             settings_advanced(app, ui);
             settings_section(ui, tr!("settings-network"), None, None, |ui| network(app, ui));
-            // 最後です。ほとんどの app がそうしているようにです。
+            // Last, as most apps keep it.
             settings_storage(app, ui);
         }
         SettingsTab::About => {
@@ -2518,8 +2518,8 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
     }
 }
 
-/// その group の見出しの下にある category 群です。`chevrons` は狭い window の list で、
-/// 各 category が独自のページとして開きます。
+/// The categories under their groups' headings. `chevrons`: a narrow window's list, where
+/// each one opens as a page of its own.
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
     let accent = app.accent_color();
     let mut pick = None;
@@ -2594,7 +2594,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             edit.request_focus();
         }
     } else if !edit.has_focus() && !super::shell::sidebar_narrow(ui.ctx()) && !(cfg!(target_os = "ios") || super::dev::simulate_ios()) {
-        // `/` は search box へ移動します。web と同様です。
+        // `/` goes to the search box, as on the web.
         // スマートフォン表示では keyboard がないため、この hint は出さない。
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
         ui.painter().rect_stroke(key, 4.0, egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
@@ -2603,18 +2603,18 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
     if field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash))) {
         edit.request_focus();
     }
-    // Esc は text box から focus を外します。この box も clear します。
+    // Esc takes the focus from a text box: it clears this one too.
     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.settings_query.clear();
     }
 }
 
 
-/// Settings › Account です。sign in と sign out、どの channel を使うかです。
+/// Settings › Account: signing in and out, and which channel to use.
 fn settings_account(app: &mut App, ui: &mut Ui) {
     let busy = app.signing_in.load(Ordering::Relaxed);
     let (mut sign_in, mut sign_out) = (false, false);
-    // Settings が表示されている間、時々再度問い合わせます。問い合わせが失敗した場合、またはその後に channel が作られた場合です。
+    // Asked again now and then while Settings shows: a failed ask, or a channel made since.
     let now = ui.input(|i| i.time);
     if app.logged_in && app.channels_asked.is_none_or(|at| now - at > 60.0) {
         app.channels_asked = Some(now);
@@ -2627,7 +2627,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
             setting_row(ui, &name, Some(desc), |ui| {
                 sign_out = pill(ui, tr!("settings-sign-out"), Some(icon::LOG_OUT), false).clicked();
             });
-            // 1つある場合も同様で、使用中のものがそれでない場合です (その後に削除された brand channel)。
+            // Also with one, when the one in use isn't it (a brand channel since deleted).
             if app.channels.as_ref().is_some_and(|c| c.list.len() > 1 || !c.list.iter().any(|l| l.page_id == c.current)) {
                 divider(ui);
                 setting_row(ui, tr!("settings-channel"), Some(tr!("settings-channel-desc")), |ui| {
@@ -2659,19 +2659,19 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
 
 fn channel_picker(app: &mut App, ui: &mut Ui) {
     let Some(crate::backend::Channels { list, current, epoch }) = &app.channels else { return };
-    // brand channel はしばしば account の名前を持ちます。handle、または "No channel" (
-    // YouTube の switcher が述べるように) でそれらを区別します。
+    // A brand channel often has the account's name: the handle, or "No channel" (as
+    // YouTube's switcher says), tells them apart.
     let label = |c: &crate::ytm::Channel| match (&c.handle, c.has_channel) {
         (Some(h), _) => format!("{} ({h})", c.name),
         (None, false) => tr!("settings-no-channel", name = c.name.as_str()),
         (None, true) => c.name.clone(),
     };
-    // button はより狭いです。そこでは handle だけで十分です。
+    // The button is narrower: a handle alone is enough there.
     let shown = match list.iter().find(|c| c.page_id == *current) {
         Some(c) => c.handle.clone().unwrap_or_else(|| label(c)),
         None => tr!("settings-another-channel").to_owned(),
     };
-    // transfer は新しい channel として続行されます。
+    // A transfer would go on as the new channel.
     if app.transfer.running() {
         widgets::note(ui, tr!("settings-channel-not-during-transfer"), theme::regular(13.0), theme::text_dim());
         return;
@@ -2698,7 +2698,7 @@ fn channel_picker(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Playback です。
+/// Settings › Playback.
 fn settings_playback(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-playback"), None, None, |ui| {
         setting_row(ui, tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), |ui| {
@@ -2715,7 +2715,7 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        // crossfade が on の間は off です (off として表示されます)。song は end to end で繋がるのではなく overlap します。
+        // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
         ui.add_enabled_ui(!app.crossfade, |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {
                 let mut on = !app.crossfade && app.gapless;
@@ -2756,7 +2756,7 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Content & ratings です。何が表示され、like や dislike が何をするかです。
+/// Settings › Content & ratings: what's shown, and what a like or dislike does.
 fn settings_content(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-content"), None, None, |ui| {
         setting_row(ui, tr!("settings-hide-explicit-songs"), Some(tr!("settings-hide-explicit-songs-desc")), |ui| {
@@ -2777,7 +2777,7 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        // 非表示が on の場合のみです。それまでは off です (off として表示されます)。
+        // Only with hiding on: it's off (and shown off) until then.
         ui.add_enabled_ui(app.hide_explicit, |ui| {
             setting_row(ui, tr!("settings-use-youtubes-restricted-mode"), Some(tr!("settings-use-youtubes-restricted-mode-desc")), |ui| {
                 let mut on = app.hide_explicit && app.restricted_mode;
@@ -2819,7 +2819,7 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Sound です。
+/// Settings › Sound.
 fn settings_sound(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-sound"), None, None, |ui| {
         // マスター音量です。player bar の slider と同じ値 (`audio` の volume) を
@@ -2883,7 +2883,7 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Music videos です。
+/// Settings › Music videos.
 fn settings_videos(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-music-videos"), None, None, |ui| {
         setting_row(ui, tr!("settings-songs-not-videos"), Some(tr!("settings-songs-not-videos-desc")), |ui| {
@@ -2931,7 +2931,7 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Downloads です。
+/// Settings › Downloads.
 fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
         let folder = crate::downloads::folder().display().to_string();
@@ -3020,7 +3020,7 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Storage です。cache が占める容量と、その clear です。
+/// Settings › Storage: how much room the cache takes, and clearing it.
 fn settings_storage(app: &mut App, ui: &mut Ui) {
     if let Some(freed) = app.storage.take_freed() {
         app.toast(tr!("settings-cache-cleared", size = crate::cache::size_text(freed)));
@@ -3042,7 +3042,7 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Lyrics です。better-lyrics extension の option 群です。
+/// Settings › Lyrics: the better-lyrics extension's options.
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {
         setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
@@ -3060,7 +3060,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        // この theme のページの下にある、別の theme の lyrics (Spicy's、Apple Music's など) です。
+        // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
         setting_row(ui, tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), |ui| {
             let theme_default = tr!("settings-theme-default");
             let now = app.lyric_prefs.look.as_deref().map_or(theme_default, |id| crate::preset::get(id).name.as_str());
@@ -3160,7 +3160,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         }
     });
     settings_section(ui, tr!("settings-lyrics-timing"), None, None, |ui| {
-        // offset です。extension の dock が設定するように、lyrics clock から差し引かれる秒数です。
+        // Offsets: seconds taken off the lyrics clock, as the extension's dock sets them.
         for (i, (title, desc, which)) in [
             (tr!("settings-timing-offset"), tr!("settings-timing-offset-desc"), 0),
             (tr!("settings-word-synced-trim"), tr!("settings-word-synced-trim-desc"), 1),
@@ -3189,8 +3189,8 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         }
     });
     settings_section(ui, tr!("settings-lyrics-sources"), None, None, |ui| {
-        // source の順序です。song の lyrics を持つ、最初に有効化された source が表示されます。
-        // lyrics toolbar はその song 用に別のものを選べます。
+        // Source order: the first enabled source with lyrics for a song is shown; the
+        // lyrics toolbar can pick another for that song.
         let names = app.lyric_prefs.order.iter().map(|(p, _)| p.name()).collect::<Vec<_>>().join(" ");
         if !filter_show(ui, &format!("{} {names}", tr!("settings-lyrics-sources-note"))) {
             return;
@@ -3232,7 +3232,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             app.lyric_prefs.order.swap(a, b);
             changed = true;
         }
-        // download された file の lyrics は、各 song が次に再生される際に新しい順序に従います。
+        // Downloaded files' lyrics follow the new order the next time each song plays.
         if changed {
             app.lyric_prefs.share();
         }
@@ -3243,19 +3243,19 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// picker で行われた LyricSlide file の選択です。import する file、または
-/// `target` を上書きするものです。
+/// A LyricSlide file choice made in the picker: files to import, or the one that
+/// overwrites `target`.
 pub(super) enum LyricSlidePick {
     Import(Vec<std::path::PathBuf>),
     Update { target: std::path::PathBuf, src: std::path::PathBuf },
-    /// picker が失敗しました (表示できなかった、または file を渡せなかった)。
+    /// The picker failed (could not be shown, or the files could not be handed over).
     Failed(String),
 }
 
 impl App {
-    /// Import (`target: None`) または `target` の Update 用に picker を開きます。UI
-    /// thread の外でです。選択は `picked_lyricslide` に届きます (`apply_lyricslide_pick` を参照)。
-    /// picker が既に開いている間の click は何もしません。
+    /// Opens the picker for Import (`target: None`) or Update of `target`, off the UI
+    /// thread; the choice arrives in `picked_lyricslide` (see `apply_lyricslide_pick`).
+    /// A click while a picker is already open does nothing.
     fn start_lyricslide_pick(&self, ctx: &egui::Context, target: Option<std::path::PathBuf>) {
         use std::sync::atomic::Ordering;
         if self.lyricslide_picking.swap(true, Ordering::AcqRel) {
@@ -3282,19 +3282,19 @@ impl App {
                 if let Some(pick) = pick {
                     *slot.lock().unwrap() = Some(pick);
                 }
-                // cancel と error の場合も解放されます。
+                // Released on cancel and error too.
                 busy.store(false, Ordering::Release);
                 ctx.request_repaint();
             }),
         );
     }
 
-    /// LyricSlide picker からの選択を処理します。届いた場合です。毎 frame
-    /// `App::logic` から呼ばれるため、settings ページが表示されていない場合でも見逃しません。
+    /// Handles a choice from the LyricSlide picker, if one arrived. Called every frame
+    /// from `App::logic`, so it isn't missed when the settings page isn't showing.
     pub(super) fn apply_lyricslide_pick(&mut self) {
         let Some(pick) = self.picked_lyricslide.lock().unwrap().take() else { return };
         let dir = self.backend.data_dir().join(crate::lyrics::LYRICSLIDE_DIR);
-        // iOS は一時的な copy を渡します (`asCopy`)。処理後に削除されます。
+        // iOS hands over temporary copies (`asCopy`): removed once they're dealt with.
         let temp = match pick {
             LyricSlidePick::Failed(err) => {
                 self.lyricslide_status = Some((false, err));
@@ -3336,8 +3336,8 @@ impl App {
         #[cfg(target_os = "ios")]
         for path in &temp {
             let _ = std::fs::remove_file(path);
-            // `<tmp>/ytm-rs-picker-<id>/<index>/<name>` として DocumentPicker.swift により配置されます。
-            // 空になった directory も削除しますが、その layout に一致するもののみです。
+            // Staged as `<tmp>/ytm-rs-picker-<id>/<index>/<name>` by DocumentPicker.swift:
+            // drop the emptied directories too, but only ones that match that layout.
             if let Some(index_dir) = path.parent()
                 && let Some(staging) = index_dir.parent()
                 && staging.file_name().is_some_and(|n| n.to_string_lossy().starts_with("ytm-rs-picker-"))
@@ -3352,7 +3352,7 @@ impl App {
     }
 }
 
-/// Settings › Lyrics › LyricSlide です。local JSON file の import、一覧、上書き/update、削除です。
+/// Settings › Lyrics › LyricSlide: import, list, overwrite/update, and delete local JSON files.
 fn settings_lyricslide(app: &mut App, ui: &mut Ui) {
     let dir = app.backend.data_dir().join(crate::lyrics::LYRICSLIDE_DIR);
     if app.lyricslide_files.is_none() {
@@ -3417,10 +3417,10 @@ fn settings_lyricslide(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// theme 自体の値の倍数である setting です。`min..=max` の範囲で `step` ずつ + と − で調整し、
-/// percentage として表示します (100% は theme のものです)。
+/// A setting that's a multiple of the theme's own value: + and − by `step` within
+/// `min..=max`, shown as a percentage (100%: the theme's).
 fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), more: &str, less: &str) {
-    // 百分率です。step が正確な値に着地し、100% が正確に theme のものになります。
+    // In hundredths, so steps land on exact values and 100% is exactly the theme's.
     let snap = |x: f32| (x * 100.0).round() / 100.0;
     if ui.add_enabled(*v < max - 0.001, egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(more).clicked() {
         *v = snap(*v + step).min(max);
@@ -3459,14 +3459,14 @@ fn bar_count_stepper(ui: &mut Ui, v: &mut usize) -> bool {
     next != at
 }
 
-/// Animation speed です。[`percent_stepper`] の step と、最速を1つ過ぎた Off です (#446)。
+/// Animation speed: [`percent_stepper`]'s steps, and one more past the fastest, Off (#446).
 fn anim_speed_stepper(ui: &mut Ui, v: &mut f32) {
     let (min, max, step) = theme::ANIM_SPEED_RANGE;
     let snap = |x: f32| (x * 100.0).round() / 100.0;
     if ui.add_enabled(*v < theme::ANIM_OFF, egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-faster")).clicked() {
         *v = if *v >= max - 0.001 { theme::ANIM_OFF } else { snap(*v + step).min(max) };
     }
-    // click の後です。400% で + を押すと即座に Off が表示されます。
+    // After the click: + at 400% shows Off at once.
     let off = *v >= theme::ANIM_OFF;
     let shown = if off { tr!("ui-off").to_owned() } else { format!("{:.0}%", *v * 100.0) };
     ui.label(egui::RichText::new(shown).font(theme::semibold(13.0)));
@@ -3475,7 +3475,7 @@ fn anim_speed_stepper(ui: &mut Ui, v: &mut f32) {
     }
 }
 
-/// Settings › Themes です。light または dark、accent colour、選ぶ theme 群です。
+/// Settings › Themes: light or dark, the accent colour, and the themes to pick from.
 fn settings_themes(app: &mut App, ui: &mut Ui) {
     let was_theme = app.theme_id.clone();
     settings_section(ui, tr!("settings-colours"), None, None, |ui| {
@@ -3503,7 +3503,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         divider(ui);
         {
             use super::AccentSource;
-            // System は、従うべき system accent がある場所で提供されます (Windows)。
+            // System is offered where there's a system accent to follow (Windows).
             let has_system = theme::system_accent().is_some();
             let desc = if app.accent_source == AccentSource::File {
                 tr!("settings-accent-desc-file").to_owned()
@@ -3518,8 +3518,8 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
                 widgets::menu_popup(&btn).show(|ui| {
                     widgets::menu_body(ui, 120.0);
                     let current = app.accent_source;
-                    // Custom は現在表示されている色から始まります (light なページでそれが深くなる前です。そうしないと
-                    // 二重に深くなってしまいます)。
+                    // Custom starts from the colour showing now (before light pages deepen
+                    // it, or it would be deepened twice).
                     let options = [AccentSource::Theme, AccentSource::System, AccentSource::File, AccentSource::Custom(app.base_accent())];
                     for o in options.into_iter().filter(|o| has_system || *o != AccentSource::System) {
                         let selected = std::mem::discriminant(&o) == std::mem::discriminant(&current);
@@ -3529,7 +3529,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
                         }
                     }
                 });
-                // file を選ぶとそれが開き、まだない場合は starter のものが書き込まれます。
+                // Picking the file opens it, with a starter one written if there's none yet.
                 let mut edit = pick == Some(AccentSource::File);
                 if let Some(p) = pick {
                     if p == AccentSource::File
@@ -3563,7 +3563,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
     });
 
     let current = crate::preset::get(&app.theme_id).name.clone();
-    // row の card ではないため、ここで絞り込みます。一致する theme へです。
+    // Not a card of rows, so it's narrowed here: to the themes that match.
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
         f.section = tr!("settings-themes").to_owned();
         crate::preset::all().iter().filter(|p| f.words.is_empty() || words_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
@@ -3578,13 +3578,13 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         themes(app, ui, &shown);
     }
     if was_theme != app.theme_id {
-        // blur は art が届いた時点で焼き込まれます。同じ song には再度必要です。
+        // The blur is baked into the art when it arrives: the same song needs it again.
         app.art_key = None;
         app.request_art();
     }
 }
 
-/// Settings › Appearance です。background、window、type です。
+/// Settings › Appearance: the background, the window and the type.
 fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-appearance"), None, None, |ui| {
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
@@ -3609,7 +3609,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-flat-background"), Some(tr!("settings-flat-background-desc")), |ui| {
             toggle(ui, &mut app.flat_bg, tr!("settings-flat-background"));
-            // toggle の横です。pick のみが保持されるため、theme の色は light と dark に従います。
+            // Next to the toggle. Only a pick is kept, so the theme's colour follows light and dark.
             if app.flat_bg {
                 ui.add_space(8.0);
                 let was = super::shell::base_color(app);
@@ -3624,7 +3624,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-frosted-glass"), Some(tr!("settings-frosted-glass-desc")), |ui| {
             toggle(ui, &mut app.glass_on, tr!("settings-frosted-glass"));
         });
-        // app が自ら title bar を描く場所です。Windows と、そう要求された Linux です。
+        // Where the app draws the title bar itself: Windows, and Linux where it's asked to.
         if super::titlebar::custom() {
             divider(ui);
             setting_row(ui, tr!("settings-classic-title-bar"), Some(tr!("settings-classic-title-bar-desc")), |ui| {
@@ -3657,7 +3657,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-font"), Some(tr!("settings-font-desc")), |ui| {
             if let Some(name) = font_picker(ui) {
                 theme::set_font_choice(&name);
-                // 次の frame で再度適用されます。None ではありません。それは最初の frame で、texture loader を追加します。
+                // Applied again next frame. Not None: that's the first frame, which adds a texture loader.
                 app.chrome_applied = Some(String::new());
             }
         });
@@ -3674,7 +3674,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Appearance › Zoom です。すべてのものの size で、Ctrl + plus / minus が設定するものです。
+/// Settings › Appearance › Zoom: the size of everything, as Ctrl + plus / minus sets it.
 fn settings_zoom(ui: &mut Ui) {
     const STEPS: [f32; 9] = [0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
     let pct = |z: f32| format!("{}%", (z * 100.0).round() as i32);
@@ -3697,7 +3697,7 @@ fn settings_zoom(ui: &mut Ui) {
     }
 }
 
-/// Settings › General › Language です。app 自体の text です。次回起動時から変わります。
+/// Settings › General › Language: the app's own text. It changes from the next start.
 fn settings_language(app: &mut App, ui: &mut Ui) {
     use crate::i18n;
     let system = tr!("settings-language-system", language = i18n::name(i18n::resolve(None)));
@@ -3711,7 +3711,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// 両方の settings は同一の language row を使います。Interface language は system default も提供します。
+/// Both settings use identical language rows. Interface language also offers the system default.
 fn language_picker(
     ui: &mut Ui,
     current: &str,
@@ -3748,8 +3748,8 @@ fn language_picker(
     pick
 }
 
-/// Settings › General › Song info です。YouTube Music が応答する language と country で、
-/// title、名前、shelf に対するものです。即座に適用されます。
+/// Settings › General › Song info: the language and country YouTube Music answers in,
+/// for titles, names and shelves. Applies at once.
 fn settings_song_info(app: &mut App, ui: &mut Ui) {
     use crate::locale::{self, COUNTRIES, LANGUAGES};
     let mut pick = app.locale;
@@ -3792,11 +3792,11 @@ fn settings_song_info(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Window です。
+/// Settings › Window.
 fn settings_window(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-window"), None, None, |ui| {
-        // start page も tray も iOS では意味を持ちません。再度開くための persistent な desktop
-        // window はなく、minimize する tray もありません。
+        // Neither a start page nor a tray makes sense on iOS: there's no persistent desktop
+        // window to reopen onto, and no tray to minimize to.
         if !(cfg!(target_os = "ios") || super::dev::simulate_ios()) {
             setting_row(ui, tr!("settings-open-on"), Some(tr!("settings-open-on-desc")), |ui| {
                 let current = super::start_page_label(&app.start_page);
@@ -3804,7 +3804,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 widgets::menu_popup(&btn).show(|ui| {
                     widgets::menu_body(ui, 200.0);
                     for (_, page) in super::START_PAGES {
-                        // Podcasts は、Settings › Playback › Show podcasts が on の場合のみ Library tab です。
+                        // Podcasts is a Library tab only with Settings › Playback › Show podcasts on.
                         if page == Page::Library(LibTab::Podcasts) && !app.show_podcasts && app.start_page != page {
                             continue;
                         }
@@ -3816,7 +3816,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 });
             });
             divider(ui);
-            // Linux の tray icon は click でのみその menu を開きます。
+            // Linux tray icons only open their menu on click.
             let how = if cfg!(target_os = "linux") {
                 tr!("settings-close-to-tray-desc-linux")
             } else {
@@ -3829,7 +3829,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
                 ui.add_space(8.0);
             }
-            // Linux の tray icon は click と menu request を区別できません。
+            // Linux tray icons can't tell a click from a menu request.
             if app.close_to_tray && !cfg!(target_os = "linux") {
                 divider(ui);
                 setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
@@ -3879,7 +3879,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
         }
         divider(ui);
         setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
-            // 表示されるものです。rail として始まる theme は setting を反転させます。
+            // What shows: a theme that starts as a rail turns the setting around.
             let mut collapsed = super::shell::is_rail(app);
             if toggle(ui, &mut collapsed, tr!("settings-collapse-sidebar")).changed() {
                 app.sidebar_collapsed = !app.sidebar_collapsed;
@@ -3888,7 +3888,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Advanced です。window の描き方で、restart が必要です。
+/// Settings › Advanced: how the window's drawn, which takes a restart.
 fn settings_advanced(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-advanced"), None, None, |ui| {
         if cfg!(target_os = "linux") {
@@ -3938,7 +3938,7 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Mini player です。
+/// Settings › Mini player.
 fn settings_mini(app: &mut App, ui: &mut Ui) {
     use super::mini;
     let dir = app.backend.data_dir().to_owned();
@@ -3977,7 +3977,7 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                 });
                 divider(ui);
                 setting_row_wide(ui, tr!("settings-mini-cover-opacity"), None, SLIDER_W, |ui| {
-                    // level のように左から満たします。double-click では依然として100% になります。
+                    // Fills from the left like a level; a double-click still goes to 100%.
                     step_slider_home(ui, &mut app.mini.cover_opacity, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-cover-opacity"));
                 });
             }
@@ -3989,7 +3989,7 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                 app.mini.set_pinned(ui.ctx(), on);
             }
         });
-        // winit は Wayland window を他のものの上に保持できません。X11 のもの (XWayland) はできます。
+        // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
         if crate::wayland_session() {
             divider(ui);
             setting_row(ui, tr!("settings-keep-on-top-wayland"), Some(tr!("settings-keep-on-top-wayland-desc")), |ui| {
@@ -3999,7 +3999,7 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Appearance › Window material です。Windows 11 の Mica、Mica Alt、Acrylic です。
+/// Settings › Appearance › Window material: Windows 11's Mica, Mica Alt or Acrylic.
 fn settings_backdrop(app: &mut App, ui: &mut Ui) {
     use crate::backdrop::{self, Backdrop};
     let saved = backdrop::load(app.backend.data_dir());
@@ -4027,9 +4027,9 @@ fn settings_backdrop(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › App icon です。
+/// Settings › App icon.
 fn settings_app_icon(app: &mut App, ui: &mut Ui) {
-    // Linux desktop は app の menu entry から icon を取得します。
+    // Linux desktops take the icon from the app's menu entry.
     let (what, more) = if cfg!(target_os = "linux") {
         (tr!("settings-app-icon-note-linux"), "")
     } else {
@@ -4048,7 +4048,7 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Connections です。Discord の section の上です (`presence::settings`)。
+/// Settings › Connections, above Discord's sections (`presence::settings`).
 fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut remote_enabled = app.remote_enabled;
     // Stream Deck (remote control) はスマートフォン表示では出さない。
@@ -4099,7 +4099,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
                 connect = pill(ui, tr!("settings-connect"), None, typed).clicked() && typed;
             }
         });
-        // search ではその row とともに表示されます。
+        // Shown with its row in a search.
         if app.listenbrainz_user.is_none() && filter_hit(&format!("ListenBrainz {desc}")) {
             let resp = super::text_field(ui, tr!("settings-user-token"), &mut app.listenbrainz_token, false, tr!("settings-listenbrainz-token-hint"));
             connect |= typed && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -4146,7 +4146,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Updates です。
+/// Settings › Updates.
 fn settings_updates(app: &mut App, ui: &mut Ui) {
     let state = app.updater.as_ref().map(|u| u.state());
     let installed = super::updatable();
@@ -4179,7 +4179,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             ui.add_enabled_ui(installed, |ui| toggle(ui, &mut app.auto_update, tr!("settings-automatic-updates")));
         });
         divider(ui);
-        // Flatpak は Flatpak が提供する version を取得します。選ぶ channel はありません。
+        // A Flatpak gets whichever version Flatpak gives it: there's no channel to pick.
         if !crate::update::flatpak() {
             let desc = tr!("extra-channel-release-desc");
             setting_row(ui, tr!("settings-update-channel"), Some(desc), |ui| {
@@ -4204,7 +4204,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             }
             match &state {
                 Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::SPARKLES), true).clicked(),
-                // Flatpak には download するものはありません。Flatpak がそれを update します。
+                // A Flatpak has nothing to download: Flatpak updates it.
                 Some(State::Available { url, .. }) if !crate::update::flatpak() => {
                     if pill(ui, tr!("settings-download"), Some(icon::SPARKLES), true).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -4216,12 +4216,12 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 _ => check = pill(ui, tr!("settings-check-now"), None, false).clicked(),
             }
         });
-        // 他の種類の Linux install です。この install の横に依然としてあります。
+        // The other kind of Linux install, still there beside this one.
         if let Some((kind, cmd)) = crate::update::other_copy() {
             divider(ui);
             setting_row(ui, tr!("settings-another-copy"), Some(&tr!("settings-another-copy-desc", kind = kind.to_string(), cmd = cmd.to_string())), |_| {});
         }
-        // 準備ができた version の release notes です。そうでない場合は実行中のものです。
+        // Release notes for the version that's ready, else the one running.
         let (notes_v, ready) = match &state {
             Some(State::Ready { version, .. } | State::Available { version, .. }) => (version.clone(), true),
             _ => (crate::update::current_version(), false),
@@ -4264,7 +4264,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Keyboard shortcuts です。
+/// Settings › Keyboard shortcuts.
 fn settings_shortcuts(ui: &mut Ui) {
     settings_section(ui, tr!("settings-keyboard-shortcuts"), None, None, |ui| {
         let keys: &[(&str, &[&str])] = &[
@@ -4307,15 +4307,15 @@ fn settings_shortcuts(ui: &mut Ui) {
     });
 }
 
-/// Settings › About です。
+/// Settings › About.
 fn settings_about(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-about"), None, None, |ui| {
-        // app 内では text は選択できません。bug report 用の version は
-        // button で copy されるか、row を double-click して copy されます。
-        // 素の version です。bug report の "ytm-rs version" field が求めるものです。
+        // Text can't be selected in the app: the version for a bug report is copied
+        // with the button, or a double-click on the row.
+        // The bare version, as the bug report's "ytm-rs version" field wants it.
         let version = crate::update::build_version();
-        // row は hover のみを感知するため、余分な Tab stop にはなりません。pill が keyboard と screen reader 用のものです。
-        // keyboard と screen reader 用のものです。
+        // The row only senses hover, so it's no extra Tab stop: the pill is the one for
+        // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
         let row = setting_row_response(ui, &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
@@ -4328,7 +4328,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
                 (p.primary_clicked(), p.button_double_clicked(egui::PointerButton::Primary), i.time)
             });
             let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
-            // 両方の click が row 上に着地しなければなりません。その上の popup を閉じた最初の click は数えられません。
+            // Both clicks have to land on the row: a first click that closed a popup over it doesn't count.
             let id = egui::Id::unique("about-version-click");
             let last = ui.data_mut(|d| {
                 let last = d.get_temp::<f64>(id);
@@ -4361,11 +4361,11 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// ページの最後のものです。app icon、その名前、その download 数です。
+/// The last thing on the page: the app icon, its name and its download count.
 fn settings_sign_off(app: &mut App, ui: &mut Ui) {
     let downloads = app.updater.as_ref().and_then(|u| u.downloads());
     let text = match downloads {
-        // language がその複数形を選ぶための数です。separator 付きで表示されます。
+        // The number for the language to pick its plural by; shown with its separators.
         Some(n) => tr!("settings-downloads-and-counting", count = n, shown = thousands(n)),
         None => tr!("settings-counting-downloads").to_owned(),
     };
@@ -4376,7 +4376,7 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
     ui.painter().text(pos2(rect.center().x, rect.top() + 82.0), Align2::CENTER_CENTER, text, theme::regular(13.0), theme::text_dim());
 }
 
-/// Settings › Network です。stream fallback、proxy、connection test です。
+/// Settings › Network: the stream fallback, proxy, and connection test.
 fn network(app: &mut App, ui: &mut Ui) {
     use crate::proxy::{self, Setting};
     const HIGHLIGHT_SECS: f64 = 3.0;
@@ -4422,7 +4422,7 @@ fn network(app: &mut App, ui: &mut Ui) {
         app.proxy_error = None;
         *app.proxy_test.lock().unwrap() = None;
         app.proxy_mode = s.clone();
-        // System と Off は選んだ時点で有効になります。custom address は保存された時点で有効になります。
+        // System and Off take effect as picked; a custom address once it's saved.
         if !matches!(s, Setting::Custom(_)) {
             match proxy::save(app.backend.data_dir(), &s) {
                 Ok(()) => app.proxy_saved = s,
@@ -4433,7 +4433,7 @@ fn network(app: &mut App, ui: &mut Ui) {
     match &app.proxy_mode {
         Setting::System => {
             divider(ui);
-            // registry から読み取ります。frame ごとではなく、数秒ごとです。
+            // Read from the registry: every couple of seconds, not every frame.
             let now = ui.input(|i| i.time);
             let id = egui::Id::unique("windows-proxy-desc");
             let cached = ui.data(|d| d.get_temp::<(f64, String)>(id)).filter(|(at, _)| now - at < 2.0);
@@ -4513,7 +4513,7 @@ fn network(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// icon picker です。均等な row に icon ごとに tile を配置し、横に5つです (狭すぎる場合は2つ)。
+/// The icon picker: a tile per icon in even rows, five across (two when that's too tight).
 fn app_icons(app: &mut App, ui: &mut Ui) {
     let gap = 12.0;
     let avail = ui.available_width();
@@ -4548,14 +4548,14 @@ fn app_icon_tile(ui: &mut Ui, v: &crate::appicon::Variant, w: f32, selected: boo
     let ring = theme::glass(0.06).lerp_to_gamma(accent, s);
     painter.rect_stroke(rect, 12.0, egui::Stroke::new(2.0, ring), egui::StrokeKind::Inside);
     icon_at(ui, v, Rect::from_center_size(pos2(rect.center().x, rect.top() + 46.0), Vec2::splat(56.0)));
-    // 狭い tile はより小さい label を使い、"YouTube Music" が依然として収まるようにします。
+    // Narrow tiles get a smaller label so "YouTube Music" still fits.
     let font = theme::semibold(if w >= 108.0 { 13.0 } else { 12.0 });
     let label = widgets::galley(ui, v.name(), font.clone(), theme::text(), w - 8.0);
     widgets::text_at(ui, pos2(rect.center().x - label.size().x / 2.0, rect.top() + 84.0), v.name(), font, theme::text(), w - 8.0);
     resp
 }
 
-/// dark な taskbar 上の選ばれた icon です。実行中の app として (24 px) と tray 内 (16 px) です。
+/// The chosen icon on a dark taskbar, as a running app (24 px) and in the tray (16 px).
 fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
     let (rect, _) = ui.allocate_exact_size(vec2(236.0, 48.0), Sense::hover());
     let rect = Rect::from_min_size(pos2(ui.max_rect().right() - 236.0, rect.top()), rect.size());
@@ -4576,15 +4576,15 @@ fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
     painter.text(pos2(x + 38.0, rect.center().y), Align2::LEFT_CENTER, "9:41 PM", theme::regular(12.0), Color32::from_gray(230));
 }
 
-/// `v` を `rect` に描きます。その size に物理 pixel で合う ICO entry からです。
+/// Paint `v` into `rect`, from the ICO entry that fits its size in physical pixels.
 fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
     let px = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
     let png = v.png(px);
     egui::Image::from_bytes(format!("bytes://app-icon/{}-{}.png", v.id, png.len()), png).paint_at(ui, rect);
 }
 
-/// font setting です。theme 自体のもの、bundled face、またはこの PC に install されたものです。
-/// 新しい選択を返します (theme のものは "")。
+/// The font setting: the theme's own, a bundled face, or one installed on this PC.
+/// Returns the new choice ("" for the theme's).
 fn font_picker(ui: &mut Ui) -> Option<String> {
     let current = theme::font_choice();
     font_picker_for(ui, &current, tr!("settings-themes-font"), tr!("settings-font"))
@@ -4643,14 +4643,14 @@ fn font_picker_for(ui: &mut Ui, current: &str, default_label: &str, a11y: &str) 
     picked.filter(|p| *p != current)
 }
 
-/// system の選択に従う output device です。Linux では ALSA の default で、
-/// PipeWire または PulseAudio が動作している場所ではそれらを通じて再生されます。
+/// The output device that follows the system's choice. On Linux that's ALSA's default,
+/// which plays through PipeWire or PulseAudio where they run.
 fn system_default() -> &'static str {
     if cfg!(windows) { tr!("settings-windows-default") } else { tr!("settings-system-default") }
 }
 
-/// 音楽が再生される場所です。名前で示します。sound card のものか speaker のもので、存在しない場合はその旨を示します。
-/// speaker は background で見つかるため、これは新たに読み取られます。
+/// Where the music plays, by name: the sound card's or the speakers', saying so if
+/// they're not there. Speakers are found in the background, so this is read afresh.
 pub(super) fn destination_label(app: &App) -> String {
     use crate::destination::{self, Destination};
     let missing = || if app.destination_name.is_empty() { tr!("settings-not-connected", name = "?") } else { tr!("settings-not-connected", name = app.destination_name.as_str()) };
@@ -4674,13 +4674,13 @@ fn play_on_picker(app: &mut App, ui: &mut Ui) {
     play_on_menu(app, btn.clicked(), popup, 340.0);
 }
 
-/// "Play on" です。`popup` 内 (`opened` はこの frame) です。この computer の sound card、次に network 上の speaker です。
-/// network 上の speaker です。Settings › Playback と player bar の button 用です。
+/// "Play on", in `popup` (`opened` this frame): this computer's sound cards, then speakers
+/// on the network. For Settings › Playback and the player bar's button.
 pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, width: f32) {
     use crate::destination::{self, Destination};
-    // 開いたときに一覧表示されるため、接続したばかりの device が表示されます。その場合のみです。player
-    // bar はこれを毎 frame 描画し、一覧表示はその都度 system に問い合わせます。
-    // speaker を探し始めた時刻です。しばらくの間その旨を示すためです。それらは数秒で応答します。
+    // Listed when opened, so a device that just connected shows up. Only then: the player
+    // bar draws this every frame, and listing asks the system each time.
+    // When speakers began to be looked for, to say so for a while: they answer in seconds.
     let since = egui::Id::unique("play-on-looking");
     if opened {
         let card = match &app.destination {
@@ -4689,22 +4689,22 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         };
         app.output_devices = crate::audio::output_devices(card);
         destination::discover();
-        // 最初に時刻です。`data_mut` 内で読み取ると、それが保持する lock を待つことになります。
+        // The time first: reading it inside `data_mut` would wait on the lock it holds.
         let now = popup.ctx().input(|i| i.time);
         popup.ctx().data_mut(|d| d.insert_temp(since, now));
     }
     let mut pick: Option<(Destination, String)> = None;
-    // pick しても開いたままです。speaker が接続するのを見るため、または再度選ぶためです。
+    // It stays open on a pick, to watch the speaker connect or pick again.
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        // speaker は応答するにつれて現れ、選ばれてからしばらくして接続します。
+        // Speakers turn up as they answer, and connect a while after they're picked.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         widgets::menu_body(ui, width);
-        // その中身の高さです。window に余地がある分を超えた場合のみ scroll します。
+        // As tall as what's in it: it scrolls only past what the window has room for.
         let room = ui.ctx().viewport_rect().height() - 140.0;
         dropdown_list(ui, room.max(200.0), |ui| {
             super::layout::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
-            // sound card は即座に再生します。見るものはないため、menu は以前と同様に閉じます。
+            // A sound card plays at once: nothing to watch, so the menu closes as it did.
             if option_row_marked(ui, system_default(), speaker, app.destination == Destination::Local(None)).clicked() {
                 pick = Some((Destination::Local(None), String::new()));
                 ui.close();
@@ -4717,9 +4717,9 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             }
             widgets::menu_divider(ui);
             super::layout::menu_caption(ui, tr!("settings-on-your-network"));
-            // speaker には network を調べる必要があり、Windows の firewall がそれについて問い合わせます。
-            // 要求された場合のみです。menu はそれらが現れるまで開いたままです。これは
-            // Settings › Playback の setting であるため、on のままです。その switch はここでもそれを off にします。
+            // Speakers need the network looked over, which Windows' firewall asks about:
+            // only once it's asked for. The menu stays open for them to turn up. It's the
+            // setting in Settings › Playback, so it stays on: its switch turns it off here too.
             let hint = (!app.local_network).then(|| tr!("settings-local-network-hint"));
             if switch_row(ui, theme::icon::AIRPLAY, &mut app.local_network, tr!("settings-local-network"), hint).changed() {
                 app.set_local_network();
@@ -4738,7 +4738,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
                     pick = Some((Destination::speaker(r), r.name.clone()));
                 }
             }
-            // 探している状態です。開いてから `LOOKING` の間です。その後はなし、または存在しない旨です。
+            // Looking, for `LOOKING` after it's opened; then nothing, or that there's none.
             const LOOKING: f64 = 8.0;
             let now = ui.input(|i| i.time);
             let looking = ui.data(|d| d.get_temp::<f64>(since)).is_some_and(|t| now - t < LOOKING);
@@ -4764,7 +4764,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
     }
 }
 
-/// 回る小さな円です。途中のものに対するものです。
+/// A small circle going round, for something on its way.
 fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
     let a = ui.input(|i| i.time) as f32 * 6.0;
     let points = (0..16).map(|i| {
@@ -4775,8 +4775,8 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 }
 
-/// "Play on" における network 上の speaker です。その種類の icon、その名前と種類、選ばれたものには check、
-/// 接続中は spinner、またはその下で再生されていない理由です。
+/// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the
+/// one picked a check, a spinner while it connects, or why it isn't playing under it.
 fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
     use crate::audio::RemoteState;
     let why = match state {
@@ -4794,7 +4794,7 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, y), kind.icon(), 15.0, theme::text_dim());
     let label = ui.painter().layout_no_wrap(kind.label().to_owned(), theme::regular(12.0), theme::text_faint());
-    // 端に配置し、check がある row のみにそのための余地を残します。
+    // At the edge, leaving room for the check only on the row that has it.
     let label_x = rect.right() - if selected { 36.0 } else { 12.0 } - label.size().x;
     ui.painter().galley(pos2(label_x, y - label.size().y / 2.0), label, theme::text_faint());
     let font = if selected { theme::semibold(14.0) } else { theme::regular(14.0) };
@@ -4813,10 +4813,10 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     resp
 }
 
-/// 末尾に switch を持つ menu row で、その label の下に `hint` があります。そのどこを click しても
-/// `on` が切り替わります。1つの control です。switch は描かれるのみで、lyrics menu のものと同様です。
+/// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
+/// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
 fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
-    // label と hint は折り返します。一部の language では switch の横に1行で収まりません。
+    // The label and hint wrap: in some languages they don't fit on one line beside the switch.
     let w = ui.available_width();
     let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
     let hint_g = hint.map(|h| ui.painter().layout(h.to_owned(), theme::regular(12.0), theme::text_faint(), w - 50.0));
@@ -4848,7 +4848,7 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
     resp
 }
 
-/// equalizer preset の名前 (`eq::PRESETS` のもの) です。app の language です。
+/// An equalizer preset's name (`eq::PRESETS`'), in the app's language.
 fn eq_preset_label(name: &'static str) -> &'static str {
     eq_preset_message(name).unwrap_or(name)
 }
@@ -4869,7 +4869,7 @@ fn eq_preset_message(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Settings › Playback › Equalizer です。
+/// Settings › Playback › Equalizer.
 fn settings_equalizer(app: &mut App, ui: &mut Ui) {
     use crate::audio::eq;
     settings_section(ui, tr!("settings-equalizer"), None, None, |ui| {
@@ -4946,12 +4946,12 @@ pub(super) fn tempo_in_jam() -> &'static str {
     tr!("settings-playback-speed-jam-note")
 }
 
-/// 表示される speed です。1×、1.5×、1.25× です。
+/// A speed as it's shown: 1×, 1.5×, 1.25×.
 pub(super) fn times(v: f32) -> String {
     format!("{}×", (v * 100.0).round() / 100.0)
 }
 
-/// 表示される transpose です。0、+2、−3 です。
+/// A transpose as it's shown: 0, +2, −3.
 pub(super) fn semitones(n: i32) -> String {
     match n {
         0 => "0".to_owned(),
@@ -4960,9 +4960,9 @@ pub(super) fn semitones(n: i32) -> String {
     }
 }
 
-/// equalizer の band 群です。vertical slider として、それらが共に作る curve の上にあります。
-/// drag または click で1つを設定するか、double-click で 0 dB にします。
-/// 1つが変わった場合は true です。
+/// The equalizer's bands as vertical sliders, over the curve they make together.
+/// Drag or click to set one, or double-click for 0 dB.
+/// True if one changed.
 fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
     use crate::audio::eq::{BANDS, MAX_DB, response};
     const LABELS: [&str; 10] = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
@@ -4982,10 +4982,10 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
         p.text(pos2(rect.left(), y_of(db)), Align2::LEFT_CENTER, text, theme::regular(11.5), theme::with_alpha(theme::text_dim(), fade));
     }
     p.line_segment([pos2(x_of(-0.5), mid), pos2(x_of(9.5), mid)], egui::Stroke::new(1.0, theme::glass(0.10 * fade)));
-    // band は octave 間隔であるため、等間隔の column は log frequency axis 上にあります。
-    // curve は band 間で ±12 を少し超える場合があります。そこで平らになって隠れるのではなく、上からはみ出します。
-    // そこで平らになって隠れるのではなく、上からはみ出します。最初の band から最後の band まで描かれます。
-    // それらを過ぎると filter の tail のみが表示され、slider はそれを設定しません。
+    // Bands are an octave apart, so evenly spaced columns sit on a log frequency axis.
+    // The curve can go a little past ±12 between bands; it runs off the top rather than
+    // flattening there and hiding it. It's drawn from the first band to the last: past
+    // them it only shows the filters' tails, which the sliders don't set.
     let db_at = response(gains);
     let curve: Vec<egui::Pos2> = (0..=180)
         .map(|k| {
@@ -4997,8 +4997,8 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
     let mut changed = false;
     for (i, g) in gains.iter_mut().enumerate() {
         let x = x_of(i as f32);
-        // track と、その端を過ぎた knob の到達範囲のみです。label を click しても
-        // band が最下部に送られることはありません。
+        // Just the track and a knob's reach past its ends, so clicking a label doesn't
+        // send the band to the bottom.
         let col = Rect::from_min_max(pos2(x - col_w / 2.0, top - 8.0), pos2(x + col_w / 2.0, bottom + 8.0));
         let mut resp = ui.interact(col, ui.scope_id().with(("eq-band", i)), Sense::click_and_drag());
         let name = NAMES[i];
@@ -5037,7 +5037,7 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
     changed
 }
 
-/// Volume normalization の説明です。level が何をするか、再生中の song に何をするかです。
+/// Volume normalization's description: what the levels do, and what it does to the song playing.
 fn normalization_desc(app: &App) -> String {
     use crate::audio::Normalize;
     let what = match app.normalize {
@@ -5051,11 +5051,11 @@ fn normalization_desc(app: &App) -> String {
     }
 }
 
-/// Settings › Sound です。crossfeed、mono、balance です。
+/// Settings › Sound: crossfeed, mono and balance.
 fn stereo_settings(app: &mut App, ui: &mut Ui) {
     use crate::audio::stereo::Crossfeed;
     let before = app.stereo;
-    // mono では何もすることはありません。それまでは off です (off として表示されます)。
+    // Nothing for it to do on mono: it's off (and shown off) until then.
     ui.add_enabled_ui(!app.stereo.mono, |ui| {
         setting_row(ui, tr!("settings-headphone-crossfeed"), Some(tr!("settings-headphone-crossfeed-desc")), |ui| {
             let shown = if app.stereo.mono { Crossfeed::Off } else { app.stereo.crossfeed };
@@ -5092,7 +5092,7 @@ fn stereo_settings(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// dropdown の閉じた状態です。選ばれた値と、glass pill 上の chevron です。
+/// A dropdown's closed state: the chosen value and a chevron on a glass pill.
 pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -5105,8 +5105,8 @@ pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) 
     resp
 }
 
-/// `max_height` を過ぎて scroll する dropdown list です。その間、row は thin な scrollbar の手前で止まり、
-/// その下に潜ることはありません。
+/// A dropdown list that scrolls past `max_height`. While it does, rows stop short of a
+/// thin scrollbar instead of running under it.
 fn dropdown_list(ui: &mut Ui, max_height: f32, add: impl FnOnce(&mut Ui)) {
     let key = ui.scope_id().with("overflows");
     let overflows = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
@@ -5122,12 +5122,12 @@ fn dropdown_list(ui: &mut Ui, max_height: f32, add: impl FnOnce(&mut Ui)) {
     ui.data_mut(|d| d.insert_temp(key, out.content_size.y > out.inner_rect.height() + 0.5));
 }
 
-/// dropdown option です。hover glass と、選ばれたものへの check です。
+/// A dropdown option: hover glass, and a check on the chosen one.
 pub(super) fn option_row(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     option_row_marked(ui, label, None, selected)
 }
 
-/// その前に icon がある option です。
+/// An option with an icon before it.
 fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -5148,7 +5148,7 @@ fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: boo
     resp
 }
 
-/// 12345 -> "12,345" です。
+/// 12345 -> "12,345".
 pub(super) fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -5161,7 +5161,7 @@ pub(super) fn thousands(n: u64) -> String {
     out
 }
 
-/// settings card の上の小さな見出しです。右側に任意の値があります。
+/// Small heading above a settings card, with an optional value on the right.
 pub(super) fn section_label(ui: &mut Ui, title: &str, value: Option<&str>) {
     ui.add_space(30.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
@@ -5176,7 +5176,7 @@ fn section_heading(ui: &Ui, rect: Rect, title: &str, value: Option<&str>) {
     }
 }
 
-/// section の見出しの横にある値です。search では、それが属する category です。
+/// The value beside a section's heading: in a search, the category it's in.
 fn settings_value(value: Option<&str>) -> Option<String> {
     FILTER.with_borrow(|f| if f.words.is_empty() { value.map(str::to_owned) } else { Some(f.tab.to_owned()) })
 }
@@ -5196,11 +5196,11 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// Settings の section です。その見出し、それについての1行、row の card です。search では
-/// 一致する row のみを表示し、一致しない場合は何も表示しません。
+/// A section of Settings: its heading, a line about it, and a card of rows. In a search
+/// it shows only the rows that match, and nothing at all if none do.
 pub(super) fn settings_section(ui: &mut Ui, title: &str, value: Option<&str>, note: Option<&str>, body: impl FnOnce(&mut Ui)) {
     if !filtering() {
-        // ページ自体の名前は、その最初の card の上にあり、既に header にあります。
+        // The page's own name, above its first card, is already in the header.
         if FILTER.with_borrow(|f| f.tab == title) {
             ui.add_space(24.0);
         } else {
@@ -5217,7 +5217,7 @@ pub(super) fn settings_section(ui: &mut Ui, title: &str, value: Option<&str>, no
         f.section = title.to_owned();
         f.in_section = 0;
     });
-    // child 内です。room を占めるかどうかを決めるために表示するものがあったかどうかに対するものです。
+    // In a child, for whether it had anything to show to decide if it takes up room.
     const HEADING: f32 = 60.0;
     let area = ui.available_rect_before_wrap();
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("settings-section", title)).max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -5234,18 +5234,18 @@ pub(super) fn settings_section(ui: &mut Ui, title: &str, value: Option<&str>, no
     }
 }
 
-/// settings row です。左に title と description、右に control です。search で
-/// 見つからない場合は除外されます。
+/// A settings row: title and description on the left, the control on the right. A search
+/// that doesn't find it leaves it out.
 pub(super) fn setting_row(ui: &mut Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
     setting_row_wide(ui, title, desc, 210.0, control);
 }
 
-/// control が `control_w` を占める settings row です。1つの control の 210 ではありません。
+/// A settings row whose controls take `control_w` rather than one control's 210.
 pub(super) fn setting_row_wide(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) {
     setting_row_response(ui, title, desc, control_w, control);
 }
 
-/// settings row と、その hover response です。search で除外される場合は `None` です。
+/// A settings row, and its hover response; `None` when a search leaves it out.
 fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
     if !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
         return None;
@@ -5285,20 +5285,20 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
         }
         return Some(row);
     }
-    // その room より広い control (一部の language では長い button label) は、
-    // 前 frame での幅だけ、より多くを占めます。そのため text がその下に潜ることはありません。
+    // A control wider than its room (a long button label, in some languages) takes
+    // more, as wide as it was last frame, so the text never runs under it.
     let drawn = ui.scope_id().with(("setting-control", title));
     let control_w = control_w.max(ui.data(|d| d.get_temp::<f32>(drawn)).unwrap_or(0.0));
     let text_w = (w - control_w - 20.0).max(200.0);
     let title_g = widgets::galley_based(ui, title, theme::semibold(14.5), theme::text(), text_w, base);
-    // 最大で3行です。description 自体が始める行ごとにさらに同じだけ増えます。
+    // Up to three lines, and as many again for each line the description starts itself.
     let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, 3 * (1 + d.matches('\n').count()), base));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
     let h = (text_h + 26.0).max(58.0);
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
     let top = rect.center().y - text_h / 2.0;
-    // right-to-left の language では、text はその column の右側から始まります。
+    // In a right-to-left language, the text starts at the right of its column.
     let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
     let title_pos = pos2(x(&title_g), top);
     widgets::galley_tipped(ui, title_pos, title_g.clone(), theme::with_alpha(theme::text(), fade), title);
@@ -5318,7 +5318,7 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
 }
 
 pub(super) fn divider(ui: &mut Ui) {
-    // search では row が除外されます。表示される各 row が独自のものを描きます。
+    // A search has rows left out: each one it shows draws its own.
     if !filtering() {
         divider_line(ui);
     }
@@ -5329,7 +5329,7 @@ fn divider_line(ui: &mut Ui) {
     ui.painter().rect_filled(rect, 0.0, theme::glass_panel(0.07));
 }
 
-/// accent で色付けされた on/off switch です。
+/// On/off switch tinted with the accent.
 pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let tl = crate::preset::active().app.toggle_look;
     let [tw, th] = tl.size.unwrap_or([44.0, 26.0]);
@@ -5362,15 +5362,15 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
     let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
-    // 淡い accent では、white の knob がその track に消えてしまいます。
+    // On a pale accent a white knob would vanish into its track.
     let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
     let on_knob = if pale { Color32::from_gray(24) } else { Color32::WHITE };
     ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
     resp
 }
 
-/// volume slider のような track 上の整数秒です。両端に label があり、
-/// その横に値があります。click または drag で設定します (その上で scroll するとページが scroll します)。
+/// Whole seconds on a track like the volume slider's, with the ends labelled and the
+/// value beside it: click or drag to set (scrolling over it scrolls the page).
 fn seconds_slider(ui: &mut Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>, name: &str) -> egui::Response {
     let mut f = *v as f32;
     let resp = step_slider(ui, &mut f, (*range.start() as f32, *range.end() as f32, 1.0), None, |v| format!("{v} s"), name);
@@ -5378,13 +5378,13 @@ fn seconds_slider(ui: &mut Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>
     resp
 }
 
-/// `lo..=hi` の範囲を `step` 刻みで調整する slider です。settings row 用です。値、次に
-/// その両端の間の track です。`from` (`lo` がない場合) から knob まで満たします。
+/// A slider over `lo..=hi` in steps of `step`, for a settings row: the value, then the
+/// track between its ends. It fills from `from` (`lo` when none) to the knob.
 fn step_slider(ui: &mut Ui, v: &mut f32, range: (f32, f32, f32), from: Option<f32>, text: impl Fn(f32) -> String, name: &str) -> egui::Response {
     step_slider_home(ui, v, range, from, from, text, name)
 }
 
-/// [`step_slider`] です。fill の開始と double-click の home が離れています。
+/// [`step_slider`] with the fill's start and the double-click's home apart.
 fn step_slider_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, text: impl Fn(f32) -> String, name: &str) -> egui::Response {
     let label = |ui: &mut Ui, g: std::sync::Arc<egui::Galley>, w: Option<f32>, color: Color32| {
         let (rect, _) = ui.allocate_exact_size(vec2(w.unwrap_or(g.size().x), 26.0), Sense::hover());
@@ -5395,27 +5395,27 @@ fn step_slider_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), f
     label(ui, widgets::galley(ui, &text(*v), theme::semibold(13.0), theme::text(), 60.0), Some(40.0), theme::text());
     ui.add_space(6.0);
     label(ui, hi_g, None, theme::text_dim());
-    // row に余地がない場所では短くなります (狭い window)。その description の上には重なりません。
+    // Shorter where the row hasn't the room (a narrow window), not over its description.
     let width = (ui.available_width() - lo_g.size().x - 2.0 * ui.spacing().item_spacing.x).clamp(60.0, 170.0);
     let resp = slider_track_home(ui, v, (lo, hi, step), fill_from, home, width, name);
     label(ui, lo_g, None, theme::text_dim());
     resp
 }
 
-/// settings row における step slider の room です。その値、その両端、track です。
+/// Room for a step slider in a settings row: its value, its ends and the track.
 const SLIDER_W: f32 = 310.0;
 
-/// step slider の track と knob のみです。幅は `width` です。
+/// Just the track and knob of a step slider, `width` wide.
 pub(super) fn slider_track(ui: &mut Ui, v: &mut f32, range: (f32, f32, f32), from: Option<f32>, width: f32, name: &str) -> egui::Response {
     slider_track_home(ui, v, range, from, from, width, name)
 }
 
-/// [`slider_track`] です。fill の開始と double-click の home が離れています。
+/// [`slider_track`] with the fill's start and the double-click's home apart.
 pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, width: f32, name: &str) -> egui::Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click_and_drag());
     let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 4.0));
     let old = *v;
-    // double-click で home に戻ります。equalizer の band が 0 に戻るのと同様です。
+    // Back home on a double-click, as the equalizer's bands go back to 0.
     if let Some(home) = home.filter(|_| resp.double_clicked()) {
         *v = home;
     } else if let Some(p) = resp.interact_pointer_pos()
@@ -5442,7 +5442,7 @@ pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, 
     resp
 }
 
-/// key cap を描きます。その右端は `right` です。その左端を返します。
+/// Draw a key cap whose right edge is at `right`; returns its left edge.
 pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
     let g = widgets::galley(ui, key, theme::semibold(12.5), theme::text(), 200.0);
     let size = vec2((g.size().x + 18.0).max(30.0), 26.0);
@@ -5454,7 +5454,7 @@ pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
     rect.left()
 }
 
-/// Theme preset gallery です。preset ごとに card が1つあり、その cover、名前、creator があります。
+/// Theme preset gallery: one card per preset with its cover, name and creators.
 fn themes(app: &mut App, ui: &mut Ui, shown: &[&crate::preset::Preset]) {
     let avail = ui.available_width();
     let gap = 16.0;
@@ -5496,7 +5496,7 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
                 .paint_at(ui, img);
         }
         None => {
-            // built-in の look には screenshot がありません。代わりにその小さな abstract です。
+            // The built-in look has no screenshot: a small abstract of it instead.
             painter.rect_filled(img, 10.0, Color32::from_rgb(22, 18, 28));
             let c = img.center();
             painter.circle_filled(c - vec2(w * 0.18, 0.0), img_h * 0.42, theme::with_alpha(accent, 0.35));
@@ -5522,7 +5522,7 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     widgets::text_at(ui, pos2(rect.left() + 2.0, name_y), &p.name, theme::semibold(14.5), theme::text(), w - 4.0);
     let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
     widgets::text_at(ui, pos2(rect.left() + 2.0, name_y + 20.0), &by, theme::regular(12.0), theme::text_faint(), w - 4.0);
-    // それがどこから来たかだけを、1つの小さな行に示します。card には既にその名前と maker があります。
+    // Just where it comes from, on one small line: the card already has its name and maker.
     resp.on_hover_ui(|ui| {
         ui.add(egui::Label::new(egui::RichText::new(tr!("extra-theme-source", source = p.source.as_str())).font(theme::regular(12.0)).color(theme::text_dim())).extend());
     })
@@ -5548,8 +5548,8 @@ mod settings_search_tests {
         assert!(words_match(&words("network test"), "Network", "Test connection"));
     }
 
-    /// `control` が row に対して実行されたかどうかと、section が占めた room の量です。
-    /// `q` を検索している間です。
+    /// Whether `control` ran for a row, and how much room the section took, while
+    /// searching for `q`.
     fn section_with_a_row(q: &str) -> (bool, f32) {
         let ctx = egui::Context::default();
         let (mut ran, mut height) = (false, 0.0);
@@ -5583,7 +5583,7 @@ mod settings_search_tests {
 
     #[test]
     fn rows_elsewhere_are_never_filtered() {
-        // Jam と transfer は同じ row を使い、そのページには search はありません。
+        // Jam and transfer use the same rows, with no search on their pages.
         assert!(!filtering());
         assert!(filter_hit("anything at all"));
     }

@@ -1,26 +1,26 @@
-//! 長い track (podcast の episode や長い mix) は、離れた位置から再開します。再度再生すると、
-//! 先頭からではなく、その位置から始まります。episode はそれと示さない多くの list 経由で入ってくるため、
-//! track が長いかどうかは長さで判断します。
+//! Long tracks (podcast episodes, long mixes) pick up where they were left: played again
+//! later, they start from there instead of from the top. A track is long by its length,
+//! since episodes come in through many lists that don't mark them.
 
 use std::time::Duration;
 
-/// この長さ以上の track は、通して再生するよりも戻ってくる対象とします。
+/// From this long on, a track is one people come back to rather than play through.
 pub const LONG: u32 = 20 * 60;
 
-/// これより手前の位置は戻る価値がなく、終了までこれより近い位置では、
-/// track は次回先頭から始まります。
+/// Less than this far in isn't worth coming back to, and this close to the end the
+/// track starts from the top next time.
 const MARGIN: u32 = 60;
 
-/// 記憶する track の数です。最も前に離れたものから削除します。
+/// How many tracks are remembered; the one left longest ago goes first.
 const KEPT: usize = 200;
 
-/// 各長い track を離れた位置 (秒) で、最も前に離れたものから順に保持します。
+/// Where each long track was left, in seconds, the one left longest ago first.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Points(Vec<(String, u32)>);
 
 impl Points {
-    /// `duration` 秒の長さの track `id` を、`at` 秒の位置で離れたことを記録します。最初の
-    /// 1分以内で離れた場合 (skip された、または再生が始まらなかった場合) は、以前に離れた位置が保持されます。
+    /// Track `id`, `duration` seconds long, was left `at` seconds in. Left in its first
+    /// minute (skipped past, or it never got going), where it was left before still holds.
     pub fn note(&mut self, id: &str, at: u32, duration: u32) {
         if at < MARGIN {
             return;
@@ -34,12 +34,12 @@ impl Points {
         }
     }
 
-    /// track `id` が最後まで再生されました。次回は先頭から始まります。
+    /// Track `id` was played to its end: it starts from the top next time.
     pub fn forget(&mut self, id: &str) {
         self.0.retain(|(i, _)| i != id);
     }
 
-    /// track `id` を途中で離れた場合に、再開する位置を返します。
+    /// Where to pick up track `id`, if it was left partway.
     pub fn at(&self, id: &str) -> Option<Duration> {
         self.0.iter().find(|(i, _)| i == id).map(|&(_, at)| Duration::from_secs(at.into()))
     }
@@ -55,19 +55,19 @@ mod tests {
         let mut p = Points::default();
         p.note("ep", 1500, 3600);
         assert_eq!(p.at("ep"), Some(Duration::from_secs(1500)));
-        // 後で再度離れた場合は、その位置から再開します。
+        // Left again later: from there.
         p.note("ep", 2000, 3600);
         assert_eq!(p.at("ep"), Some(Duration::from_secs(2000)));
-        // ほとんど始まっていない場合 (skip された場合) も、その位置から再開します。
+        // Barely begun (skipped past): still from there.
         p.note("ep", 20, 3600);
         assert_eq!(p.at("ep"), Some(Duration::from_secs(2000)));
-        // (ほぼ) 最後まで再生された場合は、次回は先頭から始まります。
+        // Played to (nearly) the end: from the top next time.
         p.note("ep", 3590, 3600);
         assert_eq!(p.at("ep"), None);
         p.note("ep", 1500, 3600);
         p.forget("ep");
         assert_eq!(p.at("ep"), None);
-        // 楽曲は戻ってくるほど長くありません。
+        // A song isn't long enough to come back to.
         p.note("song", 120, 240);
         assert_eq!(p.at("song"), None);
     }

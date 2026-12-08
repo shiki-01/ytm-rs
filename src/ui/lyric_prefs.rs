@@ -1,33 +1,33 @@
-//! リーヤーの歌詞設定：better-lyrics アドオンに共通するものを使用します:
-//! ソース順序 (いくつかはオフ)、曲ごとの選択、翻訳言語と
-//! タイミングオフセット。また歌詞に従うスムーズなクロック。
+//! The listener's lyrics settings, the same ones the better-lyrics extension keeps:
+//! source order (some switched off) with a per-song pick, translation language, and
+//! timing offsets. Also the smoothed clock the lyrics follow.
 
 use std::collections::HashMap;
 
 use crate::lyrics::{Line, LyricsSet, Provider};
 use crate::preset::{LyricStyle, Preset, Weight};
 
-/// オフセットは歌詞クロックからの秒数：正数は歌詞が遅く表示されます.
+/// Offsets are seconds taken off the lyrics clock: positive shows lyrics later.
 pub struct Prefs {
     pub order: Vec<(Provider, bool)>,
     pub target: String,
     pub global_offset: f32,
     pub word_trim: f32,
     pub line_trim: f32,
-    /// "videoId|source" → オフセット。
+    /// "videoId|source" → offset.
     pub song_offsets: HashMap<String, f32>,
-    /// videoId → その曲用に選ばれた source。
+    /// videoId → source picked for that song.
     pub pins: HashMap<String, Provider>,
-    /// 歌詞 text の size。theme 自体の size に対する倍率。
+    /// Lyrics text size, as a multiple of the theme's own size.
     pub text_scale: f32,
-    /// theme の代わりに使う lines の weight。`None`: theme 自体のもの。
+    /// The lines' weight in place of the theme's. `None`: the theme's own.
     pub weight: Option<Weight>,
-    /// 翻訳と romanization の size。line に対するそれぞれ自体の倍率。
+    /// Translations' and romanizations' size, as a multiple of their own against the line.
     pub deco_scale: f32,
-    /// 歌詞が採用する lyrics look を持つ theme (その fonts、sweep、glow、blur、
-    /// breaks)。app の残りは自体のものを保持する。`None`: 使用中の theme。
+    /// The theme whose lyrics look the lyrics take (its fonts, sweep, glow, blur and
+    /// breaks), the rest of the app keeping its own. `None`: the theme in use.
     pub look: Option<String>,
-    /// theme / app の font の代わりに歌詞に使う font。`None`: theme/app の default。
+    /// Font for the lyrics in place of the theme's / app's font. `None`: theme/app default.
     pub font: Option<String>,
     /// スマホの歌詞ドロワーの左右余白 (3段階)。既定は `DrawerPad::Narrow`。
     pub drawer_pad: DrawerPad,
@@ -35,9 +35,9 @@ pub struct Prefs {
     pub drawer_size: f32,
 }
 
-/// リーヤーテキストサイズの設定の範囲とステップ.
+/// The range and step of the lyrics text size setting.
 pub const TEXT_SCALE: (f32, f32, f32) = (0.6, 1.8, 0.1);
-/// … の翻訳サイズ設定.
+/// … and of the translation size setting.
 pub const DECO_SCALE: (f32, f32, f32) = (0.6, 2.0, 0.1);
 /// スマホの歌詞ドロワーの文字サイズ (px) の範囲とステップ。既定は 25。
 pub const DRAWER_SIZE: (f32, f32, f32) = (16.0, 34.0, 1.0);
@@ -78,8 +78,8 @@ impl DrawerPad {
 
 impl Prefs {
     pub fn load(get: &dyn Fn(&str) -> Option<String>) -> Self {
-        // extension の `preferredProviderList` と同様に保存: keys は順序付き、"d_" = off。
-        // 列挙されていない sources は、default の隣接要素の隣に merge される。
+        // Stored like the extension's `preferredProviderList`: keys in order, "d_" = off;
+        // sources it doesn't list are merged in next to their default neighbours.
         let mut order: Vec<(Provider, bool)> = get("lyric_providers")
             .unwrap_or_default()
             .split(',')
@@ -118,7 +118,7 @@ impl Prefs {
             text_scale: get("lyric_scale").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0).clamp(TEXT_SCALE.0, TEXT_SCALE.1),
             weight: get("lyric_weight").and_then(|v| Weight::from_key(&v)),
             deco_scale: super::shell::load_factor(get("lyric_deco_scale"), DECO_SCALE),
-            // その後削除された theme: 使用中のもの。
+            // A theme since removed: the one in use.
             look: get("lyric_look").filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
             font: get("lyric_font").map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
             drawer_pad: get("lyric_drawer_pad").and_then(|v| DrawerPad::from_key(&v)).unwrap_or(DrawerPad::Narrow),
@@ -150,24 +150,24 @@ impl Prefs {
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());
     }
 
-    /// lyrics look: 選ばれた theme のもの、なければ `theme` 自体のもの。
+    /// The lyrics look: the picked theme's, else `theme`'s own.
     pub fn style(&self, theme: &'static Preset) -> &'static LyricStyle {
         self.look.as_deref().map_or(&theme.lyrics, |id| &crate::preset::get(id).lyrics)
     }
 
-    /// この曲の歌詞を持つ sources。listener の順序による (off にされたものは
-    /// 除外される)。これは source counter が数える対象である。
+    /// Sources that have lyrics for this song, in the listener's order (switched-off ones
+    /// left out). This is what the source counter counts through.
     pub fn available(&self, set: &LyricsSet) -> Vec<Provider> {
         crate::lyrics::available(&self.order, set)
     }
 
-    /// 表示する source: 曲の pick に歌詞がある場合はそれ、なければ
-    /// listener の順序で歌詞を持つ最初のもの (`orderByPin`、失敗時は fall through)。
+    /// The source to show: the song's pick when it has lyrics, else the first in the
+    /// listener's order that does (`orderByPin`, then fall through on failure).
     pub fn choose(&self, video_id: &str, set: &LyricsSet) -> Option<Provider> {
         crate::lyrics::choose(&self.order, &self.pins, video_id, set)
     }
 
-    /// 1曲について source を選ぶ (`pinForPick`: listener 自体の第一候補には pin は不要)。
+    /// Pick a source for one song (`pinForPick`: the listener's own first choice needs no pin).
     pub fn pick(&mut self, video_id: &str, set: &LyricsSet, p: Provider) {
         if self.available(set).first() == Some(&p) {
             self.pins.remove(video_id);
@@ -177,9 +177,9 @@ impl Prefs {
         self.share();
     }
 
-    /// source の順序、picks、曲ごとの timing を downloads に渡し、その files の
-    /// 歌詞はそれらに従う。曲自体の timing のみ: global offset と trims は
-    /// この setup の playback (Bluetooth delay など) に適合し、歌詞自体には適合しない。
+    /// Hand the source order, picks and per-song timing to the downloads, whose files'
+    /// lyrics follow them. Only the song's own timing: the global offset and trims suit
+    /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
     pub fn share(&self) {
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
@@ -200,14 +200,14 @@ impl Prefs {
         crate::downloads::lyrics_retimed(video_id);
     }
 
-    /// この曲と source について clock から差し引く秒数。extension と同様に
-    /// (`globalLyricOffset + lyricOffset` と sync type ごとの trim)。
+    /// Seconds to take off the clock for this song and source, as the extension does
+    /// (`globalLyricOffset + lyricOffset` and the per-sync-type trim).
     pub fn offset(&self, video_id: &str, source: Provider, richsync: bool) -> f64 {
         (self.global_offset + self.song_offset(video_id, source) + if richsync { self.word_trim } else { self.line_trim }) as f64
     }
 }
 
-/// `findBestLanguageMatch`: listener の言語で歌詞に同梱された翻訳。
+/// `findBestLanguageMatch`: a translation shipped with the lyrics in the listener's language.
 pub fn shipped_translation<'a>(l: &'a Line, target: &str) -> Option<&'a str> {
     let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
     l.translations
@@ -217,8 +217,8 @@ pub fn shipped_translation<'a>(l: &'a Line, target: &str) -> Option<&'a str> {
         .map(|(_, t)| t.as_str())
 }
 
-/// lyrics clock: 再生中に決して後退しないよう平滑化された audio position
-/// (output device は audio を約40 ms の blocks で受け取るため、生の position は跳ぶ)。
+/// The lyrics clock: the audio position smoothed so it never steps backwards while
+/// playing (the output device takes audio in ~40 ms blocks, so the raw position jumps).
 #[derive(Default)]
 pub struct Clock {
     shown: f64,
@@ -227,7 +227,7 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// `speed`: 1秒ごとに曲がどれだけ進むか。
+    /// `speed`: how much song goes by each second.
     pub fn tick(&mut self, pos: f64, playing: bool, now: f64, speed: f64) -> f64 {
         if !playing || !self.playing || self.wall == 0.0 {
             self.shown = pos;
@@ -238,7 +238,7 @@ impl Clock {
             if err.abs() > 0.25 {
                 self.shown = pos;
             } else {
-                // audio に向けて ease する。決して後退しない。
+                // Ease toward the audio, never backwards.
                 self.shown = (predicted + err * (dt * 6.0).min(1.0)).max(self.shown);
             }
         }
@@ -252,8 +252,8 @@ impl Clock {
 mod tests {
     use super::*;
 
-    /// lyrics look は、別の theme のものが選ばれるまで theme に従い、既に存在しないものは
-    /// 再び theme のものになる。
+    /// The lyrics look follows the theme until another theme's is picked, and one that's
+    /// no longer there is the theme's again.
     #[test]
     fn the_lyrics_look_is_the_themes_unless_another_is_picked() {
         let theme = crate::preset::get("classic");
@@ -267,7 +267,7 @@ mod tests {
         assert!(p.look.is_none());
     }
 
-    /// 未保存、または読み取り不能なものとして保存された場合、weight と翻訳 size は theme 自体のものになる。
+    /// Unsaved, or saved as anything unreadable, the weight and translation size are the theme's own.
     #[test]
     fn theme_overrides_default_to_the_theme() {
         let p = Prefs::load(&|_| None);
@@ -318,14 +318,14 @@ mod tests {
     #[test]
     fn falls_back_through_the_order() {
         let p = Prefs::load(&|_| None);
-        // 最良の source が失敗した: 順序で次のものが表示される。
+        // The best source failed: the next one in order shows.
         let s = set(&[Provider::MusixmatchRich, Provider::LrclibSynced]);
         assert_eq!(p.choose("v", &s), Some(Provider::MusixmatchRich));
-        // off にされた source は skip される。
+        // A source switched off is skipped.
         let mut p2 = Prefs::load(&|_| None);
         p2.order.iter_mut().find(|(x, _)| *x == Provider::MusixmatchRich).unwrap().1 = false;
         assert_eq!(p2.choose("v", &s), Some(Provider::LrclibSynced));
-        // 何も歌われていない歌詞は数えない。
+        // Lyrics with nothing sung don't count.
         let mut s2 = set(&[Provider::BLyricsRich, Provider::LrclibSynced]);
         s2.sources[0].lines[0].instrumental = true;
         assert_eq!(p.choose("v", &s2), Some(Provider::LrclibSynced));
@@ -338,10 +338,10 @@ mod tests {
         let s = set(&[Provider::BLyricsRich, Provider::LrclibSynced, Provider::MusixmatchSynced]);
         p.pick("v", &s, Provider::MusixmatchSynced);
         assert_eq!(p.choose("v", &s), Some(Provider::MusixmatchSynced));
-        // 第一候補を再び選ぶ場合、pin は不要である。
+        // Picking the first choice again needs no pin.
         p.pick("v", &s, Provider::BLyricsRich);
         assert!(p.pins.is_empty());
-        // 今回歌詞が失敗した pick は fall back する。
+        // A pick whose lyrics failed this time falls back.
         p.pick("v", &s, Provider::MusixmatchSynced);
         let without = set(&[Provider::BLyricsRich, Provider::LrclibSynced]);
         assert_eq!(p.choose("v", &without), Some(Provider::BLyricsRich));
@@ -369,7 +369,7 @@ mod tests {
         let b = c.tick(10.0, true, 100.016, 1.0);
         let d = c.tick(9.99, true, 100.032, 1.0);
         assert!(b >= a && d >= b);
-        // seek では snap する。
+        // A seek snaps.
         assert_eq!(c.tick(50.0, true, 100.05, 1.0), 50.0);
     }
 

@@ -1,32 +1,32 @@
-//! iOS における notch / Dynamic Island、status bar、home indicator を避けて
-//! 空けておく領域。`egui-winit` は iOS で `UIWindow.safeAreaInsets` を自ら読み取り (参照:
-//! `egui-winit` crate 内の `safe_area.rs`)、それを `egui` へ
-//! `RawInput::safe_area_insets` として渡し、本モジュールはそれを報告します。desktop
-//! platform では何も設定しないため、値は zero のままで何もずれません。
+//! Room to leave clear of the notch/Dynamic Island, the status bar and the home
+//! indicator on iOS. `egui-winit` reads `UIWindow.safeAreaInsets` itself on iOS (see
+//! `safe_area.rs` in the `egui-winit` crate) and hands it to `egui` as
+//! `RawInput::safe_area_insets`, which is what this reports. Nothing sets it on the
+//! desktop platforms, where it stays zero and nothing shifts.
 //!
-//! `egui` は同じ insets を [`egui::Context::content_rect`] から差し引きます。本アプリは
-//! [`egui::Context::viewport_rect`] (notch を含む window 全体) を「screen」として扱い、
-//! その *contents* を自ら避けて配置します (top bar、player bar、sidebar
-//! drawer がそれぞれ下に余白を追加します)。これにより、背景の描画と
-//! touch の受け付けは全面にわたって行われます。代わりに `content_rect` を使うと、island 背後の帯が
-//! 未描画かつすべての clip rect の外側になり、余白も二重に追加されていました。
+//! `egui` subtracts the same insets from [`egui::Context::content_rect`]. The app takes
+//! [`egui::Context::viewport_rect`] — the whole window, notch included — as "the screen"
+//! and keeps its *contents* clear itself (the top bar, the player bar and the sidebar
+//! drawer each add the room below), so that it still paints its background and takes
+//! touches over the full surface. Using `content_rect` for that instead left the strip
+//! behind the island unpainted and outside every clip rect, and added the room twice.
 
-/// `egui` が覆われていると報告する範囲のうち、本アプリが使うもの: 上下のみです。
-/// 縦向きに持った iPhone では、左右には何もないためです。
+/// What `egui` reports as covered, as the app uses it: only the top and the bottom, since
+/// an iPhone held upright has nothing at its sides.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Insets {
     pub top: f32,
     pub bottom: f32,
 }
 
-/// 画面の safe area (この frame)。platform が報告しない箇所は zero です。
+/// The screen's safe area, this frame. Zero wherever the platform reports none.
 pub fn insets(ctx: &egui::Context) -> Insets {
     let m = ctx.input(|i| i.safe_area_insets()).0;
     let real = Insets { top: m.top, bottom: m.bottom };
-    // `YTM_SIMULATE_IOS=1` (参照: `dev::simulate_ios`): desktop platform は safe area を一切報告しないため、
-    // safe area に依存する layout (player bar / tab bar が home indicator を避けることや、
-    // NP sheet が notch を避けること) は、これがないと local で確認できません —
-    // iPhone 14 / 15 class のもっともらしい値であり、実機から読み取ったものではありません。
+    // `YTM_SIMULATE_IOS=1` (see `dev::simulate_ios`): no desktop platform ever reports a
+    // safe area, so insets-dependent layout (the player bar/tab bar clearing the home
+    // indicator, the NP sheet clearing the notch) can't be checked locally without this —
+    // plausible iPhone 14/15-class values, not read from any real device here.
     if real.top == 0.0 && real.bottom == 0.0 && super::dev::simulate_ios() {
         if super::shell::landscape(ctx) {
             Insets { top: 0.0, bottom: 21.0 }

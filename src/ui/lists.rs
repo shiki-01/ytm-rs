@@ -1,6 +1,6 @@
-//! albums と playlists。戻るために保持される copies、進行中の loads、
-//! YouTube Music がまだ一覧表示していない、ここで行われた edits。state のみを扱う。app が
-//! これらが求める requests を送り、pages を表示する。
+//! Albums and playlists: the copies kept for going back to, the loads under way, and
+//! the edits made here that YouTube Music doesn't list yet. Only the state: the app
+//! sends the requests these ask for and shows the pages.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -8,21 +8,21 @@ use std::time::{Duration, Instant};
 use crate::backend::{Collection, PlaylistSort};
 use crate::model::Track;
 
-/// Liked Music の playlist id。
+/// Liked Music's playlist id.
 pub const LIKED_MUSIC: &str = "LM";
-/// Library › Songs。library に保存されたすべての曲。Liked Music のような list として保持される。
+/// Library › Songs: every song saved to the library, kept as a list like Liked Music.
 pub const LIBRARY_SONGS: &str = crate::ytm::LIBRARY_SONGS;
 
-/// 保持された album や playlist に戻ると、これより古い場合は reload される。ここで行われた edits は
-/// いずれにせよ直ちに表示され、Spotify transfer が完了すると Liked Music を reload する。
+/// Going back to a kept album or playlist reloads it when it's older than this. Edits
+/// made here show at once anyway, and a Spotify transfer reloads Liked Music when done.
 const REFRESH_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// 保持される albums と playlists の数。画面上の page、再生中のもの、まだ loading 中のもの、
-/// Liked Music は削除対象にならない。
+/// How many albums and playlists stay kept. The page on screen, what's playing, one
+/// still loading and Liked Music aren't the ones dropped.
 const KEEP_OPENED: usize = 8;
 
-/// Undo で戻すために list から取り除かれた row。その位置、曲と entry、
-/// 直上の最も近い entry (`None` はなかった場合)。
+/// A row taken out of a list here, to put back with an Undo: where it was, its song and
+/// entry, and the nearest entry above it (`None`: none was).
 pub struct Taken {
     at: usize,
     pub track: Track,
@@ -30,61 +30,61 @@ pub struct Taken {
     below: Option<String>,
 }
 
-/// 取り除かれようとしている、`c` の rows `rows` (sorted)。
+/// Rows `rows` (sorted) of `c`, about to be taken out.
 pub fn taken(c: &Collection, rows: &[usize]) -> Vec<Taken> {
     rows.iter()
         .map(|&r| Taken {
             at: r,
             track: c.tracks[r].clone(),
             set_id: c.set_ids.get(r).cloned().flatten(),
-            // 取り除かれたかどうかによらず、それらが先に戻される。
+            // Taken too or not: those are put back first.
             below: c.set_ids[..r.min(c.set_ids.len())].iter().rev().find_map(Clone::clone),
         })
         .collect()
 }
 
-/// Undo で戻すためにここで取り消された likes。Liked Music 内のそれらの rows と、
-/// それ以前の edits。
+/// Likes taken away here, to put back with an Undo: their rows in Liked Music, and
+/// their edits from before.
 pub struct Unliked {
     rows: Vec<Taken>,
     was: Vec<(String, Option<LikeEdit>)>,
 }
 
-/// 戻るために保持された album または playlist の page。
+/// An album or playlist page kept for going back to.
 pub struct Opened {
     pub c: Collection,
-    /// それが由来する load。その load の次の pages のみが追加される。
+    /// The load it came from; only that load's next pages are added.
     pub load: u64,
-    /// その load が到着した時刻。一度古くなると `None` になる (Settings › Song info が変更された場合)。
+    /// When that load came in; `None` once it's outdated (Settings › Song info changed).
     at: Option<Instant>,
-    /// すべて到着した。途中で失敗した load は到着した分を保持するが、それは playlist 全体ではない。
-    /// そのため、その「末尾」は playlist の末尾ではない。
+    /// All of it came. A load that failed partway keeps what came, which isn't the whole
+    /// playlist: "the end" of it isn't the playlist's.
     pub complete: bool,
 }
 
-/// 新しい位置へ drag された playlist の曲。まだ応答がない。現在の load がそれ以前の順序で応答する
-/// 可能性があるため、すべてに応答があるまで loads は待機する。
+/// Songs of a playlist dragged to new places, not answered yet. A load now could answer
+/// with the order from before them, so loads wait until all are answered.
 struct Moves {
     pending: HashSet<u64>,
-    /// その間に load が要求されたか、move が失敗した。
+    /// A load was asked for meanwhile, or a move failed.
     reload: bool,
     last_sent: Instant,
 }
 
-/// これを超えると、応答のない move はその playlist の loads を妨げなくなる (応答が
-/// 来た時点で再び load される)。
+/// Past this, an unanswered move no longer holds back loads of its playlist (which
+/// load again when its answer does come).
 const MOVE_UNANSWERED: Duration = Duration::from_secs(60);
 
-/// 進行中の album または playlist の load (一度に1つずつ)。まだ保持されていない playlist は
-/// page ごとに到着する。保持されたものは、すべて到着した時点で新しい copy と置き換えられる。
+/// An album or playlist load under way (one each at a time). A playlist not kept yet
+/// comes in page by page; a kept one is swapped for the new copy once all of it is in.
 struct ListLoad {
     load: u64,
     album: bool,
-    /// その間に変更されたため、後で再び load される。
+    /// It changed meanwhile, so it's loaded again afterwards.
     stale: bool,
 }
 
-/// 要求する load。`stream`: 保持された copy がない playlist は page ごとに到着する。
+/// A load to ask for. `stream`: a playlist with no kept copy comes page by page.
 #[derive(Debug, PartialEq)]
 pub struct Start {
     pub id: String,
@@ -93,48 +93,48 @@ pub struct Start {
     pub stream: bool,
 }
 
-/// load がどのように終了したか。
+/// How a load ended.
 #[derive(Debug, PartialEq)]
 pub enum Done {
     Kept,
-    /// loading 中に変更された。再び load する。
+    /// It changed while loading: load it again.
     Reload(Start),
-    /// 何も保持されない。何も到着する前に失敗した (または終了時に空きを作るため
-    /// 削除された)。
+    /// Nothing of it is kept: it failed before anything came (or was dropped for room
+    /// as it ended).
     NotKept,
 }
 
-/// 到着した album または playlist (または playlist の最初の page)。
+/// An album or playlist (or a playlist's first page) that came in.
 #[derive(Debug, PartialEq)]
 pub enum Arrival {
-    /// さらに pages が続く。
+    /// More pages follow.
     More,
     Done(Done),
 }
 
-/// 取り込まれたままの、playlist の次の page。
+/// A playlist's next page, as taken.
 pub struct Page {
-    /// ここで行われた edits の後に残った曲。queue がこの load から充填されている場合は、queue へも
-    /// 送られる。
+    /// The songs left after the edits made here: they go to the queue too when it's
+    /// filling from this load.
     pub tracks: Vec<Track>,
-    /// 保持された copy に追加された (置き換え中のものは、完了した時点でそれらを受け取る)。
+    /// They were added to the kept copy (one being replaced takes them when complete).
     pub kept: bool,
     pub done: Option<Done>,
 }
 
 #[derive(Default)]
 pub struct Lists {
-    /// 新しいものが先。
+    /// Most recent first.
     opened: Vec<Opened>,
-    /// loads に番号を付ける。決して reset しないため、`clear` 以前の応答が新しいものとして扱われることはない。
+    /// Numbers the loads. Never reset, so an answer from before `clear` can't pass for a new one.
     loads: u64,
-    /// 進行中の loads。それらの応答のみが受け取られる。
+    /// The loads under way: only their answers are taken.
     running: HashMap<String, ListLoad>,
     moves: HashMap<String, Moves>,
-    /// moves に番号を付ける。決して reset しないため、古いものへの応答が新しいものとして扱われることはない。
+    /// Numbers the moves. Never reset, so an answer to an old one can't pass for a new one's.
     move_ids: u64,
-    /// 最近ここで行われた likes、playlist への追加と削除。YouTube Music は edit を受け取った後もしばらく古い state を
-    /// 一覧表示し続けるため、到着した lists はこれらで補正される。
+    /// Likes and playlist additions and removals made here lately. YouTube Music goes on listing the
+    /// old state for a while after it takes an edit, so lists that arrive are corrected with these.
     pub edits: RecentEdits,
 }
 
@@ -147,17 +147,17 @@ impl Lists {
         self.opened.iter_mut().find(|o| o.c.id == id).map(|o| &mut o.c)
     }
 
-    /// その load が進行中である。
+    /// A load of it is under way.
     pub fn loading(&self, id: &str) -> bool {
         self.running.contains_key(id)
     }
 
-    /// 保持された copy の続きが、page ごとにまだ到着中である。
+    /// More of the kept copy is still coming in, page by page.
     pub fn receiving(&self, id: &str) -> bool {
         self.running.get(id).is_some_and(|l| self.get(id).is_some_and(|o| o.load == l.load))
     }
 
-    /// その page を開く。最も新しいものになる。
+    /// Opening its page: it's the most recent.
     pub fn move_to_front(&mut self, id: &str) {
         if let Some(i) = self.opened.iter().position(|o| o.c.id == id) {
             let o = self.opened.remove(i);
@@ -165,8 +165,8 @@ impl Lists {
         }
     }
 
-    /// album または playlist を load する。ただし、その load が進行中の場合は除く。`changed`: 進行中の場合は、
-    /// 後でもう一度 load される。
+    /// Load an album or playlist, unless a load of it is under way. `changed`: if one is,
+    /// it's loaded once more afterwards.
     pub fn load(&mut self, id: &str, album: bool, changed: bool) -> Option<Start> {
         if let Some(m) = self.moves.get_mut(id) {
             m.reload = true;
@@ -187,8 +187,8 @@ impl Lists {
         Some(Start { id: id.to_owned(), load, album, stream: !album && self.get(id).is_none() })
     }
 
-    /// playlist の曲が新しい位置へ drag され、YouTube Music へ伝えられている。
-    /// その応答が従う番号を返す。
+    /// A song of the playlist was dragged to a new place and YouTube Music is being told.
+    /// Returns the number its answer goes by.
     pub fn move_sent(&mut self, id: &str) -> u64 {
         self.move_ids += 1;
         let m = self.moves.entry(id.to_owned()).or_insert(Moves { pending: HashSet::new(), reload: false, last_sent: Instant::now() });
@@ -197,18 +197,18 @@ impl Lists {
         self.move_ids
     }
 
-    /// その moves がまだ YouTube Music へ伝えられている。その load はそれらを待つ。
+    /// Moves of it are still being told to YouTube Music: a load of it waits for them.
     pub fn moving(&self, id: &str) -> bool {
         self.moves.get(id).is_some_and(|m| m.last_sent.elapsed() < MOVE_UNANSWERED)
     }
 
-    /// この move の応答がまだ待たれている。
+    /// This move's answer is still awaited.
     pub fn awaiting_move(&self, id: &str, move_id: u64) -> bool {
         self.moves.get(id).is_some_and(|m| m.pending.contains(&move_id))
     }
 
-    /// YouTube Music が move に応答した。すべてに応答があると、その間に要求されていた場合や move が失敗した場合に行う load が、
-    /// その順序を取り戻すために行われる。
+    /// YouTube Music answered a move. Once all are answered, the load to do if one was
+    /// asked for meanwhile or a move failed, for its order back.
     pub fn move_answered(&mut self, id: &str, move_id: u64, ok: bool) -> Option<Start> {
         let m = self.moves.get_mut(id)?;
         if !m.pending.remove(&move_id) {
@@ -223,9 +223,9 @@ impl Lists {
         if reload { self.load(id, false, true) } else { None }
     }
 
-    /// album または playlist の page を開く。過去数分以内の copy が保持されていない限り load される。
+    /// Opening an album or playlist page: loaded unless a copy from the last few minutes is kept.
     pub fn visit(&mut self, id: &str, album: bool, now: Instant) -> Option<Start> {
-        // すべて到着しなかったものは、直ちに再試行される。
+        // One that didn't all come in is tried again right away.
         match self.get(id).filter(|o| o.complete).and_then(|o| o.at).map(|at| now.saturating_duration_since(at)) {
             Some(age) if age <= REFRESH_EVERY => {
                 log::debug!("list {id}: kept copy is {age:?} old, not reloading");
@@ -235,9 +235,9 @@ impl Lists {
         }
     }
 
-    /// album または playlist (または playlist の最初の page) が到着した。`keep`: 空きを作るために削除しない lists (画面上の page、
-    /// 削除しない lists (画面上の page、再生中のもの)。進行中の load のみが対象となる。
-    /// sign-in の変更や削除以前のものは削除される (`None`)。
+    /// An album or playlist (or a playlist's first page) came in; `keep`: the lists not to
+    /// drop for room (the page on screen, what's playing). Only the load under way counts:
+    /// one from before a sign-in change or a deletion is dropped (`None`).
     pub fn arrived(&mut self, load: u64, mut c: Collection, more: bool, keep: &[&str]) -> Option<Arrival> {
         if self.running.get(&c.id).is_none_or(|l| l.load != load) {
             return None;
@@ -262,8 +262,8 @@ impl Lists {
         self.done(&id, keep).map(Arrival::Done)
     }
 
-    /// playlist の次の page。由来する load のものであれば、保持された copy に追加される。空の最後の
-    /// page も、失敗した load を終了させる。その load のものでなければ `None`。
+    /// A playlist's next page: onto the kept copy when it's from that load. An empty last
+    /// one also ends a load that failed. `None` when it isn't from the load under way.
     pub fn page(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, keep: &[&str]) -> Option<Page> {
         if self.running.get(id).is_none_or(|l| l.load != load) {
             return None;
@@ -274,7 +274,7 @@ impl Lists {
         let (mut tracks, mut set_ids): (Vec<Track>, Vec<Option<String>>) = tracks.into_iter().zip(set_ids).filter(|(t, set)| edits.keeps(id, t, set.as_deref())).unzip();
         let kept = match self.opened.iter_mut().find(|o| o.c.id == id && o.load == load) {
             Some(o) => {
-                // Liked Music では各曲は一度だけ現れる。その間にここで liked されたものは、既にその先頭にある。
+                // Liked Music has each song once; one liked here meanwhile is at its top already.
                 if id == LIKED_MUSIC {
                     let have: HashSet<&str> = o.c.tracks.iter().map(|x| x.id.as_str()).collect();
                     (tracks, set_ids) = tracks.into_iter().zip(set_ids).filter(|(t, _)| !have.contains(t.id.as_str())).unzip();
@@ -283,7 +283,7 @@ impl Lists {
                 o.c.set_ids.extend(set_ids);
                 o.complete = !more;
                 if !more {
-                    // それらは、この load から充填される queue へも送られる。
+                    // They go to a queue filling from this load too.
                     tracks.extend(edits.complete_load(&mut o.c));
                 }
                 log::debug!("list {id}: load {load} page, {sent} sent, {} added, {} total, more={more}", tracks.len(), o.c.tracks.len());
@@ -298,14 +298,14 @@ impl Lists {
         Some(Page { tracks, kept, done })
     }
 
-    /// load が途中で失敗した。その copy は、終了しても playlist の全体ではない。
+    /// A load failed partway: its copy isn't all of the playlist, even though it ended.
     pub fn load_failed(&mut self, id: &str, load: u64) {
         if let Some(o) = self.opened.iter_mut().find(|o| o.c.id == id && o.load == load) {
             o.complete = false;
         }
     }
 
-    /// load が終了した。その間に変更されていた場合は再び load する。
+    /// A load ended: load it again if it changed meanwhile.
     fn done(&mut self, id: &str, keep: &[&str]) -> Option<Done> {
         let l = self.running.remove(id)?;
         self.trim(keep);
@@ -316,8 +316,8 @@ impl Lists {
         })
     }
 
-    /// `KEEP_OPENED` を超える最も古い保持された albums と playlists を削除する。ただし `keep` に含まれるもの、
-    /// loading 中のもの、Liked Music は除く。
+    /// Drop the oldest kept albums and playlists beyond `KEEP_OPENED`, but not those in
+    /// `keep`, one loading or Liked Music.
     fn trim(&mut self, keep: &[&str]) {
         let mut i = self.opened.len();
         while self.opened.len() > KEEP_OPENED && i > 0 {
@@ -329,8 +329,8 @@ impl Lists {
         }
     }
 
-    /// ここで行われた likes は、保持された Liked Music に直ちに表示される。(直前に要求された全体の reload が、
-    /// それらなしで戻る可能性はまだある。)
+    /// Likes made here show at once in Liked Music as kept. (A whole reload asked for just
+    /// before can still come back without them.)
     pub fn set_liked(&mut self, tracks: &[Track], like: bool) {
         for t in tracks {
             self.edits.like(&t.id, like, Some(t.clone()));
@@ -349,9 +349,9 @@ impl Lists {
         }
     }
 
-    /// ここで `list` から取り除かれたが、結局残る rows (Undo、YouTube Music へ伝えられる前)。loads は再びそれらを一覧表示し、
-    /// 保持された copy には、各 row がその下にあった entry の下に、それができない場合は元の位置に、
-    /// それらが戻る。
+    /// Rows taken out of `list` here that stay after all (an Undo, before YouTube Music
+    /// was told): loads list them again, and the kept copy has them back below the entry
+    /// each was below, or failing that where it was.
     pub fn put_back(&mut self, list: &str, rows: Vec<Taken>) {
         if let Some((gone, _)) = self.edits.removals.get_mut(list) {
             for s in rows.iter().filter_map(|t| t.set_id.as_ref()) {
@@ -363,7 +363,7 @@ impl Lists {
         }
         let Some(c) = self.collection_mut(list) else { return };
         for t in rows {
-            // その間に到着した load により、既に戻っている。
+            // Already back, from a load since.
             let same = |(x, s): (&Track, &Option<String>)| if t.set_id.is_some() { *s == t.set_id } else { x.id == t.track.id };
             if c.tracks.iter().zip(&c.set_ids).any(same) {
                 continue;
@@ -375,8 +375,8 @@ impl Lists {
         }
     }
 
-    /// ここで取り消されようとしている likes。保持された Liked Music 内のそれらの rows と、
-    /// それらの edits。Undo で戻すためである。
+    /// Likes about to be taken away here: their rows in Liked Music as kept, and their
+    /// edits, to put back with an Undo.
     pub fn unliking(&self, tracks: &[Track]) -> Unliked {
         let rows = self.get(LIKED_MUSIC).map_or_else(Vec::new, |o| {
             let mut at: Vec<usize> = tracks.iter().filter_map(|t| o.c.tracks.iter().position(|x| x.id == t.id)).collect();
@@ -386,9 +386,9 @@ impl Lists {
         Unliked { rows, was: tracks.iter().map(|t| (t.id.clone(), self.edits.likes.get(&t.id).cloned())).collect() }
     }
 
-    /// ここで取り消されたが、結局残る likes (Undo、YouTube Music へ伝えられる前)。
-    /// それらの edits は元のとおり (直前にここで liked されたものは liked のまま) で、それらの
-    /// rows は保持された Liked Music に戻る。
+    /// Likes taken away here that stay after all (an Undo, before YouTube Music was told):
+    /// their edits as they were (a like made here a moment before stays one), and their
+    /// rows back in Liked Music as kept.
     pub fn unlike_undone(&mut self, u: Unliked) {
         for (id, was) in u.was {
             match was {
@@ -399,8 +399,8 @@ impl Lists {
         self.put_back(LIKED_MUSIC, u.rows);
     }
 
-    /// ここで追加された曲は、保持された playlist の末尾に直ちに表示され、まだそれらを一覧表示していない loads にも
-    /// 表示される。
+    /// Songs added here show at once at the end of the playlist as kept, and in loads that
+    /// don't list them yet.
     pub fn added(&mut self, playlist: &str, tracks: &[Track]) {
         self.edits.add(playlist, tracks);
         if let Some(o) = self.opened.iter_mut().find(|o| o.c.id == playlist && o.complete) {
@@ -408,34 +408,34 @@ impl Lists {
         }
     }
 
-    /// 追加されたものとして表示されたが YouTube Music が受け取らなかった曲。保持された copy からも除かれる。
+    /// Songs shown as added that YouTube Music didn't take: out of the kept copy too.
     pub fn add_failed(&mut self, playlist: &str, video_ids: &[String]) {
         let gone = self.edits.add_failed(playlist, video_ids);
         if let Some(o) = self.opened.iter_mut().find(|o| o.c.id == playlist) {
-            // YouTube Music が一覧表示しなかったその rows (setVideoId がない)。
+            // Its rows that YouTube Music didn't list (no setVideoId).
             let rows: Vec<usize> = (0..o.c.tracks.len()).filter(|&i| !o.c.set_ids.get(i).is_some_and(Option::is_some) && gone.contains(&o.c.tracks[i].id)).collect();
             o.c.remove_rows(&rows);
         }
     }
 
-    /// 保持されているか、loading 中である。
+    /// Kept, or loading.
     pub fn known(&self, id: &str) -> bool {
         self.get(id).is_some() || self.loading(id)
     }
 
-    /// 削除された playlist。その copy と load が消える。
+    /// A deleted playlist: its copy and its load go.
     pub fn forget(&mut self, id: &str) {
         self.opened.retain(|o| o.c.id != id);
         self.running.remove(id);
         self.moves.remove(id);
     }
 
-    /// Settings › Song info が変更された。各保持された copy は、次に開かれたときに新しい言語で再び load される。
+    /// Settings › Song info changed: each kept copy is loaded again, in the new language, when it's next opened.
     pub fn outdate(&mut self) {
         self.opened.iter_mut().for_each(|o| o.at = None);
     }
 
-    /// 別の account。edits 以外すべてが消える。
+    /// Another account: everything goes but the edits.
     pub fn clear(&mut self) {
         self.opened.clear();
         self.running.clear();
@@ -443,21 +443,21 @@ impl Lists {
     }
 }
 
-/// edit を受け取った後、YouTube Music が古い state を一覧表示し続けてもよい時間。
+/// How long YouTube Music may go on listing the old state after taking an edit.
 const EDIT_LAG: Duration = Duration::from_secs(180);
-/// YouTube Music がまだ応答していない間、削除や追加が有効とみなされる時間 (拒否されたものは
-/// error としてのみ表示される)。また likes も対象で、数百件ずつではしばらくかかる。
+/// How long a removal or an addition counts while YouTube Music hasn't answered (one it
+/// refused shows only as an error), and likes, which a few hundred at a time take a while.
 const REMOVAL_UNANSWERED: Duration = Duration::from_secs(60);
 const LIKE_UNANSWERED: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub struct RecentEdits {
-    /// Song: liked かどうか、分かっている場合はその曲 (list がまだ持っていない like を戻すため)、その時刻。
+    /// Song: liked or not, the song when known (to put back a like the list lacks yet), and when.
     likes: HashMap<String, LikeEdit>,
-    /// Playlist: そこから取り除かれた entries (`setVideoId`) と、その時刻。
+    /// Playlist: the entries (`setVideoId`s) taken out of it, and when.
     removals: HashMap<String, (HashSet<String>, EditAge)>,
-    /// Playlist: そこへ追加された曲。それぞれの時刻と、まだ応答のない adds の数
-    /// (各 add は個別に応答される)。
+    /// Playlist: the songs added to it, each with when, and how many of its adds are
+    /// still unanswered (each add is answered on its own).
     adds: HashMap<String, Vec<(Track, EditAge, u32)>>,
 }
 
@@ -502,8 +502,8 @@ impl RecentEdits {
         self.likes.remove(id);
     }
 
-    /// playlist から取り除かれた `(videoId, setVideoId)` entries。最近ここで追加され、
-    /// 再び取り除かれた曲は戻されない。
+    /// `(videoId, setVideoId)` entries taken out of a playlist. A song added here lately
+    /// and taken out again isn't put back.
     pub fn remove(&mut self, playlist: &str, items: &[(String, String)]) {
         let (set, age) = self.removals.entry(playlist.to_owned()).or_insert_with(|| (HashSet::new(), EditAge::new()));
         set.extend(items.iter().map(|(_, s)| s.clone()));
@@ -519,21 +519,21 @@ impl RecentEdits {
         }
     }
 
-    /// YouTube Music がこの playlist からの削除を拒否した。それが一覧表示する内容が維持される。
+    /// YouTube Music refused a removal from this playlist: what it lists stands.
     pub fn removal_failed(&mut self, playlist: &str) {
         self.removals.remove(playlist);
     }
 
     fn add(&mut self, playlist: &str, tracks: &[Track]) {
-        // 期限が切れたものは、これらでは戻らない。
+        // Ones that have run out don't come back with these.
         self.prune();
         let added = self.adds.entry(playlist.to_owned()).or_default();
         for (i, t) in tracks.iter().enumerate() {
-            // 1回の add で同じ曲が2回現れる場合は、1つの応答である。
+            // A song twice in one add is one answer.
             if tracks[..i].iter().any(|x| x.id == t.id) {
                 continue;
             }
-            // 既に追加されたものは、その経過時間と応答を保持する。
+            // One added already keeps its age, and its answer.
             match added.iter_mut().find(|(x, ..)| x.id == t.id) {
                 Some((.., unanswered)) => *unanswered += 1,
                 None => added.push((t.clone(), EditAge::new(), 1)),
@@ -541,7 +541,7 @@ impl RecentEdits {
         }
     }
 
-    /// YouTube Music がこれらの曲を playlist へ受け入れた。
+    /// YouTube Music took these songs into the playlist.
     pub fn confirm_add(&mut self, playlist: &str, video_ids: &[String]) {
         for (t, age, unanswered) in self.adds.get_mut(playlist).into_iter().flatten() {
             if video_ids.contains(&t.id) {
@@ -551,8 +551,8 @@ impl RecentEdits {
         }
     }
 
-    /// YouTube Music がこれらの曲を playlist へ受け入れなかった。受け入れられず、
-    /// 別の add への応答もまだないものは、表示されなくなる (そして返される)。
+    /// YouTube Music didn't take these songs into the playlist: the ones it hasn't taken,
+    /// and isn't still answering another add of, stop showing (and are returned).
     fn add_failed(&mut self, playlist: &str, video_ids: &[String]) -> Vec<String> {
         let mut gone = Vec::new();
         if let Some(added) = self.adds.get_mut(playlist) {
@@ -571,8 +571,8 @@ impl RecentEdits {
         gone
     }
 
-    /// 最近ここで曲が playlist へ追加されたか、そこから取り除かれたため、YouTube
-    /// Music がそれについて示す内容は、まだそれを反映していない可能性がある。
+    /// Songs were added to or taken out of the playlist here lately, so what YouTube
+    /// Music says of it may not show that yet.
     pub fn pending(&self, playlist: &str) -> bool {
         self.adds.get(playlist).is_some_and(|a| a.iter().any(|(_, age, _)| age.live(REMOVAL_UNANSWERED)))
             || self.removals.get(playlist).is_some_and(|(_, age)| age.live(REMOVAL_UNANSWERED))
@@ -587,11 +587,11 @@ impl RecentEdits {
         });
     }
 
-    /// YouTube Music が今送った playlist の全体。完了したもの ( `complete` を参照)。その
-    /// header は edits に対して、その list よりも両方向に遅れる。ここで行われたものの一部が新しい間は、
-    /// 保持している曲を数える。それ以外の場合は header の count が維持される (それは
-    /// 隠している曲も数える)。ただし、それより多くを一覧表示する場合は除く。count がないもの (album) は
-    /// none のままである。
+    /// All of a playlist as YouTube Music just sent it, completed (see `complete`). Its
+    /// header lags behind edits, both ways and more than its list: while some made here
+    /// are recent, it counts the songs it has. Otherwise the header's count stands (it
+    /// counts songs it hides too), unless it lists more. One with no count (an album)
+    /// gets none.
     fn complete_load(&self, c: &mut Collection) -> Vec<Track> {
         let header_lags = self.pending(&c.id);
         let missing = self.complete(c);
@@ -600,8 +600,8 @@ impl RecentEdits {
         missing
     }
 
-    /// playlist の全体。まだ一覧表示していない、ここで追加された曲は、その末尾に一度ずつ
-    /// 追加され (そして返され)、それに加えて数えられる。
+    /// All of a playlist: the songs added here that it doesn't list yet go at its end, once
+    /// each (and are returned), and count on top of it.
     fn complete(&self, c: &mut Collection) -> Vec<Track> {
         let mut missing: Vec<Track> = Vec::new();
         for (t, ..) in self.adds.get(&c.id).into_iter().flatten() {
@@ -615,16 +615,16 @@ impl RecentEdits {
         missing
     }
 
-    /// YouTube Music が送った曲の row がまだ有効かどうか。その playlist から取り除かれておらず、
-    /// Liked Music の場合は unliked されてもいない。
+    /// Whether a song row YouTube Music sent still stands: not taken out of that
+    /// playlist, nor unliked when it's Liked Music.
     fn keeps(&self, list: &str, t: &Track, set_id: Option<&str>) -> bool {
         let unliked = list == LIKED_MUSIC && self.likes.get(&t.id).is_some_and(|(like, _, _)| !*like);
         let taken = set_id.is_some_and(|s| self.removals.get(list).is_some_and(|(r, _)| r.contains(s)));
         !unliked && !taken
     }
 
-    /// YouTube Music が送ったままの list に、それ以降にここで行われた edits を加えたもの。Liked Music には、
-    /// まだ一覧表示していない、ここで liked された曲も先頭に加わる。
+    /// A list as YouTube Music sent it, with the edits made here since; Liked Music also
+    /// gets the songs liked here that it doesn't list yet, at the top.
     fn correct_collection(&mut self, c: &mut Collection) {
         self.prune();
         log::debug!(
@@ -651,23 +651,23 @@ impl RecentEdits {
     }
 }
 
-/// sort された playlist が、新しい順序のために再び load される回数。YouTube Music がそれを受け入れた直後の load の後で、
-/// 各回は前回より [`SORT_WAIT`] だけ長く待つ。
+/// How many times a sorted playlist loads again for its new order, after the load right
+/// after YouTube Music took it; each waits [`SORT_WAIT`] longer than the last.
 const SORT_TRIES: u32 = 4;
 const SORT_WAIT: f64 = 2.0;
 
-/// 自分の playlist に対して求めた YouTube Music の sorts の1つ。playlist がその順序で load されるまで。
-/// その応答は、読み取りが追いつく前に来る。直後の load では
-/// まだ古い順序が来る可能性がある (古いものに check が付いた状態で)。そのため、少し後に再び load し、
-/// 最大で数回までとする。
+/// One of YouTube Music's sorts asked of your own playlist, until the playlist loads in
+/// that order. Its answer comes before its reads have caught up: a load right after it
+/// can still bring the old order (with the old one ticked), so it loads again a little
+/// later, a few times at most.
 pub struct SortWait {
-    /// 送信された内容。反映されると check が付く順序。
+    /// What was sent: the order that's ticked once it's in.
     actions: serde_json::Value,
-    /// YouTube Music がそれを受け入れた。それ以降の loads が確認される。
+    /// YouTube Music took it; the loads from then on are looked at.
     taken: bool,
-    /// それ以降に要求された loads。最初のものの後。
+    /// Loads asked for since, after the first.
     tries: u32,
-    /// 再び load する時刻。load が待たれている間は `None`。
+    /// When to load it again; `None` while a load is awaited.
     due: Option<f64>,
 }
 
@@ -676,14 +676,14 @@ impl SortWait {
         Self { actions, taken: false, tries: 0, due: None }
     }
 
-    /// YouTube Music が sort を受け入れた。playlist は再び loading 中である。
+    /// YouTube Music took the sort; the playlist is loading again.
     pub fn taken(&mut self) {
         self.taken = true;
     }
 
-    /// sorts とともに playlist の最初の page が到着した。求めた順序である場合、または十分に試行した場合に true
-    /// (YouTube Music が一覧表示するままに残る)。
-    /// それ以外の場合は [`Self::due`] に再び load する。
+    /// The playlist's first page came in, with its sorts: true when it's in the order
+    /// asked for, or when it's been tried enough (it stays as YouTube Music lists it).
+    /// Otherwise it's to load again at [`Self::due`].
     pub fn arrived(&mut self, sorts: &[PlaylistSort], now: f64) -> bool {
         if !self.taken {
             return false;
@@ -691,7 +691,7 @@ impl SortWait {
         if sorts.iter().any(|s| s.on && s.actions == self.actions) {
             return true;
         }
-        // その間の別の load (それに戻ること) は、待機中のものをそのままにする。
+        // Another load meanwhile (going back to it) leaves the one waiting as it was.
         if self.due.is_some() {
             return false;
         }
@@ -703,17 +703,17 @@ impl SortWait {
         false
     }
 
-    /// 受け入れられ、その load が待たれており、再び load するのを待っているのではない。
+    /// Taken, and a load of it is awaited, not waiting to load again.
     pub fn awaiting(&self) -> bool {
         self.taken && self.due.is_none()
     }
 
-    /// 再び load する時刻。待機中の場合。
+    /// When it's to load again, if it's waiting to.
     pub fn due(&self) -> Option<f64> {
         self.due
     }
 
-    /// 再び load する時刻 (`now`) になった。一度だけ true になり、その load を待つ。
+    /// It's time (`now`) to load it again: true once, and it awaits that load.
     pub fn take_due(&mut self, now: f64) -> bool {
         let ready = self.due.is_some_and(|d| now >= d);
         if ready {
@@ -759,7 +759,7 @@ mod tests {
         lists.get(id).unwrap().c.tracks.iter().map(|t| t.id.clone()).collect()
     }
 
-    /// 削除と同じ方法で保持された playlist から取り除かれた rows。戻すために保持される。
+    /// Rows taken out of a kept playlist the way a removal does, kept to put back.
     fn take(lists: &mut Lists, id: &str, rows: &[usize]) -> Vec<super::Taken> {
         let c = lists.collection_mut(id).unwrap();
         let gone = taken(c, rows);
@@ -774,17 +774,17 @@ mod tests {
         let mut lists = Lists::default();
         let load = start(&mut lists, "PL1");
         lists.arrived(load, collection("PL1", &["a", "b", "c", "d", "e"]), false, &[]).unwrap();
-        // 互いに隣接し、最後のもの。
+        // Next to each other, and the last.
         let gone = take(&mut lists, "PL1", &[1, 2, 4]);
         assert_eq!(ids(&lists, "PL1"), ["a", "d"]);
-        // その間の reload で、他の場所で追加された曲が先頭にある場合。取り除かれたものは除外されたままになる。
+        // A reload meanwhile, with a song added elsewhere at the top: the taken stay out.
         let load = start(&mut lists, "PL1");
         lists.arrived(load, collection("PL1", &["x", "a", "b", "c", "d", "e"]), false, &[]).unwrap();
         assert_eq!(ids(&lists, "PL1"), ["x", "a", "d"]);
         lists.put_back("PL1", gone);
         assert_eq!(ids(&lists, "PL1"), ["x", "a", "b", "c", "d", "e"]);
         assert_eq!(lists.get("PL1").unwrap().c.count, Some(6));
-        // また、loads はそれらを除外しなくなる。
+        // And loads no longer leave them out.
         let load = start(&mut lists, "PL1");
         lists.arrived(load, collection("PL1", &["a", "b", "c", "d", "e"]), false, &[]).unwrap();
         assert_eq!(ids(&lists, "PL1"), ["a", "b", "c", "d", "e"]);
@@ -812,11 +812,11 @@ mod tests {
         assert_eq!(ids(&lists, LIKED_MUSIC), ["x", "z"]);
         lists.unlike_undone(was);
         assert_eq!(ids(&lists, LIKED_MUSIC), ["x", "y", "z"]);
-        // それを含まない最初の page では、先頭には追加されない。ここで liked されたことはなかったためである。
+        // A first page without it doesn't get it at the top: it was never liked here.
         let load = start(&mut lists, LIKED_MUSIC);
         lists.arrived(load, collection(LIKED_MUSIC, &["x"]), true, &[]).unwrap();
         assert_eq!(ids(&lists, LIKED_MUSIC), ["x"]);
-        // 直前にここで liked されたものは、ここでは liked のままである。まだ一覧表示していない load がそれを持つ。
+        // One liked here a moment before stays liked here: a load not listing it yet has it.
         let mut lists = Lists::default();
         let load = start(&mut lists, LIKED_MUSIC);
         lists.arrived(load, collection(LIKED_MUSIC, &["x", "y", "z"]), false, &[]).unwrap();
@@ -835,7 +835,7 @@ mod tests {
         let load = start(&mut lists, "PL1");
         lists.arrived(load, collection("PL1", &["a", "b"]), false, &[]).unwrap();
         let (first, second) = (lists.move_sent("PL1"), lists.move_sent("PL1"));
-        // その間に要求された。最初の応答を過ぎても保持される。
+        // Asked for meanwhile: held back, also past the first answer.
         assert_eq!(lists.load("PL1", false, true), None);
         assert_eq!(lists.move_answered("PL1", first, true), None);
         assert!(lists.moves.contains_key("PL1"));
@@ -870,7 +870,7 @@ mod tests {
         assert!(!lists.awaiting_move("PL1", old));
         assert_eq!(lists.move_answered("PL1", old, false), None);
         assert!(!lists.loading("PL1"));
-        // 同じ playlist の新しい move に対しても数えられない。
+        // Nor does it count for a new move of the same playlist.
         let new = lists.move_sent("PL1");
         assert_eq!(lists.move_answered("PL1", old, false), None);
         assert!(lists.awaiting_move("PL1", new));
@@ -884,7 +884,7 @@ mod tests {
         let old = lists.move_sent("PL1");
         lists.moves.get_mut("PL1").unwrap().last_sent -= super::MOVE_UNANSWERED;
         let load = lists.load("PL1", false, false).unwrap().load;
-        // その応答は、到着した時点でまだ有効である。その load は古い順序を持っている可能性がある。
+        // Its answer still counts when it comes: that load may have the old order.
         lists.arrived(load, collection("PL1", &["a", "b"]), false, &[]).unwrap();
         assert!(lists.move_answered("PL1", old, true).is_some());
         assert!(!lists.moves.contains_key("PL1"));
@@ -896,11 +896,11 @@ mod tests {
         let load = start(&mut lists, "PL1");
         lists.arrived(load, collection("PL1", &["a", "b"]), true, &[]).unwrap();
         assert!(!lists.get("PL1").unwrap().complete);
-        // 失敗した load の終了方法。
+        // How a failed load ends.
         lists.page("PL1", load, vec![], vec![], false, &[]).unwrap();
         lists.load_failed("PL1", load);
         assert!(!lists.get("PL1").unwrap().complete);
-        // 再び開くと、どれだけ新しくても再試行し、それによりすべてが到着する。
+        // Opening it again tries again, however recent, and that brings all of it.
         let load = lists.visit("PL1", false, Instant::now()).unwrap().load;
         lists.arrived(load, collection("PL1", &["a", "b", "c"]), false, &[]).unwrap();
         assert!(lists.get("PL1").unwrap().complete);
@@ -942,11 +942,11 @@ mod tests {
     #[test]
     fn a_moved_row_takes_its_entry_along_and_names_the_one_after_it() {
         let mut c = collection("PL1", &["a", "b", "c", "d"]);
-        // 下方向。"d" の上の gap へ (move 前に数えたもの)。
+        // Down, to the gap above "d" (counted before the move).
         assert_eq!(c.move_row(0, 3), Some(("set-a".to_owned(), Some("set-d".to_owned()))));
         assert_eq!(order(&c), ["b", "c", "a", "d"]);
         assert_eq!(c.set_ids[2].as_deref(), Some("set-a"));
-        // 上方向。
+        // Up.
         assert_eq!(c.move_row(3, 0), Some(("set-d".to_owned(), Some("set-b".to_owned()))));
         assert_eq!(order(&c), ["d", "b", "c", "a"]);
         assert_eq!(c.set_ids[0].as_deref(), Some("set-d"));
@@ -964,10 +964,10 @@ mod tests {
     fn nothing_moves_without_knowing_the_entries() {
         let mut c = collection("PL1", &["a", "b", "c"]);
         c.set_ids[2] = None;
-        // 移動した row、次にそれが前に来るはずの row。
+        // The row moved, then the row it would go before.
         assert_eq!(c.move_row(2, 0), None);
         assert_eq!(c.move_row(0, 2), None);
-        // 範囲外。
+        // Out of range.
         assert_eq!(c.move_row(3, 0), None);
         assert_eq!(c.move_row(0, 4), None);
         assert_eq!(order(&c), ["a", "b", "c"]);
@@ -977,7 +977,7 @@ mod tests {
         lists.get(id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect()).unwrap_or_default()
     }
 
-    /// 全体が load された playlist。
+    /// A playlist loaded whole.
     fn load_whole(lists: &mut Lists, id: &str, songs: &[&str], keep: &[&str]) {
         let s = lists.load(id, false, false).unwrap();
         assert_eq!(lists.arrived(s.load, collection(id, songs), false, keep), Some(Arrival::Done(Done::Kept)));
@@ -992,9 +992,9 @@ mod tests {
         let mut lists = Lists::default();
         let s = lists.load("PL1", false, false).unwrap();
         assert_eq!(s, Start { id: "PL1".into(), load: 1, album: false, stream: true });
-        // 一度に1つの load。
+        // One load at a time.
         assert_eq!(lists.load("PL1", false, false), None);
-        // 別の load からの応答は破棄される。
+        // An answer from another load is dropped.
         assert_eq!(lists.arrived(7, collection("PL1", &["a"]), true, &[]), None);
         assert!(lists.get("PL1").is_none());
 
@@ -1007,7 +1007,7 @@ mod tests {
         assert_eq!(page.done, Some(Done::Kept));
         assert_eq!(songs(&lists, "PL1"), ["a", "b"]);
         assert!(!lists.receiving("PL1") && !lists.loading("PL1"));
-        // その最後の page が到着した。遅れたものは破棄される。
+        // Its last page came: a late one is dropped.
         let (t, set) = page_of(&["c"]);
         assert!(lists.page("PL1", 1, t, set, false, &[]).is_none());
     }
@@ -1018,12 +1018,12 @@ mod tests {
         let s = lists.load("PL1", false, false).unwrap();
         assert_eq!(lists.load("PL1", false, true), None);
         let again = lists.arrived(s.load, collection("PL1", &["a"]), false, &[]).unwrap();
-        // 今は保持されているため、次は全体が到着する。
+        // Kept now, so the next one comes whole.
         assert_eq!(again, Arrival::Done(Done::Reload(Start { id: "PL1".into(), load: 2, album: false, stream: false })));
         assert!(lists.loading("PL1"));
 
-        // streaming で到着中に変更され、その後 load が失敗した playlist。到着した分は
-        // 保持され、再び load される。
+        // A playlist streaming in that changes, and whose load then fails: what came is
+        // kept, and it's loaded again.
         let s = lists.load("PL2", false, false).unwrap();
         lists.arrived(s.load, collection("PL2", &["a"]), true, &[]).unwrap();
         assert_eq!(lists.load("PL2", false, true), None);
@@ -1036,20 +1036,20 @@ mod tests {
     fn a_load_that_fails_before_anything_came() {
         let mut lists = Lists::default();
         let s = lists.load("PL1", false, false).unwrap();
-        // backend は、失敗した load を空の最後の page で終了させる。
+        // The backend ends a failed load with an empty last page.
         let page = lists.page("PL1", s.load, vec![], vec![], false, &[]).unwrap();
         assert!(!page.kept);
         assert_eq!(page.done, Some(Done::NotKept));
         assert!(!lists.known("PL1"));
 
-        // 最初の page の後に失敗したものは、その page を保持する。
+        // One that fails after its first page keeps that page.
         let s = lists.load("PL3", false, false).unwrap();
         lists.arrived(s.load, collection("PL3", &["a"]), true, &[]).unwrap();
         assert_eq!(lists.page("PL3", s.load, vec![], vec![], false, &[]).unwrap().done, Some(Done::Kept));
         assert_eq!(songs(&lists, "PL3"), ["a"]);
         assert!(!lists.receiving("PL3"));
 
-        // 失敗した reload は、以前の copy を保持する。
+        // A reload that fails keeps the copy there was.
         load_whole(&mut lists, "PL2", &["a"], &[]);
         let s = lists.load("PL2", false, false).unwrap();
         assert_eq!(lists.page("PL2", s.load, vec![], vec![], false, &[]).unwrap().done, Some(Done::Kept));
@@ -1060,14 +1060,14 @@ mod tests {
     fn a_kept_copy_is_swapped_when_the_new_one_is_in() {
         let mut lists = Lists::default();
         load_whole(&mut lists, "PL1", &["a", "b"], &[]);
-        // 保持された playlist は全体を reload し、page ごとではない。
+        // A kept playlist reloads whole, not page by page.
         let s = lists.load("PL1", false, false).unwrap();
         assert!(!s.stream);
         assert_eq!(lists.arrived(s.load, collection("PL1", &["x", "a"]), false, &[]), Some(Arrival::Done(Done::Kept)));
         assert_eq!(songs(&lists, "PL1"), ["x", "a"]);
 
-        // 新しい load の page がいずれにせよ到着した場合、それは古い copy には追加されない (queue のためには
-        // 引き続き渡される)。
+        // Should a page of the new load come anyway, it doesn't go onto the old copy (it's
+        // still handed on for the queue).
         let s = lists.load("PL1", false, false).unwrap();
         let (t, set) = page_of(&["y"]);
         let page = lists.page("PL1", s.load, t, set, true, &[]).unwrap();
@@ -1084,7 +1084,7 @@ mod tests {
         let mut lists = Lists::default();
         let s = lists.load(LIKED_MUSIC, false, false).unwrap();
         lists.arrived(s.load, collection(LIKED_MUSIC, &["a"]), true, &[]).unwrap();
-        // loading 中にここで liked された。直ちに先頭に置かれ、その page が到着したときに二重にはならない。
+        // Liked here while it loads: at the top at once, and not twice when its page comes.
         lists.set_liked(&[track("z")], true);
         lists.set_liked(&[track("u")], false);
         assert_eq!(songs(&lists, LIKED_MUSIC), ["z", "a"]);
@@ -1093,7 +1093,7 @@ mod tests {
         assert_eq!(page.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b"]);
         assert_eq!(songs(&lists, LIKED_MUSIC), ["z", "a", "b"]);
 
-        // ここで playlist から取り除かれた entry は、それをまだ一覧表示している page からも除外されたままになる。
+        // An entry taken out of a playlist here stays out of a page still listing it.
         let s = lists.load("PL1", false, false).unwrap();
         lists.edits.remove("PL1", &[("c".to_owned(), "set-c".to_owned())]);
         lists.arrived(s.load, collection("PL1", &["c", "d"]), true, &[]).unwrap();
@@ -1112,8 +1112,8 @@ mod tests {
         for i in 2..10 {
             load_whole(&mut lists, &format!("PL{i}"), &["a"], &["PL0"]);
         }
-        // 保持されるもの。Liked Music、使用中の page または曲 (PL0)、まだ loading 中のもの (PL1)、
-        // その他の新しいもの。合計8つ。
+        // Kept: Liked Music, the page or song in use (PL0), the one still loading (PL1)
+        // and the newest others, eight in all.
         let kept: Vec<&str> = lists.opened.iter().map(|o| o.c.id.as_str()).collect();
         assert_eq!(kept, ["PL9", "PL8", "PL7", "PL6", "PL5", "PL1", "PL0", LIKED_MUSIC]);
 
@@ -1123,19 +1123,19 @@ mod tests {
     fn a_load_ending_with_no_room_left_is_dropped() {
         let mut lists = Lists::default();
         load_whole(&mut lists, LIKED_MUSIC, &["a"], &[]);
-        // 9つの playlists が同時に streaming で到着している。loading 中はすべて保持され、上限を超える。
+        // Nine playlists streaming in at once: all held while they load, past the limit.
         let keep = ["PL9", "PL8"];
         let starts: Vec<_> = (1..=9).map(|i| lists.load(&format!("PL{i}"), false, false).unwrap()).collect();
         for s in &starts {
             lists.arrived(s.load, collection(&s.id, &["a"]), true, &keep).unwrap();
         }
         assert_eq!(lists.opened.len(), 10);
-        // 最も古いものが終了する。その間に変更されていても、もう保持されず、空きを作る。
+        // The oldest ends: no longer held, it makes the room, even though it changed meanwhile.
         assert_eq!(lists.load("PL1", false, true), None);
         let page = lists.page("PL1", starts[0].load, vec![], vec![], false, &keep).unwrap();
         assert_eq!(page.done, Some(Done::NotKept));
         assert!(!lists.known("PL1"));
-        // 画面上または再生中のものは、その load が終了した時点で、どれだけ満杯でも残る。
+        // What's on screen or playing stays when its load ends, however full it is.
         let page = lists.page("PL8", starts[7].load, vec![], vec![], false, &keep).unwrap();
         assert_eq!(page.done, Some(Done::Kept));
         assert_eq!(lists.opened.len(), 9);
@@ -1159,11 +1159,11 @@ mod tests {
         let s = lists.load("PL2", false, false).unwrap();
         lists.clear();
         assert!(!lists.known("PL1") && !lists.known("PL2"));
-        // 古い account の応答は破棄される。同じ list が再び load された後も同様である。
+        // The old account's answer is dropped, also once the same list loads again.
         let again = lists.load("PL2", false, false).unwrap();
         assert_ne!(again.load, s.load);
         assert_eq!(lists.arrived(s.load, collection("PL2", &["a"]), false, &[]), None);
-        // 削除された playlist。その load の応答も破棄される。
+        // A deleted playlist: its load's answer is dropped too.
         lists.forget("PL2");
         assert_eq!(lists.arrived(again.load, collection("PL2", &["a"]), false, &[]), None);
     }
@@ -1178,7 +1178,7 @@ mod tests {
         assert_eq!(c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "d"]);
         assert_eq!(c.set_ids, [Some("set-a".to_owned()), Some("set-d".to_owned())]);
         assert_eq!(c.count, Some(2));
-        // 別の playlist はそのままにされる。
+        // Another playlist is left alone.
         let mut other = collection("PL2", &["b"]);
         edits.correct_collection(&mut other);
         assert_eq!(other.tracks.len(), 1);
@@ -1189,12 +1189,12 @@ mod tests {
         edits.confirm_likes(&["x".to_owned(), "y".to_owned()], &["z".to_owned()]);
         let mut lm = collection("LM", &["x", "z", "w"]);
         edits.correct_collection(&mut lm);
-        // x は unliked。y は liked だがまだ一覧表示されていない。z の unlike は拒否されたため、残る。
+        // x unliked; y liked but not listed yet; z's unlike was refused, so it stays.
         assert_eq!(lm.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["y", "z", "w"]);
         assert_eq!(lm.set_ids.len(), 3);
         assert_eq!(lm.count, Some(3));
         assert_eq!(lm.byline(), "3 songs");
-        // 後の page でも unliked な曲は破棄される。
+        // A later page drops an unliked song too.
         assert!(!edits.keeps("LM", &track("x"), Some("set-x")));
         assert!(edits.keeps("PL9", &track("x"), Some("set-x")));
     }
@@ -1203,22 +1203,22 @@ mod tests {
     fn songs_added_here_show_until_the_playlist_lists_them() {
         let mut lists = Lists::default();
         load_whole(&mut lists, "PL1", &["a", "b"], &[]);
-        // 保持された copy の末尾に直ちに置かれる。
+        // At the end of the kept copy at once.
         lists.added("PL1", &[track("c")]);
         assert_eq!(songs(&lists, "PL1"), ["a", "b", "c"]);
         assert_eq!(lists.get("PL1").unwrap().c.count, Some(3));
         lists.edits.confirm_add("PL1", &["c".to_owned()]);
 
-        // まだ一覧表示していない reload でもそれを持つ。
+        // A reload that doesn't list it yet still has it.
         load_whole(&mut lists, "PL1", &["a", "b"], &[]);
         assert_eq!(songs(&lists, "PL1"), ["a", "b", "c"]);
-        // 一覧表示するようになると、一度だけ現れ、遅れている header は一覧表示されたものを数える。
+        // Once it does, it's there once, and a header that lags counts what's listed.
         let s = lists.load("PL1", false, false).unwrap();
         lists.arrived(s.load, Collection { count: Some(2), ..collection("PL1", &["a", "b", "c"]) }, false, &[]).unwrap();
         assert_eq!(songs(&lists, "PL1"), ["a", "b", "c"]);
         assert_eq!(lists.get("PL1").unwrap().c.count, Some(3));
 
-        // page ごとに到着する playlist は、最後の page の後にそれを受け取り、途中では受け取らない。
+        // A playlist coming page by page gets it after its last page, not in the middle.
         lists.added("PL2", &[track("z")]);
         let s = lists.load("PL2", false, false).unwrap();
         lists.arrived(s.load, collection("PL2", &["a"]), true, &[]).unwrap();
@@ -1226,11 +1226,11 @@ mod tests {
         let (t, set) = page_of(&["b"]);
         let page = lists.page("PL2", s.load, t, set, false, &[]).unwrap();
         assert_eq!(songs(&lists, "PL2"), ["a", "b", "z"]);
-        // load から充填される queue もそれを受け取る。
+        // A queue filling from the load gets it too.
         assert_eq!(page.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b", "z"]);
 
-        // YouTube Music が一度も応答しなかったものは、しばらくすると表示されなくなり、後で別のものを
-        // 追加しても戻らない。
+        // One YouTube Music never answered stops showing after a while, and adding
+        // another later doesn't bring it back.
         lists.edits.adds.get_mut("PL2").unwrap()[0].1.made = Instant::now() - Duration::from_secs(61);
         lists.added("PL2", &[track("y")]);
         load_whole(&mut lists, "PL2", &["a", "b"], &[]);
@@ -1244,20 +1244,20 @@ mod tests {
         lists.added("PL1", &[track("b")]);
         lists.add_failed("PL1", &["b".to_owned()]);
         assert!(!lists.edits.pending("PL1"));
-        // 保持された copy から直ちに除かれ、次の load でも戻らない。
+        // Out of the kept copy at once, and the next load doesn't bring it back.
         assert_eq!(songs(&lists, "PL1"), ["a"]);
         assert_eq!(lists.get("PL1").unwrap().c.count, Some(1));
         load_whole(&mut lists, "PL1", &["a"], &[]);
         assert_eq!(songs(&lists, "PL1"), ["a"]);
 
-        // 入った後に再び追加されたもの。失敗しても、入ったものは残る。
+        // Added again after it went in, a failure leaves the one that went in.
         lists.added("PL1", &[track("c")]);
         lists.edits.confirm_add("PL1", &["c".to_owned()]);
         lists.added("PL1", &[track("c")]);
         lists.add_failed("PL1", &["c".to_owned()]);
         assert_eq!(songs(&lists, "PL1"), ["a", "c"]);
 
-        // どちらも応答される前に2回追加されたもの。最初のものが失敗しても、2番目のものに委ねられる。
+        // Added twice before either is answered: the first failing leaves it to the second.
         lists.added("PL1", &[track("d")]);
         lists.added("PL1", &[track("d")]);
         lists.add_failed("PL1", &["d".to_owned()]);
@@ -1273,7 +1273,7 @@ mod tests {
         lists.added("PL1", &[track("a")]);
         lists.edits.confirm_add("PL1", &["a".to_owned()]);
         lists.edits.adds.get_mut("PL1").unwrap()[0].1.made = Instant::now() - Duration::from_secs(70);
-        // "b" には決して応答がない。1分後に消え、"a" はその間残る。
+        // "b" is never answered: it goes after a minute, "a" stays its while.
         lists.added("PL1", &[track("b")]);
         assert!(lists.edits.pending("PL1"));
         lists.edits.adds.get_mut("PL1").unwrap()[1].1.made = Instant::now() - Duration::from_secs(61);
@@ -1303,12 +1303,12 @@ mod tests {
     #[test]
     fn songs_added_count_on_top_of_ones_that_cant_play() {
         let mut lists = Lists::default();
-        // header は一覧表示する数より1つ多く数える (再生できない曲)。
+        // The header counts one more than it lists (a song that can't play).
         let s = lists.load("PL1", false, false).unwrap();
         lists.arrived(s.load, Collection { count: Some(3), ..collection("PL1", &["a", "b"]) }, false, &[]).unwrap();
         lists.added("PL1", &[track("c")]);
         assert_eq!(lists.get("PL1").unwrap().c.count, Some(4));
-        // 2回追加されても、一度だけ現れる。
+        // Added twice, it's there once.
         lists.added("PL1", &[track("d")]);
         lists.added("PL1", &[track("d")]);
         load_whole(&mut lists, "PL1", &["a", "b"], &[]);
@@ -1321,11 +1321,11 @@ mod tests {
         load_whole(&mut lists, "PL1", &["a", "b", "c", "d", "e"], &[]);
         lists.edits.remove("PL1", &[("e".to_owned(), "set-e".to_owned())]);
         lists.edits.confirm_removal("PL1");
-        // list には既に含まれていないが、header にはまだ含まれている。
+        // The list is without it already, its header not yet.
         let s = lists.load("PL1", false, false).unwrap();
         lists.arrived(s.load, Collection { count: Some(5), ..collection("PL1", &["a", "b", "c", "d"]) }, false, &[]).unwrap();
         assert_eq!(lists.get("PL1").unwrap().c.count, Some(4));
-        // ここで追加され、list がまだ持っていない曲を既に数えているものでもない。
+        // Nor one already counting a song added here that the list lacks yet.
         lists.added("PL2", &[track("c")]);
         let s = lists.load("PL2", false, false).unwrap();
         lists.arrived(s.load, Collection { count: Some(3), ..collection("PL2", &["a", "b"]) }, false, &[]).unwrap();
@@ -1358,18 +1358,18 @@ mod tests {
     #[test]
     fn a_sorted_playlist_loads_again_until_it_comes_in_that_order() {
         let mut wait = SortWait::new(sorts(3)[1].actions.clone());
-        // YouTube Music がそれを受け入れる前の load は数えられない。
+        // A load from before YouTube Music took it doesn't count.
         assert!(!wait.arrived(&sorts(0), 0.0));
         assert_eq!(wait.due(), None);
         wait.taken();
-        // 直後。まだ古い順序である。しばらく後に再び load され、一度だけである。
+        // Right after: still the old order. It loads again in a while, once.
         assert!(!wait.arrived(&sorts(0), 10.0));
         let due = wait.due().unwrap();
         assert!(due > 10.0);
         assert!(!wait.take_due(due - 0.1));
         assert!(wait.take_due(due));
         assert!(!wait.take_due(due + 1.0));
-        // その後、反映される。
+        // Then it's in.
         assert!(wait.arrived(&sorts(3), due + 1.0));
     }
 
@@ -1387,7 +1387,7 @@ mod tests {
             now = due;
         }
         assert!(wait.arrived(&sorts(0), now));
-        // 各待機は前回より長い。
+        // Each wait is longer than the last.
         assert!(waits.windows(2).all(|w| w[1] > w[0]));
     }
 

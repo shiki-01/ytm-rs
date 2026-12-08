@@ -1,5 +1,5 @@
-//! コマンドパレット (Ctrl+K、macOS では Cmd+K): ページ、設定、プレイリスト、アクションを、
-//! それらの数文字を入力することで見つける。
+//! The command palette (Ctrl+K, Cmd+K on macOS): pages, settings, playlists and actions,
+//! found by typing a few letters of them.
 
 use egui::{Align2, Key, Modifiers, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
@@ -9,7 +9,7 @@ use crate::theme::{self, icon};
 use super::pages::SettingsTab;
 use super::{Action, App, LibTab, Page, Repeat, START_PAGES, jam, notes, start_page, widgets};
 
-/// 最近実行したコマンドがどれだけ上位にランクされるか。
+/// How many commands run lately rank higher.
 const RECENT: usize = 8;
 
 #[derive(Default)]
@@ -17,11 +17,11 @@ pub(super) struct Palette {
     open: bool,
     query: String,
     selected: usize,
-    /// 開いた直後: リストは先頭から始まる。
+    /// Just opened: the list starts from its top.
     fresh: bool,
-    /// この frame の Up、Down、Enter、Esc。ほかの何よりも先に取得する。
+    /// Up, Down, Enter and Esc this frame, taken before anything else sees them.
     keys: (bool, bool, bool, bool, bool),
-    /// 最近実行したコマンド。新しい順: この app の実行中のみ。
+    /// The commands run lately, most recent first: for this run of the app only.
     recent: Vec<Command>,
 }
 
@@ -33,7 +33,7 @@ fn id() -> egui::Id {
 enum Command {
     Go(Page),
     NowPlaying,
-    /// Settings のカテゴリ、またはそのタイトルによるそのセクション。
+    /// A Settings category, or a section of it by its title.
     Setting(SettingsTab, &'static str),
     Open(Target),
     Search(String),
@@ -57,7 +57,7 @@ enum Act {
     Recognize,
 }
 
-/// 何も他より上位にランクされない場合に、この順序で列挙される。
+/// Listed in this order when nothing ranks one above another.
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
     Pages,
@@ -83,20 +83,20 @@ struct Entry {
     cmd: Command,
     group: Group,
     label: String,
-    /// 隣に淡く表示する: その shortcut、または設定が属するカテゴリ。
+    /// Dim beside it: its shortcut, or the category a setting is in.
     detail: &'static str,
     glyph: char,
-    /// プレイリストの cover。glyph の代わりに表示する。
+    /// A playlist's cover, shown instead of the glyph.
     cover: Vec<Thumb>,
 }
 
-/// Settings のカテゴリとセクションを、そのタイトルで示す。カテゴリと同じ名前のものはそのカテゴリを開き、
-/// それ以外のものは Settings 自身の検索で探す。
-/// Settings が付けるタイトルを、この実行の言語で示す: どれかを検索するとそこに見つかる。
+/// Settings' categories and sections, by their titles. One named as its category opens
+/// that; any other is looked for with Settings' own search.
+/// As Settings titles them, in this run's language: a search for one finds it there.
 fn sections() -> [(&'static str, SettingsTab); 30] {
     use SettingsTab::*;
     let mut all = [("", Account); 30];
-    // 各カテゴリ自体を、次にその名前ではないセクションを並べる。
+    // Each category as itself, then the sections that aren't named as theirs.
     for (slot, tab) in all.iter_mut().zip(SettingsTab::ALL) {
         *slot = (tab.label(), tab);
     }
@@ -123,13 +123,13 @@ impl Palette {
     }
 }
 
-/// Ctrl+K で開閉する。どの text box よりも先に取得する: そこでは行末まで削除してしまうため
-/// (macOS では Cmd+K が Ctrl+K にその役割を残す)。自身の key も
-/// ここで frame の開始時に取得する: そうしないと下のページが Esc を見てしまい、
-/// text box が cursor を動かしたり focus を失ったりする。
+/// Ctrl+K opens and closes it. Taken before any text box sees it: there, it would delete
+/// to the end of the line (Cmd+K on macOS leaves Ctrl+K to do that). Its own keys are
+/// taken here too, at the start of the frame: else the page under it would see Esc, and
+/// the text box would move its cursor or give up its focus.
 pub(super) fn shortcut(app: &mut App, ctx: &egui::Context) {
     let p = &mut app.palette;
-    // mini player にはその余地がなく、dialog や release notes が優先される。
+    // The mini player has no room for it, and a dialog or the release notes come first.
     let other_modal = ctx.memory(|m| m.top_modal_layer()).is_some_and(|l| l.id != id());
     if app.mini.busy() || app.dialog.is_some() || other_modal {
         p.open = false;
@@ -154,12 +154,12 @@ pub(super) fn shortcut(app: &mut App, ctx: &egui::Context) {
     };
 }
 
-/// 現在提供するすべてのもの。
+/// Everything it offers right now.
 fn entries(app: &App) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut add = |group, cmd, label: &str, detail, glyph| out.push(Entry { cmd, group, label: label.to_owned(), detail, glyph, cover: Vec::new() });
     for (_, page) in START_PAGES {
-        // サインアウト時のアカウントの Library でもなく、非表示の Podcasts でもない。
+        // Not the account's Library signed out, nor Podcasts hidden.
         if start_page(&page, app.logged_in, app.show_podcasts) == page {
             let glyph = match page {
                 Page::Home => icon::HOUSE,
@@ -182,7 +182,7 @@ fn entries(app: &App) -> Vec<Entry> {
         add(Group::Settings, Command::Setting(tab, name), name, if name == tab.label() { "" } else { tab.label() }, icon::SETTINGS);
     }
     let cards = app.library.as_ref().map(|l| l.playlists.as_slice()).or(app.sidebar_cache.as_deref()).unwrap_or_default();
-    // sidebar と同様に、ピン留めを先に並べる。
+    // Pinned first, as in the sidebar.
     let lists: Vec<_> = super::collections::pinned_first(&app.pinned, cards, 0..cards.len()).into_iter().map(|i| &cards[i]).filter(|c| !matches!(c.target, Target::Song(_))).collect();
     for c in &lists {
         add(Group::Playlists, Command::Open(c.target.clone()), &c.title, "", icon::LIST_MUSIC);
@@ -199,7 +199,7 @@ fn entries(app: &App) -> Vec<Entry> {
         let (label, glyph) = if app.fullscreen { (crate::tr!("player-exit-full-screen"), icon::SHRINK) } else { (crate::tr!("player-full-screen"), icon::EXPAND) };
         add(Group::Actions, act(Act::FullScreen), label, "F", glyph);
     }
-    // repeat を何に切り替えるか。
+    // What it turns repeat to.
     let (label, glyph) = match app.queue.repeat.next() {
         Repeat::Off => (crate::tr!("player-repeat-off"), icon::REPEAT),
         Repeat::All => (crate::tr!("player-repeat-all"), icon::REPEAT),
@@ -218,22 +218,22 @@ fn entries(app: &App) -> Vec<Entry> {
     if app.logged_in {
         add(Group::Actions, act(Act::NewPlaylist), crate::tr!("ui-new-playlist"), "", icon::LIST_PLUS);
     }
-    // sidebar と同様に、プレイリストの cover。
+    // The playlists' covers, as in the sidebar.
     for (e, c) in out.iter_mut().filter(|e| e.group == Group::Playlists).zip(lists) {
         e.cover = c.thumbs.clone();
     }
     out
 }
 
-/// 大文字小文字を無視して、`query` が `text` にどれだけ一致するか: 各単語の文字が
-/// `text` 内に順序どおりに現れ、常につながっているとは限らない。高いほど良い; 単語の先頭の文字と、
-/// つながっている文字はより大きく数える。`None` は一致なし。
+/// How well `query` matches `text`, ignoring case: each of its words has its letters in
+/// `text` in order, not always together. Higher is better; letters starting a word, and
+/// ones together, count for more. `None` is no match.
 fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     let text: Vec<char> = text.to_lowercase().chars().collect();
     query.to_lowercase().split_whitespace().try_fold(0, |sum, word| Some(sum + word_score(&word.chars().collect::<Vec<_>>(), &text)?))
 }
 
-/// `word` の最初の文字がある各位置から始まる一致のうち最良のもの。
+/// The best of the matches of `word` that start at each place its first letter is.
 fn word_score(word: &[char], text: &[char]) -> Option<i32> {
     let starts = text.iter().enumerate().filter(|(_, c)| **c == word[0]).map(|(i, _)| i);
     starts
@@ -255,8 +255,8 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
         .max()
 }
 
-/// `query` に一致するエントリ。最良のものを先にし、group ごとにまとめ、group は
-/// その最良のエントリの順序で並べる。最近実行したコマンドは上位にランクされる。
+/// The entries that match `query`, best first and kept together by group, the groups in
+/// the order of their best entries. Commands run lately rank higher.
 fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
     let mut scored: Vec<(i32, Entry)> = entries
         .into_iter()
@@ -266,7 +266,7 @@ fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
             Some((score + lately, e))
         })
         .collect();
-    // 安定: 同点の場合は列挙された順序を保持する。
+    // Stable: a tie keeps the order they're listed in.
     scored.sort_by_key(|(score, _)| -score);
     let mut groups = Vec::new();
     for (_, e) in &scored {
@@ -278,7 +278,7 @@ fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
     scored.into_iter().map(|(_, e)| e).collect()
 }
 
-/// `query` に対して列挙するもの。最後にそれを検索する項目を置く。
+/// What it lists for `query`, with searching for it last.
 fn results(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
     let mut list = rank(entries, query, recent);
     let query = query.trim();
@@ -316,17 +316,17 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 .align(Align2::LEFT_CENTER)
                 .desired_width(inner.width()),
         );
-        // 開いている間の唯一の text box: Ctrl+F の検索 box はそれを保持しない。失われた場合のみ、
-        // 取得し直す。要求すると IME での入力が中断されるため。
+        // The one text box while it's open: Ctrl+F's search box doesn't keep it. Only
+        // when it's lost, as asking breaks off typing with an IME.
         if !edit.has_focus() {
             edit.request_focus();
         }
-        // 開いたときと query が変わったときに先頭から。
+        // From the top on opening and as the query changes.
         let top = std::mem::take(&mut p.fresh) || edit.changed();
         if top {
             p.selected = 0;
         }
-        // text box がこの frame の入力を受け取った後にランク付けする: Enter は表示されたものを実行する。
+        // Ranked after the text box takes this frame's typing: Enter runs what's shown.
         let list = results(all, &p.query, &p.recent);
         let n = list.len();
         p.selected = p.selected.min(n.saturating_sub(1));
@@ -340,11 +340,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
         let mut chosen = None;
-        // 空になることはない: 空の query はすべてを列挙し、それ以外は自身を検索する項目も含む。
+        // Never empty: a blank query lists everything, any other searches for itself too.
         egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
-            // 完全な高さを要求し、次にリストに合わせて縮める: そうしないと縮むことしかできず、
-            // modal は前の frame で使った分の領域しか提供しないため。
+            // Its full height asked for, then shrunk to the list: else it could only shrink, as
+            // the modal offers just the room it took the frame before.
             let max = (screen.height() * 0.6).min(420.0);
             let mut scroll = egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max).auto_shrink([false, true]);
             if top {
@@ -369,8 +369,8 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                             resp.scroll_to_me(None);
                         }
                     }
-                    // hover で行を選ぶのは pointer が動いたときのみ: 次の場合ではない。
-                    // key によりリストがその下で scroll する場合。
+                    // Hovering picks a row only when the pointer moves: not when the
+                    // list scrolls under it from the keys.
                     if resp.hovered() && moved {
                         p.selected = i;
                     }
@@ -382,7 +382,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         });
         (edit.id, chosen, run.and_then(|i| list.into_iter().nth(i)))
     });
-    // screen reader は矢印で選んだ行を聞き取り、text box は focus を保持する。
+    // Screen readers hear the row picked with the arrows, while the text box keeps the focus.
     let (edit, chosen, run) = modal.inner;
     ctx.accesskit_node_builder(edit, |node| {
         node.set_label(crate::tr!("palette-title"));
@@ -434,7 +434,7 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     } else if e.cover.is_empty() {
         widgets::icon_at(ui, at, e.glyph, 16.0, theme::lerp_color(theme::text_dim(), theme::text(), s));
     } else {
-        // sidebar の角を、この小さい cover に合わせて scale する。
+        // The sidebar's corners, scaled to this smaller cover.
         widgets::paint_cover(ui, Rect::from_center_size(at, Vec2::splat(26.0)), &e.cover, theme::thumb_radius() * 26.0 / 36.0, 1.0);
     }
     let detail_w = if e.detail.is_empty() {
@@ -450,9 +450,9 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     (resp, activated)
 }
 
-/// その button や key と同じ方法で、表示どおりのことを行う。
+/// Does what it says, the way its button or key does.
 fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
-    // full screen はページを覆う: Esc と同様に、まずそれを抜ける。
+    // Full screen covers the pages: out of it first, as Esc would.
     let to_page = matches!(cmd, Command::Go(_) | Command::Setting(..) | Command::Open(_) | Command::Search(_))
         || (cmd == Command::Act(Act::Jam) && !app.jam.active());
     if to_page && app.fullscreen {
@@ -462,7 +462,7 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
         Command::Go(page) => app.actions.push(Action::Go(page)),
         Command::NowPlaying => app.actions.push(Action::OpenNowPlaying(true)),
         Command::Setting(tab, name) => {
-            // そこへ移動すると Settings の検索がクリアされるため、これはその後に行う。
+            // Going there clears Settings' search, so this comes after.
             app.go(Page::Settings);
             app.settings_tab = tab;
             app.settings_page = true;
@@ -496,7 +496,7 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
             Act::Jam if app.jam.active() => jam::leave(app),
             Act::Jam => {
                 jam::start(app);
-                // 共有するために、その code と link がそこにある。
+                // Its code and link are there, to share.
                 app.actions.push(Action::Go(Page::Jam));
             }
             Act::NewPlaylist => app.actions.push(Action::NewPlaylist(Vec::new())),
@@ -519,11 +519,11 @@ mod tests {
 
     #[test]
     fn sections_are_in_settings() {
-        // 名前が変わったセクションは、そうしないと旧名の単なる検索になってしまう。
+        // A renamed section would else turn into a plain search for its old name.
         let code = [include_str!("pages.rs"), include_str!("hotkeys.rs"), include_str!("transfer.rs")]
             .concat()
             .replace("crate::", "");
-        // セクションのタイトル。直接書かれたもの、またはその message の id によるもの。
+        // A section's title, written out or by its message's id.
         let titled = |name: &str| {
             code.contains(&format!("(ui, \"{name}\""))
                 || code.match_indices("(ui, tr!(\"").any(|(i, _)| {
@@ -532,7 +532,7 @@ mod tests {
                     crate::i18n::text(Box::leak(id.to_owned().into_boxed_str())) == name
                 })
         };
-        // すべての tab は自身として列挙されるため、実行するとその tab が開く。
+        // Every tab is listed as itself, so running it opens the tab.
         for tab in SettingsTab::ALL {
             assert!(sections().iter().any(|&(name, t)| t == tab && name == tab.label()), "{:?} isn't listed as its own tab", tab.label());
         }
@@ -561,7 +561,7 @@ mod tests {
         assert!(fuzzy_score("pl", "Playlists") > fuzzy_score("pl", "Apple"), "a word's start over its middle");
         assert!(fuzzy_score("mu", "Music") > fuzzy_score("mu", "Mini player menu"), "together over apart");
         assert!(fuzzy_score("lib", "Library") > fuzzy_score("lib", "Public library"), "the start of it all over a later word");
-        // その文字が最初にある場所ではなく、最良の場所から。
+        // From the best place, not the first one the letter is at.
         assert_eq!(fuzzy_score("pla", "Apple Playlist"), fuzzy_score("pla", "x Playlist"));
     }
 
@@ -582,7 +582,7 @@ mod tests {
         let list = || vec![entry(Group::Pages, "Home"), entry(Group::Pages, "Explore"), entry(Group::Actions, "Play"), entry(Group::Actions, "Pause")];
         let recent = [Command::Search("Pause".into()), Command::Search("Explore".into())];
         assert_eq!(labels(&rank(list(), "", &recent)), ["Pause", "Play", "Explore", "Home"]);
-        // より良い一致は、最近実行したものよりも依然として優先される。
+        // A better match still beats one run lately.
         assert_eq!(labels(&rank(list(), "pla", &recent))[0], "Play");
     }
 }

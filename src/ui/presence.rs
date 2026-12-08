@@ -1,4 +1,4 @@
-//! Settings › Connections › Discord: Rich Presence card が表示する内容と、その preview。
+//! Settings › Connections › Discord: what the Rich Presence card shows, and a preview of it.
 
 use egui::{Align2, Color32, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
@@ -7,19 +7,19 @@ use super::{App, widgets};
 use crate::discord::{self, BadgeShows, Card, Page, Prefs, Presence, Show, Status};
 use crate::theme::{self, icon};
 
-/// dropdowns と name box は幅を共有し、column が揃う。
+/// Dropdowns and the name box share a width, so the column lines up.
 const CONTROL_W: f32 = 210.0;
-/// link switch 付きの dropdown。
+/// A dropdown with its link switch.
 const LINKED_W: f32 = CONTROL_W + 8.0 + 34.0;
-/// profile card の幅。横に member list がある。
+/// The profile card's width, with the member list beside it.
 const CARD_W: f32 = 340.0;
 
 pub(super) fn settings(app: &mut App, ui: &mut Ui) {
     let mut prefs = app.discord_prefs.clone();
     let mut enabled = app.discord_enabled;
-    // off の場合、残りは折りたたまれる。search ではいずれの場合もその rows が表示される。
+    // Off, the rest folds away; a search shows its rows either way.
     let shown = if filtering() { 1.0 } else { theme::anim_bool_soft(ui.ctx(), "discord-settings-shown", enabled, 0.3) };
-    // `section_label` が heading を置く場所。右端の Reset 用。
+    // Where `section_label` puts the heading, for Reset at its right end.
     let heading = Rect::from_min_size(ui.cursor().min + vec2(0.0, 30.0), vec2(ui.available_width(), 20.0));
     settings_section(ui, "Discord", None, None, |ui| {
         setting_row(ui, "Rich Presence", Some(crate::tr!("discord-show-song")), |ui| {
@@ -48,11 +48,11 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
     if enabled != app.discord_enabled {
         app.set_discord_enabled(enabled);
     }
-    // `sync_discord` が変更内容を送信する。
+    // `sync_discord` sends what changed.
     app.discord_prefs = prefs;
 }
 
-/// Rich Presence switch の section の下にあるすべて。on の間だけ表示される。
+/// Everything under the Rich Presence switch's section, which shows only while it's on.
 fn rest(app: &App, ui: &mut Ui, prefs: &mut Prefs) {
     if !filtering() {
         preview(app, ui, prefs);
@@ -129,8 +129,8 @@ fn rest(app: &App, ui: &mut Ui, prefs: &mut Prefs) {
     });
 }
 
-/// `body`。高さの `shown` 分まで fade して折りたたまれる: 0 では除外され、1 ではそのまま描画される。
-/// その全体の高さは、最後に描画されたときのものが記憶される。
+/// `body`, faded and folded to `shown` of its height: 0 leaves it out, 1 draws it as is.
+/// Its full height is remembered from when it was last drawn.
 fn reveal(ui: &mut Ui, id: &str, shown: f32, body: impl FnOnce(&mut Ui)) {
     let id = Id::unique(id);
     if shown >= 1.0 {
@@ -147,7 +147,7 @@ fn reveal(ui: &mut Ui, id: &str, shown: f32, body: impl FnOnce(&mut Ui)) {
     let w = ui.available_width();
     let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(top, vec2(w, f32::INFINITY))).layout(Layout::top_down(egui::Align::Min)));
     child.multiply_opacity(shown);
-    // まだ全体が描画されていない場合、描画しながら測定される。
+    // Never drawn whole yet, it's measured as it's drawn.
     let full = ui.ctx().data(|d| d.get_temp::<f32>(id));
     if let Some(full) = full {
         child.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_size(top - vec2(8.0, 0.0), vec2(w + 16.0, full * shown))));
@@ -171,7 +171,7 @@ fn dropdown<T: Copy + PartialEq>(ui: &mut Ui, name: &str, value: &mut T, all: &[
     });
 }
 
-/// card の一部の横にある link switch: on の場合、その部分は clickable になる。
+/// The link switch beside a part of the card: on, that part is clickable.
 fn link_toggle(ui: &mut Ui, on: &mut bool, name: &str, enabled: bool) {
     ui.add_space(8.0);
     let enabled = enabled && ui.is_enabled();
@@ -185,7 +185,7 @@ fn link_toggle(ui: &mut Ui, on: &mut bool, name: &str, enabled: bool) {
     let resp = if enabled { resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value && enabled, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
-    // on の場合、switches と同様に accent になる。
+    // On, it's the accent, like the switches.
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let fade = if enabled { 1.0 } else { 0.45 };
     let off = theme::glass(0.06 + 0.06 * h);
@@ -194,14 +194,14 @@ fn link_toggle(ui: &mut Ui, on: &mut bool, name: &str, enabled: bool) {
     widgets::icon_at(ui, rect.center(), icon::LINK, 16.0, theme::with_alpha(color, fade));
 }
 
-/// app name box: `sync_discord` は focus がある間、name を保持する。
+/// The app name box: `sync_discord` holds the name back while it has focus.
 pub(super) fn name_id() -> Id {
     Id::unique("discord-app-name")
 }
 
 fn name_field(ui: &mut Ui, name: &mut String) {
     let (rect, _) = ui.allocate_exact_size(vec2(CONTROL_W, 36.0), Sense::hover());
-    // 最初に描画され、text box がその上に描画される。
+    // Painted first, so the text box draws over it.
     let bg = ui.painter().add(egui::Shape::Noop);
     let inner = rect.shrink2(vec2(14.0, 4.0));
     let edit = egui::TextEdit::singleline(name)
@@ -217,7 +217,7 @@ fn name_field(ui: &mut Ui, name: &mut String) {
     ui.painter().set(bg, egui::Shape::rect_filled(rect, 10.0, theme::glass(0.08 + 0.03 * focus)));
 }
 
-/// 何も再生されていないときに表示される。
+/// Shown with nothing playing.
 fn example(app_icon: &'static str) -> Presence {
     let now = crate::unix_ms() as i64;
     Presence {
@@ -237,11 +237,11 @@ fn example(app_icon: &'static str) -> Presence {
     }
 }
 
-/// Discord section の下に、Discord が表示する通りの profile card と member list。
+/// The profile card and member list as Discord would show them, under the Discord section.
 fn preview(app: &App, ui: &mut Ui, prefs: &Prefs) {
     let (p, state) = shown(app);
     section_label(ui, crate::tr!("settings-preview"), Some(state));
-    // paused の場合、card は保持される通りの形で描画される。
+    // Paused, the card is drawn as it would be kept up.
     let card = Card::new(&p, prefs);
     let notes = notes(&p, &card, prefs);
     let name = app.account_name.as_deref().unwrap_or(crate::tr!("discord-you"));
@@ -268,7 +268,7 @@ fn preview(app: &App, ui: &mut Ui, prefs: &Prefs) {
                 ui.vertical(side);
             });
         } else {
-            // 積み重ねられ、中央の column に配置される。
+            // Stacked, in a column down the middle.
             ui.horizontal_top(|ui| {
                 ui.add_space(((w - card_w) / 2.0).max(0.0));
                 ui.vertical(|ui| {
@@ -287,7 +287,7 @@ fn preview(app: &App, ui: &mut Ui, prefs: &Prefs) {
     }
 }
 
-/// `rect` 内の heading の右端にある淡い "Reset"。hover で明るくなる。click された場合に true。
+/// A dim "Reset" at the right end of the heading in `rect`, brighter on hover. True when clicked.
 fn reset_link(ui: &mut Ui, rect: Rect) -> bool {
     let font = theme::semibold(13.0);
     let size = ui.painter().layout_no_wrap(crate::tr!("extra-reset").to_owned(), font.clone(), theme::text_dim()).size();
@@ -299,7 +299,7 @@ fn reset_link(ui: &mut Ui, rect: Rect) -> bool {
     link.clicked()
 }
 
-/// preview が表示する曲と、それが何であるか。
+/// The song the preview shows, and what it is.
 fn shown(app: &App) -> (Presence, &'static str) {
     let p = app.discord_presence();
     let state = match &p {
@@ -310,7 +310,7 @@ fn shown(app: &App) -> (Presence, &'static str) {
     (p.unwrap_or_else(|| example(app.app_icon)), state)
 }
 
-/// preview 自体では表示できないもの。
+/// What the preview can't show by itself.
 fn notes(p: &Presence, card: &Card, prefs: &Prefs) -> Vec<&'static str> {
     let mut notes = Vec::new();
     if p.paused && !prefs.when_paused {
@@ -339,7 +339,7 @@ const TIME: f32 = 22.0;
 const BUTTON: f32 = 32.0;
 const GAP: f32 = 8.0;
 
-/// Discord の green: online dot と、再生中のものの前の music note。
+/// Discord's green: the online dot, and the music note before what's playing.
 const GREEN: Color32 = Color32::from_rgb(0x23, 0xa5, 0x5a);
 
 fn profile_card(ui: &mut Ui, c: &Card, width: f32) {
@@ -353,7 +353,7 @@ fn profile_card(ui: &mut Ui, c: &Card, width: f32) {
     let inner_w = width - 2.0 * PAD;
     let mut y = rect.top() + PAD;
     widgets::text_at(ui, pos2(rect.left() + PAD, y), &crate::tr!("discord-listening-to", name = c.name()), theme::semibold(12.5), theme::text_dim(), inner_w - 28.0);
-    // card の ··· menu。
+    // The card's ··· menu.
     for i in 0..3 {
         ui.painter().circle_filled(pos2(rect.right() - PAD - 2.0 - 6.0 * i as f32, y + 9.0), 1.6, theme::text_dim());
     }
@@ -367,7 +367,7 @@ fn profile_card(ui: &mut Ui, c: &Card, width: f32) {
             let b = Rect::from_center_size(r.right_bottom() - vec2(3.0, 3.0), Vec2::splat(22.0));
             ui.painter().circle_filled(b.center(), 13.5, Color32::from_black_alpha(200));
             ui.painter().circle_filled(b.center(), 11.0, theme::glass(0.12));
-            // app icon の badge は app 内にある: website はまだそれを提供していない場合がある。
+            // The app icon's badge is in the app: the website may not serve it yet.
             match crate::appicon::Variant::by_badge_url(&pic.url) {
                 Some(v) => egui::Image::from_bytes(format!("bytes://discord-badge/{}.png", v.id), v.badge).corner_radius(11.0).paint_at(ui, b),
                 None => widgets::paint_remote(ui, &pic.url, b, 11.0, full_uv(), Color32::WHITE),
@@ -394,7 +394,7 @@ fn profile_card(ui: &mut Ui, c: &Card, width: f32) {
     }
 }
 
-/// "♫ 1:04": 曲が再生されてからの時間。`at` に左寄せで中央揃え。
+/// "♫ 1:04": how long the song has been playing, left-centred on `at`.
 fn elapsed(ui: &Ui, at: egui::Pos2, start: i64) {
     let secs = (((crate::unix_ms() as i64) - start) / 1000).max(0) as u32;
     widgets::icon_at(ui, at + vec2(6.0, 0.0), icon::MUSIC, 13.0, GREEN);
@@ -410,7 +410,7 @@ fn member_row(ui: &mut Ui, c: &Card, name: &str, avatar: Option<&str>, width: f3
     if let Some(url) = avatar {
         widgets::paint_remote(ui, url, pic, 17.0, full_uv(), Color32::WHITE);
     }
-    // online: picture から切り抜かれた ring の中の green dot。
+    // Online: a green dot in a ring cut out of the picture.
     let dot = pic.right_bottom() - vec2(4.0, 4.0);
     ui.painter().circle_filled(dot, 7.0, Color32::from_black_alpha(220));
     ui.painter().circle_filled(dot, 4.5, GREEN);

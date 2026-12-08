@@ -1,6 +1,6 @@
-//! ページ上に cascade 状に現れるもの: それぞれが少し下から fade in しながら現れ、
-//! 前のものより少し遅れて現れる (shelf の card 群や list の row 群など)、group が
-//! ページに初めて表示される際に再生される。ページへ遷移すると再び再生される。
+//! Things arriving on a page in a cascade: each comes in from a little below, fading in,
+//! a moment after the one before it (the cards of a shelf, the rows of a list), as a
+//! group first shows on the page. Navigating to a page plays it again.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -10,24 +10,24 @@ use egui::{Id, Rect, Shape, Ui, vec2};
 
 use crate::theme;
 
-/// 1つの item 自体の fade と、group 内の2つの item の開始間隔。[`theme::motion`] を
-/// 適用する前の値で、app の通常速度で記述すると 0.56 s と 45 ms になる。
+/// One item's own fade, and how far apart two items of a group start, before
+/// [`theme::motion`] (written at the app's usual speed, these run 0.56 s and 45 ms).
 const FADE: f64 = 0.86;
 const STEP: f64 = 0.07;
-/// この数を超えた item は最後のものと一緒に現れる: 長い list がいつまでも現れ続けないようにする。
+/// Past this many, items come in with the last: a long list doesn't keep arriving.
 const MAX_SEQ: usize = 14;
-/// theme の遅い fade は cascade を遅くするが、上限はこの値まで: shelf は2秒未満で
-/// 落ち着く。
+/// A theme's slow fades slow the cascade, up to this much: a shelf still settles in
+/// under two seconds.
 const SLOWEST: f64 = 1.5;
 
 fn rise_id() -> Id {
     Id::unique("arrive-rise-enabled")
 }
 
-/// `item` 自体の小さな rise が、その fade に加えて再生されるかどうか。狭い window の page
-/// transition (`pages::page`) は既にページ全体を横方向へ slide させるため、その item が同時に
-/// 上昇すると、2つの別々の動きではなく斜めの動きに見える。そのため、再生中は fade のみとし、
-/// これは無効化される。
+/// Whether `item`'s own little rise plays, on top of its fade. A narrow window's page
+/// transition (`pages::page`) already slides the whole page sideways; its items rising at
+/// the same time reads as diagonal motion rather than two separate things, so that one
+/// turns this off for the fade alone while it's playing.
 pub fn set_rise(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(rise_id(), on));
 }
@@ -36,14 +36,14 @@ fn rise_enabled(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(rise_id())).unwrap_or(true)
 }
 
-/// cascade が従う範囲での [`theme::motion`]: 遅い theme はまず上限で制限されるため、
-/// Animation speed はそこからさらに短縮できる。
+/// [`theme::motion`], as far as the cascade follows it: a slow theme is capped first, so
+/// Animation speed still shortens it from there.
 fn speed() -> f64 {
     let fast = f64::from(theme::anim_speed());
     (f64::from(theme::motion()) * fast).min(SLOWEST) / fast
 }
 
-/// ページへ最後に遷移してから、各 group が初めて表示された時刻。
+/// When each group first showed, since the page was last navigated to.
 #[derive(Clone, Default)]
 struct Shown {
     page: f64,
@@ -54,8 +54,8 @@ fn shown_id() -> Id {
     Id::unique("arrive-shown")
 }
 
-/// frame ごとに1回、ページの前に呼び出す: 遷移した時刻。新しい遷移ではすべての
-/// group が最初からやり直しになる。
+/// Once a frame, before the page: the time it was navigated to. A new one starts every
+/// group over.
 pub fn page(ctx: &egui::Context, changed: f64) {
     ctx.data_mut(|d| {
         let s = d.get_temp_mut_or_default::<Shown>(shown_id());
@@ -65,10 +65,10 @@ pub fn page(ctx: &egui::Context, changed: f64) {
     });
 }
 
-/// `ui` の cursor 位置に layout されようとしている item の group: 初めて表示範囲に入った時刻を返し、
-/// まだ入っていない場合は None を返す (画面外に layout されたものは現れたとは見なされない)。
+/// A group of items about to be laid out where `ui`'s cursor is: when it first came into
+/// view, None while it hasn't (what's laid out off screen isn't seen arriving).
 pub fn group(ui: &Ui, key: impl Hash + std::fmt::Debug) -> Option<f64> {
-    // Off の場合: 何も現れず、そのままそこにある。
+    // Off: nothing arrives, it's there.
     if crate::theme::anim_off() {
         return None;
     }
@@ -86,7 +86,7 @@ pub fn group(ui: &Ui, key: impl Hash + std::fmt::Debug) -> Option<f64> {
     Some(now)
 }
 
-/// `since` に表示された group の item `seq` がどれだけ進んだか。0 から 1 の範囲。
+/// How far along item `seq` of a group shown at `since` is, 0 to 1.
 fn progress(since: f64, seq: usize, now: f64) -> f32 {
     let k = speed();
     let delay = seq.min(MAX_SEQ) as f64 * STEP * k;
@@ -98,20 +98,20 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// `ease-out-quint`: 早い段階で大部分まで進み、その後落ち着く。
+/// `ease-out-quint`: most of the way there early, then settling.
 fn ease_out_quint(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(5)
 }
 
-/// `since` に表示された group ( [`group`] から取得) の item `seq` を、現れる状態で layout する: `rise`
-/// point 下から現れ、動きより少し遅れて fade in するため、完全に現れる前に落ち着く。動くのは
-/// 描画されるもののみで、layout 上の位置は即座に確保される。
+/// Lay out item `seq` of a group shown at `since` (from [`group`]), arriving: from `rise`
+/// points below, fading in a little behind the movement so it settles before it's
+/// fully there. Only what's drawn moves; it takes its place in the layout at once.
 pub fn item<R>(ui: &mut Ui, since: Option<f64>, seq: usize, rise: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(since) = since else { return add(ui) };
     let p = progress(since, seq, ui.input(|i| i.time));
-    // 現れているかどうかによらず、`ui` 自体の中で layout する: widget は id を保持するため、現れる途中で
-    // 始まった press でも click として扱われ、開いた menu は開いたままになり、折り返される
-    // row も折り返される (child ui を使うと row 全体が1行に残ってしまう)。
+    // Laid out in `ui` itself, arriving or not: its widgets keep their ids, so a press that
+    // began as it came in still clicks and a menu opened on it stays open, and a wrapped
+    // row still wraps (a child ui would leave the whole row on one line).
     if p >= 1.0 {
         return add(ui);
     }
@@ -119,8 +119,8 @@ pub fn item<R>(ui: &mut Ui, since: Option<f64>, seq: usize, rise: f32, add: impl
     let layer = ui.layer_id();
     let start = ui.painter().add(Shape::Noop);
     let dy = if rise_enabled(ui.ctx()) { rise * (1.0 - ease_out_quint(p)) } else { 0.0 };
-    // shape を下へ動かすと clip も一緒に動く: 描画が下がる分だけ上側を clip することで、
-    // clip は元の位置に戻り、ページの外には何も表示されない。
+    // Moving the shapes down moves their clip with them: clipped as far up as they're
+    // drawn down, the clip ends up where it was, and nothing shows past the page.
     let (clip, opacity) = (ui.clip_rect(), ui.opacity());
     ui.set_clip_rect(clip.translate(vec2(0.0, -dy)));
     ui.multiply_opacity(smoothstep(0.0, 0.85, p));
@@ -148,7 +148,7 @@ mod tests {
         assert!(progress(0.0, 0, STEP * k) > 0.0);
         assert_eq!(progress(0.0, 1, STEP * k), 0.0);
         assert_eq!(progress(0.0, 0, FADE * k), 1.0);
-        // 20番目は14番目と一緒に開始する。
+        // The 20th starts with the 14th.
         assert_eq!(progress(0.0, 20, 1.0), progress(0.0, MAX_SEQ, 1.0));
     }
 
@@ -195,7 +195,7 @@ mod tests {
         frame(0.0, vec![]);
         let at = button.get().center();
         let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        // 途中で press し、完全に現れた直後に離す。
+        // Pressed halfway in, let go just after it's all there.
         frame(FADE * k * 0.6, vec![Event::PointerMoved(at), press(true)]);
         frame(FADE * k * 0.6 + 0.1, vec![Event::PointerMoved(at)]);
         frame(FADE * k + 0.05, vec![press(false)]);

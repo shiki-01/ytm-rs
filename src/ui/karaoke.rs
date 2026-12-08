@@ -1,23 +1,23 @@
-//! 同期歌詞。Better Lyrics の renderer (`@braccato/core` 1.16: engine.js,
-//! inject.js, instrumental.js, lyrics.css, variables.css) を egui へ移植したもの。
+//! Synced lyrics, ported from Better Lyrics' renderer (`@braccato/core` 1.16: engine.js,
+//! inject.js, instrumental.js, lyrics.css, variables.css) to egui.
 //!
-//! 構造上、拡張機能と同じ点:
-//! - Timing: clock は、word 同期歌詞では 150 ms 先、line 同期歌詞では 115 ms 先を
-//!   表示し、view はそこからさらに 0.5 s 先へ scroll する。
-//! - Words: provider の各 part は空白で分割され、その時間は
-//!   文字数で按分される。空白の間の words は group を形成し、20 文字より
-//!   長くない限り折り返さない。
-//! - Karaoke: 各 word は dim な copy の上に lit な copy を持ち、linear gradient で表示される
-//!   (soft edge は word 幅の 10 分の 1) 。gradient は word の duration の 1.6 倍をかけて
-//!   -0.2..-0.1 から 1.4..1.5 へ進み、word より 10 % 先行する。letters が分割される場合 (既定の "letter
-//!   wave")、gradient は index space で letter ごとに進み、各 letter は lit になると浮き上がり、
-//!   word group は横方向へ小さく pop する。
-//! - Glow: lit な copy への `drop-shadow(0 0 0.8rem glow-color)`。max(1.2×, 1.2 s) かけて
-//!   `ease` でゼロへ減衰する。lit な glyph pixels のみの Gaussian blur (box ではない)。
-//! - Lines: 開始時に 166 ms かけて scale 0.95 → 1、終了時に戻る。lit な words は
-//!   次の line が始まると 0.5 s かけて dim へ fade back する。
-//! - Scrolling: view は新しい位置へ jump し、各 line は元の位置から ease する。
-//!   下の方の lines は少し長くかかる (cubic-bezier(0.86, 0, 0.2, 1), 750 ms +)。
+//! What is the same as the extension, by construction:
+//! - Timing: the clock is shown 150 ms ahead for word-synced lyrics and 115 ms for
+//!   line-synced ones, and the view scrolls 0.5 s ahead of that.
+//! - Words: every provider part is split on whitespace with its time pro-rated by
+//!   characters; words between spaces form groups that never wrap unless longer than 20
+//!   characters.
+//! - Karaoke: each word has a lit copy over the dim one, revealed by a linear gradient
+//!   (soft edge one tenth of the word wide) that runs from -0.2..-0.1 to 1.4..1.5 over 1.6×
+//!   the word's duration, 10 % ahead of it. With letters split (the default "letter
+//!   wave"), the gradient advances letter by letter in index space, each letter floats up
+//!   as it is lit, and the word group gives a small sideways pop.
+//! - Glow: `drop-shadow(0 0 0.8rem glow-color)` on the lit copy, decaying to nothing over
+//!   max(1.2×, 1.2 s) with `ease`: a Gaussian blur of the lit glyph pixels only (never a box).
+//! - Lines: scale 0.95 → 1 over 166 ms when they start, back when they end; lit words
+//!   fade back to dim over 0.5 s once the next line starts.
+//! - Scrolling: the view jumps to the new position and every line eases from where it was,
+//!   lines further down taking a little longer (cubic-bezier(0.86, 0, 0.2, 1), 750 ms +).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ use crate::theme;
 
 // ------------------------------------------------------------------ easing
 
-/// CSS の `cubic-bezier()` timing function。
+/// A CSS `cubic-bezier()` timing function.
 #[derive(Clone, Copy, Debug)]
 pub struct Bezier(pub f32, pub f32, pub f32, pub f32);
 
@@ -90,7 +90,7 @@ pub const EASE_OUT: Bezier = Bezier(0.0, 0.0, 0.58, 1.0);
 pub const EASE_IN_OUT: Bezier = Bezier(0.42, 0.0, 0.58, 1.0);
 /// `blyrics-decoration-in`.
 const DECO_EASE: Bezier = Bezier(0.25, 1.0, 0.5, 1.0);
-/// theme が独自の値を設定しない場合の `--blyrics-lyric-scroll-timing-function`。
+/// `--blyrics-lyric-scroll-timing-function` when a theme doesn't set its own.
 const SCROLL_EASE: Bezier = Bezier(0.86, 0.0, 0.2, 1.0);
 
 // ------------------------------------------------------------------ theme values
@@ -101,7 +101,7 @@ pub const LINE_OFFSET: f64 = 0.115;
 /// `blyrics-lyric-ending-threshold-s`.
 const ENDING_THRESHOLD: f64 = 0.5;
 const TIME_JUMP: f64 = 0.5;
-/// `blyrics-swipe-lead-ratio`、`blyrics-swipe-duration-ratio` と swipe ramp。
+/// `blyrics-swipe-lead-ratio`, `blyrics-swipe-duration-ratio` and the swipe ramp.
 const SWIPE_LEAD: f64 = 0.1;
 const SWIPE_DURATION: f64 = 1.6;
 const SWIPE_START: (f32, f32) = (-0.2, 1.4);
@@ -110,34 +110,34 @@ const GLOW_RATIO: f64 = 1.2;
 const GLOW_MIN: f64 = 1.2;
 const FADE_OUT: f64 = 0.5;
 const LETTER_WAVE_CREST: f32 = 0.4;
-/// `blyrics-long-word-threshold` (ms → s): 長く保持される words は letters が膨らむ。
+/// `blyrics-long-word-threshold` (ms → s): held words swell their letters.
 const LONG_WORD: f64 = 1.5;
 /// `blyrics-line-synced-animation-delay`.
 #[cfg(test)]
 const LINE_SYNC_DELAY: f64 = 0.05;
-/// `blyrics-long-word-wrap-threshold` の 2 倍より長い word groups は折れる場合がある。
+/// Word groups longer than twice `blyrics-long-word-wrap-threshold` may break.
 const LONG_GROUP_CHARS: usize = 20;
 const USER_SCROLL_RESUME: f64 = 25.0;
 const DECO_ENTRY: f64 = 0.35;
-/// Romanization と translation の size (rem) と alpha (`--blyrics-translated-color`)。
+/// Romanization's and translation's size (rem) and alpha (`--blyrics-translated-color`).
 const ROMAN_REM: f32 = 1.6;
 const TRANS_REM: f32 = 2.0;
 const DECO_ALPHA: f32 = 0.6;
 
-/// 1 frame 分の解決済みの見た目: この window size における theme の値。
+/// Resolved look for one frame: the theme's values, at this window's size.
 #[derive(Clone)]
 struct Cfg {
     font: String,
     weight: Weight,
     size: f32,
-    /// theme に対する、listener の translation size。
+    /// The listener's translation size, against the theme's.
     deco_scale: f32,
-    /// points 単位の 1 CSS rem。
+    /// One CSS rem in points.
     rem: f32,
     active: Color32,
-    /// compact view 用の固定 ink。theme の sung (および unsung) colours より優先される。
+    /// A fixed ink for a compact view, over the theme's sung (and unsung) colours.
     ink: Option<Color32>,
-    /// その line の opacity を適用する前の、unsung words の alpha。
+    /// Alpha of unsung words, before their line's opacity.
     dim_alpha: f32,
     glow: Color32,
     glow_rem: f32,
@@ -148,13 +148,13 @@ struct Cfg {
     hover_reveal: bool,
     padding: f32,
     line_height: f32,
-    /// points 単位の `letter-spacing`。
+    /// `letter-spacing` in points.
     spacing: f32,
     target_ratio: f32,
     agent_align: AgentAlign,
     centered: bool,
     fill: Fill,
-    /// 歌われている row のみが lit でき、word ごとに fill される (pill)。
+    /// Only the row being sung can light, filling word by word (the pill).
     active_row: bool,
     wave: LetterWave,
     wobble: bool,
@@ -165,7 +165,7 @@ struct Cfg {
     reveal_dim: Option<f32>,
     line_fade: f64,
     sung_fade: Option<[f32; 2]>,
-    /// active line からの距離による: (opacity, blur)。
+    /// By distance from the active line: (opacity, blur).
     past: Vec<[f32; 2]>,
     upcoming: Vec<[f32; 2]>,
     past_lines: Vec<[f32; 2]>,
@@ -189,9 +189,9 @@ struct Cfg {
     scroll_ease: Bezier,
     scroll_offset: f64,
     early_scroll: f64,
-    /// `.blyrics-container` の inline padding (start, end)。
+    /// `.blyrics-container` inline padding (start, end).
     pad: (f32, f32),
-    /// container と held words に対する `--blyrics-glow-color` の alpha。
+    /// `--blyrics-glow-color` alpha on the container and on held words.
     glow_alpha: f32,
     long_glow_alpha: f32,
     line_ease: Option<Bezier>,
@@ -265,35 +265,35 @@ struct Cfg {
     rest_em: f32,
 }
 
-/// `GLOW_INVISIBLE_ALPHA`: これほど淡い glow colour は何も描画せず、skip される。
+/// `GLOW_INVISIBLE_ALPHA`: a glow colour this faint renders nothing and is skipped.
 const GLOW_INVISIBLE: f32 = 0.5 / 255.0;
 
-/// `dist` lines 先 (1: 次のもの) における `[opacity, blur]`。最後の entry が以降続く。
+/// `[opacity, blur]` at `dist` lines away (1: the next one), the last entry going on.
 fn ladder(table: &[[f32; 2]], dist: usize) -> (f32, f32) {
     table.get(dist.saturating_sub(1)).or(table.last()).map_or((1.0, 0.0), |e| (e[0], e[1]))
 }
 
 impl Cfg {
-    /// line が scale up される最大値: 歌われている間、または theme の hover scale の下で。
+    /// The most a line is scaled up: while sung, or under a theme's hover scale.
     fn max_scale(&self) -> f32 {
         self.active_scale.max(self.hover_scale.unwrap_or(1.0)).max(1.0)
     }
 
-    /// mini card の近傍: 読めるが、soft に focus が外れている。active line は
-    /// そのままで、theme 自身の (多くはより強い) blur はここでのみ置き換えられる。
+    /// The mini card's neighbors: readable, but softly out of focus. The active line is
+    /// untouched, and the theme's own (often heavier) blur is replaced here only.
     fn soften_neighbors(&mut self) {
-        // [opacity, blur px] 歌われている line からの距離による: words がまだ
-        // 読める程度に light にする。
+        // [opacity, blur px] by distance from the line being sung: light enough that
+        // words are still there to read.
         let ladder = vec![[0.86, 1.1], [0.6, 2.0], [0.38, 3.0], [0.22, 4.0]];
         self.past = ladder.clone();
         self.upcoming = ladder.clone();
         self.past_lines = ladder.clone();
         self.upcoming_lines = ladder;
-        // mini card の 1 line window は active line を中央に保つ。
+        // The mini card's one-line window keeps the active line in the middle.
         self.target_ratio = 0.5;
     }
 
-    /// `width`: lyrics panel。`viewport`: window (theme の media queries)。
+    /// `width`: the lyrics panel; `viewport`: the window (the theme's media queries).
     #[allow(clippy::too_many_arguments)]
     fn new(s: &LyricStyle, accent: Color32, width: f32, viewport: f32, viewport_h: f32, centered: bool, own: &Own, fullscreen: bool) -> Self {
         let mut rem = s.rem;
@@ -305,22 +305,22 @@ impl Cfg {
             None => steps.or(s.font_rem.first().map(|st| st[1])).unwrap_or(3.0),
         };
         let mut size = step * rem * if fullscreen && full_vw.is_none() { s.fullscreen_scale } else { 1.0 };
-        // 狭い windows では 1 row あたり約 12 CJK characters に保つ。
+        // Kept to about a dozen CJK characters per row on narrow windows.
         let cap = (width / 12.0).max(22.0);
         if size > cap {
             rem *= cap / size;
             size = cap;
         }
-        // compact view は独自の size を固定し、theme の proportions を rem で保つ。
+        // A compact view pins its own size, keeping the theme's proportions in rem.
         if let Some(fixed) = own.size {
             let fixed = fixed.round().max(1.0);
             rem *= fixed / size.max(0.001);
             size = fixed;
         }
-        // listener の text size が上に乗り、rem のものはすべて一緒に乗る
-        // (romanization、translation、spacing)。これにより theme の proportions が保たれる。
-        // 整数 points: 新しい size のたびに font atlas は再び fill される (縮小することはない)。
-        // window の resize では、そうでなければ width の pixel ごとに 1 つ作られる。
+        // The listener's text size goes on top, everything in rem along with it
+        // (romanization, translation, spacing), so the theme keeps its proportions.
+        // Whole points: every new size fills the font atlas again (it never shrinks),
+        // and resizing the window would otherwise make one per pixel of width.
         let rounded = (size * own.scale).round().max(1.0);
         rem *= rounded / size;
         size = rounded;
@@ -485,22 +485,22 @@ impl Cfg {
             rest_em: s.word_rest_em,
         }
     }
-    /// romanization と translation の size の単位: 既定の見た目と同様に line の 3 分の 1。
-    /// これにより、theme 自身の rem が何であれ、それらとの proportion が同じに保たれる。
+    /// The unit romanization and translation are sized in: a third of the line, as in the
+    /// default look, so they keep the same proportion to it whatever the theme's own rem.
     fn deco_rem(&self) -> f32 {
         self.size / 3.0 * self.deco_scale
     }
     fn rem(&self) -> f32 {
         self.rem
     }
-    /// break の icon の横幅。
+    /// The break's icon, across.
     fn inst_em(&self) -> f32 {
         self.inst_rem.map_or(self.size, |r| r * self.rem)
     }
     fn line_h(&self) -> f32 {
         self.size * self.line_height
     }
-    /// singer の words が使う colours: (lit, unsung tint)。
+    /// The colours a singer's words use: (lit, unsung tint).
     fn agent_color(&self, agent: Option<&str>) -> (Color32, Color32) {
         if let Some(ink) = self.ink {
             return (ink, ink);
@@ -511,7 +511,7 @@ impl Cfg {
             None => (self.active, Color32::WHITE),
         }
     }
-    // 各々は設定する text を取るため、font にない script の line はすべて Inter になる。
+    // Each takes the text it sets, so a line in a script the font lacks is all Inter.
     fn main_font(&self, text: &str) -> FontId {
         theme::lyric_font_for_exact(&self.font, self.weight, self.size, text)
     }
@@ -528,35 +528,35 @@ impl Cfg {
 
 // ------------------------------------------------------------------ layout
 
-/// 1 つの animated word (`.blyrics--word`)。その line の content box に対する相対位置。
+/// One animated word (`.blyrics--word`), relative to its line's content box.
 #[derive(Clone)]
 struct Word {
     text: String,
     font: FontId,
     start: f64,
     dur: f64,
-    /// duration ゼロ (line-synced) の word: sweep せず fade in する。
+    /// Zero-duration (line-synced) word: fades in instead of sweeping.
     line_synced: bool,
     bg: bool,
-    /// `LONG_WORD` より長く保持される: letters は crest のときに膨らむ。
+    /// Held longer than `LONG_WORD`: letters swell as they crest.
     long: bool,
     pos: Pos2,
     w: f32,
     h: f32,
     group: usize,
     letters: bool,
-    /// 右から左への letters: 右から lit する。
+    /// Right-to-left letters: lit from the right.
     rtl: bool,
-    /// `letter-spacing`、points。
+    /// `letter-spacing`, points.
     spacing: f32,
 }
 
-/// word group (`.blyrics-word-group`): wobble するもので、最初の word により駆動される。
+/// A word group (`.blyrics-word-group`): what wobbles, driven by its first word.
 #[derive(Clone)]
 struct Group {
     first: usize,
     words: std::ops::Range<usize>,
-    /// Inline (long) groups は transform できない。
+    /// Inline (long) groups can't be transformed.
     wobbles: bool,
 }
 
@@ -569,34 +569,34 @@ enum DecoBody {
 #[derive(Clone)]
 struct Deco {
     body: DecoBody,
-    /// line の content origin に対する相対的な box (pill、または translation の text box)。
+    /// Box relative to the line's content origin (the pill, or the translation's text box).
     rect: Rect,
     pill: bool,
-    /// translation ではなく romanization。
+    /// Romanization, not a translation.
     roman: bool,
-    /// 表示されたものを識別する。新しい decoration が animate in できるようにするため。
+    /// Identifies what was shown, so a new decoration can animate in.
     id: u64,
-    /// その text が測定された width: それ以外で描画すると wrap が変わる可能性がある。
+    /// The width its text was measured at: drawn at any other it could wrap differently.
     wrap: f32,
 }
 
 #[derive(Clone)]
 struct Block {
-    /// lyrics の lines への index (credits の場合は `None`)。
+    /// Index into the lyrics' lines (`None` for the credits).
     line: Option<usize>,
     start: f64,
     dur: f64,
     instrumental: bool,
-    /// `v2`/`v3` は右で歌い、`v1000` (全員) は中央で歌う。
+    /// `v2`/`v3` sing on the right, `v1000` (everyone) in the middle.
     align: Align,
-    /// この singer の lit colour と unsung tint。
+    /// This singer's lit colour and unsung tint.
     colors: (Color32, Color32),
     top: f32,
     height: f32,
     words: Vec<Word>,
     groups: Vec<Group>,
     decos: Vec<Deco>,
-    /// Songwriter credits の text。
+    /// Songwriter credits text.
     credits: Option<(String, FontId)>,
 }
 
@@ -616,7 +616,7 @@ struct Layout {
     richsync: bool,
 }
 
-/// 空白の run、または part の一部 (`splitPartIntoTokens`)。
+/// A whitespace run or a piece of a part (`splitPartIntoTokens`).
 #[derive(Clone)]
 struct Tok {
     text: String,
@@ -658,14 +658,14 @@ fn split_part(p: &Part) -> Vec<Tok> {
         .collect()
 }
 
-/// `buildLineSyncedParts`: timed parts のない line は duration ゼロの words になり、各々は
-/// 前のものより 50 ms 後になる。
+/// `buildLineSyncedParts`: a line without timed parts becomes zero-duration words, each
+/// 50 ms after the one before.
 #[cfg(test)]
 fn line_synced_parts(l: &Line) -> Vec<Part> {
     line_synced_parts_with(l, LINE_SYNC_DELAY)
 }
 
-/// word timing のない line の words。`delay` 秒間隔。
+/// Words of a line with no word timing, `delay` seconds apart.
 fn line_synced_parts_with(l: &Line, delay: f64) -> Vec<Part> {
     let mut out = Vec::new();
     let mut word = 0;
@@ -687,7 +687,7 @@ fn line_synced_parts_with(l: &Line, delay: f64) -> Vec<Part> {
     out
 }
 
-/// 結合する scripts (Arabic など) は、拡張機能と同様に whole-word sweeps を保つ。
+/// Joining scripts (Arabic and friends) keep whole-word sweeps, as in the extension.
 fn joining_script(s: &str) -> bool {
     s.chars().any(|c| matches!(c as u32, 0x0600..=0x06FF | 0x0700..=0x074F | 0x0750..=0x077F | 0x0780..=0x07BF | 0x0840..=0x085F | 0x08A0..=0x08FF | 0x1800..=0x18AF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF))
 }
@@ -699,13 +699,13 @@ struct Flow {
     width: f32,
 }
 
-/// 拡張機能における inline formatting の方法で tokens を layout する: 空白の間の groups は
-/// 折れず (長い場合を除く)、空白は折れる。
+/// Lay out tokens the way inline formatting does it in the extension: groups between
+/// spaces don't break (unless long), spaces do.
 fn text_size(fonts: &mut FontsView<'_>, s: &str, font: &FontId) -> Vec2 {
     fonts.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size()
 }
 
-/// `rtl`: line は右から左へ読むため、各 row は右から layout される。
+/// `rtl`: the line reads right to left, so each row is laid out from the right.
 #[allow(clippy::too_many_arguments)]
 fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, line_h: f32, align: Align, rtl: bool, spacing: f32, gap: f32) -> Flow {
     // `groupTokensByWord`
@@ -714,10 +714,10 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
         Group(Vec<Tok>),
     }
     let mut items: Vec<Item> = Vec::new();
-    // line より広い単一の piece (line-synced な CJK phrase は、折るための空白なしに
-    // 1 つとして届く) は、その時間を共有する characters へ分割され、wrap できるようになる。
+    // A single piece wider than the line (a line-synced CJK phrase arrives as one, with no
+    // spaces to break at) is split into its characters, sharing its time, so it can wrap.
     let toks = toks.into_iter().flat_map(|t| {
-        // 右から左への words も同様: それらの letters を 1 つずつ layout すると逆向きに読めてしまう。
+        // Not right-to-left words either: their letters, laid out one by one, would read backwards.
         if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || t.text.chars().count() < 2 || text_size(fonts, &t.text, font).x <= max_w {
             return vec![t];
         }
@@ -741,7 +741,7 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     let space_w = text_size(fonts, " ", font).x.max(font.size * 0.25) + gap;
     let mut words: Vec<Word> = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
-    let mut rows: Vec<(usize, f32)> = vec![(0, 0.0)]; // (最初の word index, width)
+    let mut rows: Vec<(usize, f32)> = vec![(0, 0.0)]; // (first word index, width)
     let (mut x, mut row) = (0.0f32, 0usize);
     let mut pending_space = false;
     for item in items {
@@ -756,8 +756,8 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                 let w: f32 = sizes.iter().map(|s| s.x).sum();
                 let sp = if pending_space { space_w } else { 0.0 };
                 pending_space = false;
-                // 自身の row にも収まらない group は、その parts の間で折れる。
-                // 側方へはみ出すよりはましである (拡張機能では overflow させる)。
+                // A group that can't fit even on a row of its own breaks between its parts
+                // rather than running off the side (the extension lets it overflow).
                 let breakable = long || w > max_w;
                 if x > 0.0 && x + sp + w > max_w && !breakable {
                     row += 1;
@@ -797,9 +797,9 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
             }
         }
     }
-    // 右から左: words は各 row の右から進む。ただし左から右へのものの run
-    // (Latin、numbers) はその順序を保つ。左から右への line では、その
-    // 逆になる。
+    // Right to left: words go from the right of each row, except runs of left-to-right
+    // ones (Latin, numbers), which keep their order; in a left-to-right line, the other
+    // way round.
     for (r, &(first, rw)) in rows.iter().enumerate() {
         let end = rows.get(r + 1).map_or(words.len(), |n| n.0);
         let row = &mut words[first..end];
@@ -824,7 +824,7 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
             i = j.max(i + 1);
         }
     }
-    // rows を右または中央へ align する。
+    // Align rows to the right or centre.
     if align != Align::Left {
         for (r, &(first, rw)) in rows.iter().enumerate() {
             let end = rows.get(r + 1).map_or(words.len(), |n| n.0);
@@ -839,7 +839,7 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     Flow { words, groups, height, width }
 }
 
-/// line の romanization: timed (lyrics から) または plain text。
+/// Romanization for a line: timed (from the lyrics) or plain text.
 pub enum Roman<'a> {
     Timed(&'a [Part], &'a str),
     Text(&'a str),
@@ -852,8 +852,8 @@ fn hash<T: std::hash::Hash>(v: T) -> u64 {
     h.finish()
 }
 
-/// `text-wrap: balance`: 同じ row 数で line が収まる最も狭い幅。line が layout される
-/// ときにのみ行うため、frame ごとの cost はない。
+/// `text-wrap: balance`: as narrow as the line goes in the same number of rows. Only when
+/// a line is laid out, so it costs nothing per frame.
 #[allow(clippy::too_many_arguments)]
 fn balanced(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, line_h: f32, align: Align, rtl: bool, cfg: &Cfg) -> Flow {
     let full = flow(fonts, toks.clone(), font, max_w, line_h, align, rtl, cfg.spacing, cfg.word_gap);
@@ -873,7 +873,7 @@ fn balanced(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32
         }
     }
     let Some((mut f, w)) = best else { return full };
-    // より狭い measure で layout された: column の edge または centre へ戻す。
+    // Laid out in the narrower measure: back to the column's edge or centre.
     let dx = match align {
         Align::Left => 0.0,
         Align::Right => max_w - w,
@@ -885,25 +885,25 @@ fn balanced(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32
     f
 }
 
-/// Unison の credit の一部: その text、place と link。
+/// A piece of Unison's credit: its text, place and link.
 type CreditPart = (Arc<Galley>, Pos2, Option<String>);
 
-/// songwriters と、その下の Unison の credit の間の space。
+/// Space between the songwriters and Unison's credit under them.
 fn credit_gap(writers: &str, font: &FontId) -> f32 {
     if writers.is_empty() { 0.0 } else { font.size * 0.4 }
 }
 
-/// Unison の credit。songwriters への脚注: それらより小さく、light。
+/// Unison's credit, a footnote to the songwriters: smaller and lighter than them.
 fn unison_font(writers: &FontId) -> FontId {
     theme::regular((writers.size * 0.7).max(11.0))
 }
 
-/// songwriters に対して Unison の credit がどれだけ dim か。link が hover されるまで。
+/// How much dimmer Unison's credit is than the songwriters, till a link in it is hovered.
 const UNISON_DIM: f32 = 0.6;
 
-/// Unison の credit (その terms がすべての app に求める): "Lyrics from Unison"。そこでの
-/// song の page へ link され、提出者は彼らの page へ link される。収まれば 1 row、
-/// そうでなければ各々 1 row。songwriters の下での place と link を持つ各 part と、height。
+/// Unison's credit (its terms ask every app for it): "Lyrics from Unison", linked to the
+/// song's page there, and who submitted them, linked to theirs. One row when it fits,
+/// else a row each. Each part with its place under the songwriters and link; the height.
 fn unison_credit(fonts: &mut FontsView<'_>, c: &UnisonCredit, font: &FontId, wrap: f32, align: Align) -> (Vec<CreditPart>, f32) {
     let font = unison_font(font);
     let parts: Vec<_> = unison_parts(c).into_iter().map(|(t, url)| (deco_galley(fonts, t, font.clone(), wrap, align), url)).collect();
@@ -927,8 +927,8 @@ fn unison_credit(fonts: &mut FontsView<'_>, c: &UnisonCredit, font: &FontId, wra
     (out, y)
 }
 
-/// parts における Unison の credit。各 part に link を持つ: "Lyrics from Unison"。そこでの
-/// song の page へ link され、提出者は彼らの page へ link される。そのすべての view が表示するもの。
+/// Unison's credit in its parts, each with its link: "Lyrics from Unison", linked to the
+/// song's page there, and who submitted them, linked to theirs. What every view of it shows.
 pub fn unison_parts(c: &UnisonCredit) -> Vec<(String, Option<String>)> {
     let mut parts = vec![(crate::tr!("player-lyrics-from-unison").to_owned(), Some(c.song_url()))];
     if let Some((name, key)) = &c.submitter {
@@ -938,20 +938,20 @@ pub fn unison_parts(c: &UnisonCredit) -> Vec<(String, Option<String>)> {
     parts
 }
 
-/// Romanization、translation または credits。その rows は galley の width 内で `align` に設定される。
+/// Romanization, translation or credits, its rows set to `align` within the galley's width.
 fn deco_galley(fonts: &mut FontsView<'_>, text: String, font: FontId, wrap: f32, align: Align) -> Arc<Galley> {
     let g = fonts.layout(text.clone(), font.clone(), Color32::WHITE, wrap);
     if !crate::bidi::has_rtl(&text) {
         return align_rows(g, align);
     }
-    // `widgets::galley_wrapped` と同様: reading order で wrap され、次に各 row が
-    // 単独で display order に置かれる。
+    // As `widgets::galley_wrapped`: wrapped in reading order, then each row put in
+    // display order on its own.
     let mut chars = text.chars();
     let rows: Vec<String> = g.rows.iter().map(|row| chars.by_ref().take(row.char_count_including_newline().0).collect::<String>().trim_end().to_owned()).collect();
     align_rows(fonts.layout_job(crate::bidi::job(&rows.join("\n"), font, Color32::WHITE)), align)
 }
 
-/// wrap された text の短い rows を、その最も広い row の右または中央へ移動したもの。
+/// A wrapped text's shorter rows moved to the right or centre of its widest.
 fn align_rows(mut g: Arc<Galley>, align: Align) -> Arc<Galley> {
     if align == Align::Left || g.rows.len() < 2 {
         return g;
@@ -977,14 +977,14 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         (AgentAlign::OnlyV1Left, Some(_)) => Align::Right,
         _ => own,
     };
-    // 右から左への lines は右から始まる (第 2 singer のものは左から)。
+    // Right-to-left lines start on the right (and the second singer's on the left).
     let align = match align {
         Align::Left if rtl => Align::Right,
         Align::Right if rtl => Align::Left,
         a => a,
     };
-    // line の最大 scale (sung、または theme の hover) に収まるよう wrap される。その scale は
-    // align された edge を中心に拡大するため、full width で wrap すると sung line が側方へはみ出した。
+    // Wrapped to fit at the line's largest scale (sung, or a theme's hover), which grows
+    // it about its aligned edge: wrapped at full width, a sung line ran off the side.
     let full_w = (width - em * 0.5).max(40.0);
     let content_w = (full_w / cfg.max_scale()).max(40.0);
     let line_h = cfg.line_h();
@@ -1030,7 +1030,7 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         block.groups.extend(f.groups.into_iter().map(|g| Group { first: g.first + base, words: g.words.start + base..g.words.end + base, ..g }));
         y += f.height;
     }
-    let gap = em / 6.0; // margin-top: 48 px における 8px
+    let gap = em / 6.0; // margin-top: 8px at 48 px
     if let Some(r) = roman {
         y += gap;
         let pad = vec2(cfg.deco_rem() * 0.75, cfg.deco_rem() * 0.25);
@@ -1056,7 +1056,7 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
             Align::Center => (content_w - size.x) * 0.5,
         };
         let rect = Rect::from_min_size(pos2(x, y), size);
-        // Timed words は pill の padding の内側に置かれる。
+        // Timed words sit inside the pill's padding.
         let body = match body {
             DecoBody::Timed { words, groups } => DecoBody::Timed { words: words.into_iter().map(|w| Word { pos: w.pos + rect.min.to_vec2() + pad + vec2(1.0, 1.0), ..w }).collect(), groups },
             b => b,
@@ -1090,7 +1090,7 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
             w.letters &= w.dur >= cfg.wave.min_secs as f64 && (cfg.wave.max_letters == 0 || w.text.chars().count() <= cfg.wave.max_letters);
         }
     }
-    // より狭い wrap により移動した、column の edge または centre へ戻す。
+    // Back to the column's edge or centre, which the narrower wrap moved.
     let inset = match align {
         Align::Left => 0.0,
         Align::Right => full_w - content_w,
@@ -1115,7 +1115,7 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
 
 // ------------------------------------------------------------------ state
 
-/// 1 回の scroll: すべての line は、新しい place の上/下の `delta` から ease する。
+/// One scroll: every line eases from `delta` above/below its new place.
 #[derive(Clone, Copy)]
 struct ScrollAnim {
     start: f64,
@@ -1123,14 +1123,14 @@ struct ScrollAnim {
     active: usize,
 }
 
-/// relayout (translation または romanization の到着) により shift された line。
+/// A line shifted by a relayout (a translation or romanization arriving).
 #[derive(Clone, Copy)]
 struct Shift {
     start: f64,
     delta: f32,
 }
 
-/// 1 つの値に対する CSS transition: delay の後、元の位置から新しい target へ ease する。
+/// A CSS transition on one value: eases from where it was to the new target, after a delay.
 #[derive(Clone, Copy, Default)]
 struct Trans {
     from: f32,
@@ -1139,7 +1139,7 @@ struct Trans {
     dur: f64,
     delay: f64,
     init: bool,
-    /// theme の curve。`None`: CSS `ease`。
+    /// The theme's curve; `None`: CSS `ease`.
     ease: Option<Bezier>,
 }
 
@@ -1168,63 +1168,63 @@ impl Trans {
 
 #[derive(Clone, Copy, Default)]
 struct LineState {
-    /// line 全体の opacity と blur (theme の line-state rules)。
+    /// Whole-line opacity and blur (the theme's line-state rules).
     opacity: Trans,
     blur: Trans,
     selected: bool,
-    /// exit animations が始まった wall time (line scale の復帰、lit words の fading)。
+    /// Wall time the exit animations started (line scale back, lit words fading).
     exit: Option<f64>,
-    /// exit 時点の song time: どの words が始まっていたか。
+    /// Song time at exit: which words had started.
     exit_t: f64,
 }
 
-/// frames 間における lyrics view の state。
+/// The lyrics view's state between frames.
 #[derive(Default)]
 pub struct View {
     layout: Option<Layout>,
     states: Vec<LineState>,
     scroll_top: f32,
     scroll_set: bool,
-    /// 前 frame の mini card の height: その chrome が slide するため、view の height は
-    /// 歌われている line の下で変化し、scroll は各変化の半分だけそれに追従する。
+    /// The mini card's height last frame: its chrome slides, so the view's height changes
+    /// under the line being sung and the scroll follows it by half of each change.
     soft_h: f32,
     scrolls: Vec<ScrollAnim>,
     shifts: Vec<Vec<Shift>>,
     last_scroll: Vec<usize>,
-    /// view より背の高い、歌われている line とその row: view はそれに合わせて page down する。
+    /// The line taller than the view being sung, and its row: the view pages down with it.
     page: Option<(usize, i32)>,
     last_t: f64,
     last_wall: f64,
-    /// 前 frame に song が playing だったか: そうである場合にのみ、その time と clock が一致する。
+    /// Whether the song was playing last frame: its time and the clock only agree if so.
     last_playing: bool,
-    /// 前 frame の font atlas の fill: egui は atlas が fill されるか fonts が
-    /// 変わると atlas を空にする。それ以前に layout または copy されたものは有効でなくなる。
+    /// The font atlas's fill last frame: egui empties the atlas when it fills up or the
+    /// fonts change, and nothing laid out or copied from it before that is valid.
     atlas_fill: f32,
     user_until: f64,
-    /// 指を離した後も coast し続ける finger の flick。points per second (下方向が正)。
+    /// A finger's flick coasting on after it let go, points per second (down positive).
     coast: f32,
-    /// 前 frame に reader scrolling が on だったか: 終了すると、current line へ scroll back する。
+    /// Reader scrolling was on last frame: when it ends, scroll back to the current line.
     was_user: bool,
     deco_born: HashMap<u64, f64>,
     glow: Glow,
-    /// 最後に解決された look と、その解決元: それらの 1 つが変わるときにのみ再構築され、
-    /// すべての frame では再構築されない。
+    /// The look as last resolved, and what it was resolved from: it's only built again
+    /// when one of those changes, not on every frame.
     cfg: Option<(CfgKey, String, Arc<Cfg>)>,
     credits_focused: bool,
-    /// view が最後に描画された frame (`cumulative_pass_nr`)。その textures が解放されると 0。
-    /// textures が解放されると 0 になる。
+    /// The frame (`cumulative_pass_nr`) the view was last drawn in; 0 once its textures
+    /// are freed.
     shown_pass: u64,
 }
 
-/// listener の font 以外で `Cfg::new` が読むすべてのもの。font はその横に保持される。
+/// Everything `Cfg::new` reads besides the listener's font, which is kept beside it.
 #[derive(Clone, Copy, PartialEq)]
 struct CfgKey {
-    /// theme の style。address による: app が存続する間存続する。
+    /// The theme's style, by address: it lives as long as the app does.
     style: usize,
     accent: Color32,
-    /// Panel width、window width と height、text scale、translation size。
+    /// Panel width, window width and height, text scale, translation size.
     sizes: [u32; 5],
-    /// view が設定する場合の、theme に対する固定 text size、anchor と line padding。
+    /// A fixed text size, anchor and line padding over the theme's, when the view sets them.
     fixed_size: Option<u32>,
     anchor: Option<u32>,
     line_padding: Option<u32>,
@@ -1242,12 +1242,12 @@ struct CfgKey {
 
 pub struct Frame<'a> {
     pub lyrics: &'a Lyrics,
-    /// layout が依存する song、source、decorations と settings を識別する。
+    /// Identifies the song, source, decorations and settings the layout depends on.
     pub key: u64,
     pub roman: Vec<Option<Roman<'a>>>,
     pub trans: Vec<Option<&'a str>>,
-    /// 可聴 song position (s)。output latency と listener の
-    /// offsets について既に補正済み。
+    /// Audible song position (s), already corrected for output latency and the
+    /// listener's offsets.
     pub t: f64,
     pub playing: bool,
     pub now: f64,
@@ -1255,44 +1255,44 @@ pub struct Frame<'a> {
     pub style: &'static LyricStyle,
     pub accent: Color32,
     pub centered: bool,
-    /// theme の look に対する listener の settings。
+    /// The listener's settings over the theme's look.
     pub own: Own,
     pub fullscreen: bool,
-    /// break の chip は背後にあるものを frost する。
+    /// The break's chip frosts what's behind it.
     pub glass_chip: Option<[f32; 3]>,
-    /// "Quick line changes": lines は theme の方法ではなく、拡張機能独自の方法で scroll する。
+    /// "Quick line changes": lines scroll the extension's own way, not the theme's.
     pub quick_scroll: bool,
-    /// mini card の look: neighbor lines は dim され soft に blur されるが、まだ読める。
+    /// The mini card's look: neighbor lines are dimmed and softly blurred, still readable.
     pub soft: bool,
 }
 
-/// theme 自身の look に対する Settings › Lyrics。
+/// Settings › Lyrics over the theme's own look.
 #[derive(Clone, PartialEq)]
 pub struct Own {
-    /// Text size。theme に対する倍数。
+    /// Text size, a multiple of the theme's.
     pub scale: f32,
-    /// theme の代わりに使う lines の weight。
+    /// The lines' weight in place of the theme's.
     pub weight: Option<Weight>,
-    /// theme / app の font の代わりに使う lyrics 用 font。
+    /// Font for the lyrics in place of the theme's / app's font.
     pub font: Option<String>,
-    /// Translations と romanizations の size。theme に対する倍数。
+    /// Translations' and romanizations' size, a multiple of the theme's.
     pub deco_scale: f32,
-    /// compact view 用に、theme の代わりに使う points 単位の固定 text size。
+    /// A fixed text size in points in place of the theme's, for a compact view.
     pub size: Option<f32>,
-    /// theme の代わりに使う、歌われている line 用の固定 anchor (0.5: 中央)。
+    /// A fixed anchor for the line being sung (0.5: the middle), in place of the theme's.
     pub anchor: Option<f32>,
-    /// theme の代わりに使う points 単位の固定 line padding (0: lines が密に詰まる)。
+    /// A fixed line padding in points in place of the theme's (0: lines packed close).
     pub padding: Option<f32>,
-    /// compact view 用の固定 ink。theme の sung および unsung colours より優先される。
+    /// A fixed ink for a compact view, over the theme's sung and unsung colours.
     pub ink: Option<Color32>,
     /// theme の代わりに使う、view の上下端における line の fade 範囲
     /// (rect の高さに対する割合で [上, 下])。line の alpha 自体を位置で
     /// 減衰させるマスク方式で、上に何かを塗って隠す方式ではない。
     pub edge_fade: Option<[f32; 2]>,
-    /// 最新の sung word を含む row を anchor に保ち、歌われるにつれて line を
-    /// 1 line window を通して scroll させる (pill の compact karaoke)。
+    /// Keep the row containing the latest sung word at the anchor, scrolling the line
+    /// through a one-line window as it is sung (the pill's compact karaoke).
     pub follow: bool,
-    /// 歌われている row のみを light し、その words は歌われるにつれて fill される (pill)。
+    /// Light only the row being sung, with its words filling as they are sung (the pill).
     pub active_row: bool,
 }
 
@@ -1304,11 +1304,11 @@ impl Default for Own {
 
 pub struct Out {
     pub seek: Option<f64>,
-    /// 何かが動いている: frames の描画を続ける。
+    /// Something is moving: keep drawing frames.
     pub animating: bool,
-    /// reader が scroll して離れた。"resume" control で view を戻せる。
+    /// The reader scrolled away; a "resume" control can bring the view back.
     pub user_scrolling: bool,
-    /// 1 line mini viewport 用の、歌われている line の block height。
+    /// The line being sung's block height, for a one-line mini viewport.
     pub active_h: f32,
 }
 
@@ -1317,8 +1317,8 @@ impl View {
         *self = Self { glow: std::mem::take(&mut self.glow), ..Default::default() };
     }
 
-    /// すべての frame で呼ばれる: view が描画されなくなると (別の tab または page)、その glows、
-    /// blurred lines と atlas copy は消える。戻ると再構築される。
+    /// Called every frame: once the view isn't drawn (another tab or page), its glows,
+    /// blurred lines and atlas copy go; they're rebuilt as it comes back.
     pub fn release_hidden(&mut self, pass: u64) {
         if self.shown_pass != 0 && self.shown_pass + 1 < pass {
             self.glow = Glow::default();
@@ -1330,12 +1330,12 @@ impl View {
         self.user_until = 0.0;
     }
 
-    /// `at` にある layout 済み text に対する CSS `text-shadow: 0 0 <blur>`: lyric が使うものと同じ Gaussian
-    /// glow (σ = blur / 2)。painting 時に tint するための white mask として。
+    /// CSS `text-shadow: 0 0 <blur>` for a laid-out text at `at`: the same Gaussian the
+    /// lyric glow uses (σ = blur / 2), as a white mask to tint when painting.
     pub fn text_glow(&mut self, ctx: &egui::Context, g: Arc<Galley>, at: Pos2, blur: f32) -> Option<(TextureId, Rect, Rect)> {
         let atlas = ctx.fonts(|fv| fv.font_image_size());
         let ppp = ctx.pixels_per_point();
-        // position ごとに cache されるため、移動または resize された view は再 render する。
+        // Cached per position, so a moved or resized view re-renders it.
         let key = (hash(("text-glow", at.x.round() as i32, at.y.round() as i32, g.job.text.as_str())), usize::MAX);
         self.glow.blurred_line(ctx, key, blur / 2.0, &[], &[(g, at, 1.0)], &[], 1.0, atlas, ppp)
     }
@@ -1381,31 +1381,31 @@ impl View {
                 cfg
             }
         };
-        // line 自身の picture が依存するもの。view の height は含まれない: それは lines を移動させるだけで、
-        // resize の各 step ごとに line ごとの新しい blurred image が積み上がった。
+        // What a line's own picture depends on. The view's height isn't in it: that only moves
+        // the lines, and a new blurred image per line for every step of a resize piled up.
         let image_key = hash((f.key, rect.width().round() as i32, (cfg.size.to_bits(), cfg.deco_scale.to_bits()), (cfg.padding.to_bits(), cfg.max_scale().to_bits(), cfg.centered, cfg.ink.map(|c| c.to_array())), &cfg.font, (cfg.weight as u8, cfg.bg_weight as u8), cfg.spacing.to_bits(), cfg.line_height.to_bits(), (cfg.agent_align as u8, cfg.wave.on), theme::fonts_generation()));
-        // mini card の lyrics area は、その chrome が slide するにつれて height が変わる。soft mode では
-        // view は単に歌われている line を centre に置くため、height はその layout の一部ではない:
-        // slide の各 step ごとに lines を再構築すると、それらは jitter するだけだった。
+        // The mini card's lyrics area changes height as its chrome slides. In soft mode the
+        // view simply centres the line being sung, so the height isn't part of its layout:
+        // rebuilding the lines for every step of the slide only made them jitter.
         let layout_key = hash((image_key, if f.soft { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits()));
         if self.layout.as_ref().is_none_or(|l| l.key != layout_key) {
             self.relayout(ui, &cfg, &f, layout_key, rect);
         }
         let layout = self.layout.as_ref().unwrap();
         let richsync = layout.richsync;
-        // credits ではない lines。
+        // Lines that aren't credits.
         let lines_n = layout.blocks.iter().filter(|b| b.line.is_some()).count();
 
-        // Clock: 拡張機能は media time よりこれだけ先の lyrics を表示する。
+        // Clock: the extension shows lyrics this far ahead of the media time.
         let t = f.t + if richsync { RICHSYNC_OFFSET } else { LINE_OFFSET };
-        // Paused (または resumed 直後) では wall clock のみが進む: song の time のみが jump したことを示す。
+        // Paused (or just resumed) the wall clock runs on alone: only the song's time says it jumped.
         let drift = if f.playing && self.last_playing { t - self.last_t - (f.now - self.last_wall) } else { t - self.last_t };
         let jumped = drift.abs() > TIME_JUMP || self.last_wall == 0.0;
         self.last_playing = f.playing;
         self.last_t = t;
         self.last_wall = f.now;
 
-        // ---- selection と exits (tickView の line ごとの loop)
+        // ---- selection and exits (tickView's per-line loop)
         let early = if f.playing { 2.0 } else { 0.0 };
         let mut animating = false;
         let mut active_h = 0.0;
@@ -1435,8 +1435,8 @@ impl View {
         // ---- scrolling
         let view_h = rect.height();
         if f.soft {
-            // 歌われている line は view の centre に留まる: height の変化は
-            // その centre をその半分だけ移動させるため、scroll も同じ半分だけ移動する。
+            // The line being sung stays at the centre of the view: a height change moves
+            // that centre by half of it, so the scroll moves by the same half.
             if self.scroll_set && self.soft_h > 0.0 {
                 let d = view_h - self.soft_h;
                 if d.abs() > 0.01 {
@@ -1450,7 +1450,7 @@ impl View {
         let scroll_time = t + cfg.scroll_offset;
         let user = f.now < self.user_until;
         let mut active: Vec<usize> = Vec::new();
-        // reader scrolling を離れると (button、または timeout)、今すぐ current line へ戻る。
+        // Leaving reader scrolling (the button, or the timeout) returns to the current line now.
         let mut new_lyric = jumped || (self.was_user && !user);
         self.was_user = user;
         for i in 0..lines_n {
@@ -1471,8 +1471,8 @@ impl View {
             self.credits_focused = credits_focused;
             new_lyric = true;
         }
-        // その line の中で歌唱がどれだけ進んだか: 最新の sung word の row、または
-        // line-synced line では、その time が進んだ分。
+        // How far down its line the singing is: the latest sung word's row, or for a
+        // line-synced line, as far as its time has gone.
         let line_h = cfg.line_h();
         let row_y = |i: usize| -> Option<f32> {
             let b = &layout.blocks[i];
@@ -1486,13 +1486,13 @@ impl View {
                 timed.filter(|w| w.start <= scroll_time).map(|w| w.pos.y).fold(0.0, f32::max)
             })
         };
-        // view より背の高い line は、歌唱に合わせて page down する。
+        // A line taller than the view pages down with the singing.
         let sung_y = |i: usize| -> Option<f32> {
             let b = &layout.blocks[i];
             if b.height <= view_h { None } else { row_y(i) }
         };
-        // pill は sung row に追従し、active な部分がその 1 line window の
-        // 中央に留まる。より大きな views は line 全体を centred に保つ。
+        // The pill follows the sung row so the active part stays in the middle of its
+        // one-line window; the bigger views keep the whole line centred.
         let follow_line = if f.own.follow { active.iter().copied().rev().find(|&i| layout.blocks[i].start <= scroll_time) } else { None };
         let page = if let Some(i) = follow_line {
             row_y(i).map(|y| (i, (y / line_h) as i32))
@@ -1505,8 +1505,8 @@ impl View {
         }
         let pos = |i: usize| layout.pad_top + layout.blocks[i].top;
         let max_scroll = (layout.content_h - view_h).max(0.0);
-        // mini card は renderer に歌われている line のみを与える: theme が multi-line view に使う
-        // anchor が何であれ、正確に中央に置く。
+        // The mini card gives the renderer just the line being sung: put it exactly in the
+        // middle, whatever anchor the theme uses for its multi-line view.
         let single = f.soft && lines_n == 1 && !credits_focused;
         if single {
             let b = &layout.blocks[0];
@@ -1541,21 +1541,21 @@ impl View {
             top = top.max(pos(anchor) + h(anchor) - view_h);
             top = top.min(pos(anchor));
             if let Some(y) = sung_y(anchor) {
-                // 歌われている row と、その次の row を view 内に保つ。
+                // Keep the row being sung, and the one after it, in view.
                 top = top.max(pos(anchor) + y + line_h * 2.0 - view_h);
             }
             if credits_focused && let (Some(c), Some(ls)) = (credits, last_sung) {
                 top = (pos(c) + h(c) / 2.0 - offset).min(pos(ls));
             }
             let top = if let Some(i) = follow_line {
-                // pill: line が進むにつれて、歌われている row を中央に保つ。
+                // The pill: keep the row being sung in the middle as the line rolls on.
                 row_y(i).map_or(centre - offset, |y| pos(i) + y + line_h * 0.5 - offset)
             } else if f.soft && credits_focused && let Some(c) = credits {
-                // mini card は song が歌い終わると、その band を credits へ開く: それらを centre に置く。
+                // The mini card opens its band to the credits once the song is sung: centre them.
                 pos(c) + h(c) / 2.0 - offset
             } else if f.soft || f.own.anchor.is_some() {
-                // mini card と pill: 通常の view が lyrics の edge で止まる、最初または最後の
-                // line であっても、歌われている line を centre に置く。
+                // The mini card and the pill: centre the line being sung even when it is
+                // the first or last one, where the normal view stops at the lyrics' edge.
                 centre - offset
             } else {
                 top.clamp(0.0, max_scroll)
@@ -1570,16 +1570,16 @@ impl View {
             self.last_scroll = active.clone();
         }
 
-        // Reader scrolling。
+        // Reader scrolling.
         let hovered = ui.rect_contains_pointer(rect);
         let mut wheel = if hovered && !single { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
-        // scroll area が取るのと同様にここで取るため、その下のものは scroll せず、
-        // middle-click autoscroll はこれが scroll することを認識する。
+        // Taken here, as a scroll area takes it, so nothing under it scrolls too and a
+        // middle-click autoscroll sees it scrolls.
         if wheel != 0.0 && max_scroll > 0.0 {
             ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
         }
-        // 指もそれらを drag し、egui の scroll areas が許すように、flick は coast し続ける。
-        // lines の下。それらは taps のみを取る: tap は依然としてその line へ jump する。
+        // A finger drags them too, as egui's scroll areas let it, and a flick coasts on.
+        // Under the lines, which take only taps: a tap still jumps to its line.
         if !single && ui.input(|i| i.has_touch_screen()) {
             let drag = ui.interact(rect, ui.scope_id().with("lyr-drag"), egui::Sense::DRAG);
             if drag.dragged() {
@@ -1593,15 +1593,15 @@ impl View {
         if !single && self.coast != 0.0 {
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             wheel += self.coast * dt;
-            // scroll area の coast のように、約 1 秒で減速して止まる。
+            // Slowing to a stop in about a second, like a scroll area's coast.
             self.coast *= (1.0 - 3.0 * dt).max(0.0);
             if self.coast.abs() < 20.0 || self.scroll_top - wheel <= 0.0 || self.scroll_top - wheel >= max_scroll {
                 self.coast = 0.0;
             }
             animating = true;
         }
-        // 見えないほど小さい nudge のためではない。autoscroll がこれが scroll するか尋ねる場合: それは
-        // 上で取られており、lines はそのままである (end を過ぎた centred credits も同様)。
+        // Not for a nudge too small to see, an autoscroll asking whether this scrolls: it's
+        // taken above, and the lines stay put (centred credits past the end too).
         if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
             self.user_until = f.now + USER_SCROLL_RESUME;
@@ -1609,7 +1609,7 @@ impl View {
         }
         let user = f.now < self.user_until;
 
-        // Scroll animations: line ごとに、元の位置から eased。
+        // Scroll animations: per line, eased from where it was.
         self.scrolls.retain(|a| f.now - a.start < 2.0);
         animating |= !self.scrolls.is_empty();
         for s in &mut self.shifts {
@@ -1626,7 +1626,7 @@ impl View {
         let ppp = ctx.pixels_per_point();
         let mut seek = None;
         let first_active = active.first().copied().filter(|_| active_real);
-        // 最新の歌われている line: `active` は scrolling のため song より先行する。
+        // The latest line being sung: `active` runs ahead of the song for scrolling.
         let last_sung_now = (0..lines_n).rev().find(|&k| self.states[k].selected && t >= layout.blocks[k].start);
         let mut glow_work: Vec<GlowJob> = Vec::new();
         let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
@@ -1634,7 +1634,7 @@ impl View {
         for o in &f.style.column_overlays {
             super::shell::overlay_light(&painter, rect, o, f.accent);
         }
-        // ここからは、`fade_edges` が dim するもの: その下の overlays ではなく lines。
+        // From here on, what `fade_edges` dims: the lines, not the overlays under them.
         let first_shape = ctx.graphics(|g| g.get(painter.layer_id()).map_or(ShapeIdx(0), |l| l.next_idx()));
         let scroll_ease = if f.quick_scroll { SCROLL_EASE } else { cfg.scroll_ease };
         for (i, b) in layout.blocks.iter().enumerate() {
@@ -1665,14 +1665,14 @@ impl View {
             if let Some((text, font)) = &b.credits {
                 let focus = usize::from(credits_focused);
                 let theme_a = cfg.credits_alpha[focus];
-                // theme は songwriters を隠せるが、Unison の credit は決して隠せない: それは既定 theme と同様に dim する。
+                // A theme can hide the songwriters, never Unison's credit: that dims as the default theme's.
                 let a = match (theme_a < 0.0, &f.lyrics.unison) {
                     (false, _) => theme_a,
                     (true, Some(_)) => [0.2, 0.85][focus],
                     (true, None) => continue,
                 };
                 let a = theme::anim_song(&ctx, ("lyr-credits", f.key), a, 0.35);
-                // mini card 自身の ink (light card 上の black)。他の場所ではすべて white。
+                // The mini card's own ink (black on a light card); white everywhere else.
                 let ink = cfg.ink.unwrap_or(Color32::WHITE);
                 let color = theme::with_alpha(ink, a);
                 let o = transform_origin(block_rect, b.align, content.x);
@@ -1715,7 +1715,7 @@ impl View {
             let st = self.states[i];
             let sung_now = st.selected && t >= b.start;
 
-            // themes の `.blyrics--active` rules と同様に、state による line 全体の opacity と blur。
+            // Whole-line opacity and blur by state, as the themes' `.blyrics--active` rules.
             let on = sung_now;
             if on {
                 active_h = b.height;
@@ -1738,12 +1738,12 @@ impl View {
                     (Some(a), _) if i < a => ladder(past_t, a - i),
                     (_, Some(l)) if i > l => ladder(up_t, i - l),
                     (None, _) if is_past => ladder(past_t, lines_n.saturating_sub(i)),
-                    // まだ何も歌われていない。ただし view は既にそこへ scrolling している可能性がある。
+                    // Nothing sung yet, though the view may already be scrolling to it.
                     (_, None) => ladder(up_t, i + 1),
                     _ => (1.0, 0.0),
                 }
             };
-            // hover された line の opacity のみ: その blur はそのまま。
+            // A hovered line's opacity alone: its blur stays.
             let target = match cfg.hover_op {
                 Some(o) if hovered && !on => (o, target.1),
                 _ => target,
@@ -1754,7 +1754,7 @@ impl View {
                 ((0.3, 0.0), (0.3, 0.0))
             } else {
                 let timing = |x: Timing| ((line_s * x.frac + x.secs) as f64, x.delay as f64);
-                // theme は、lines が active になる timing と past になる timing を独自に設定する場合がある。
+                // A theme may time lines turning active and turning past on their own.
                 let (o, b) = if on {
                     (cfg.active_op_t, cfg.active_blur_t)
                 } else if is_past {
@@ -1769,7 +1769,7 @@ impl View {
             };
             let s = &mut self.states[i];
             s.opacity.set(target.0, f.now, op_t.0, op_t.1, cfg.line_ease);
-            // Lit words とその fade は sharp にのみ描画される: それらが終わると line は blur する。
+            // Lit words and their fade are only drawn sharp: a line blurs once they're done.
             s.blur.set(if st.exit.is_some() { 0.0 } else { target.1 }, f.now, blur_t.0, blur_t.1, cfg.line_ease);
             animating |= s.opacity.moving(f.now) || s.blur.moving(f.now);
             let (opacity, blur) = (s.opacity.value(f.now), s.blur.value(f.now));
@@ -1780,7 +1780,7 @@ impl View {
                 }
                 _ => blur,
             };
-            // view の edges に向けて fade out する。
+            // Fading out toward the view's edges.
             let edge_y = top + b.height * 0.5;
             let opacity = opacity
                 * if cfg.edge_fade[0] > 0.0 { ((edge_y - rect.top()) / (rect.height() * cfg.edge_fade[0])).clamp(0.0, 1.0) } else { 1.0 }
@@ -1802,8 +1802,8 @@ impl View {
             };
             let dim_tint = if rest_sat < 1.0 && !on { desaturate(dim_tint, rest_sat) } else { dim_tint };
 
-            // Line scale: rest では 0.95、sung では 1 (開始時に enter、終了時に exit)。
-            // 歌われていない lines に対する theme の hover scale。
+            // Line scale: 0.95 at rest, 1 while sung (enter at its start, exit when it ends);
+            // a theme's hover scale on lines not being sung.
             let mut scale = cfg.scale;
             if st.selected && t >= b.start {
                 scale = lerp(cfg.scale, cfg.active_scale, cfg.scale_ease.at(((t - b.start) / cfg.scale_secs) as f32));
@@ -1819,12 +1819,12 @@ impl View {
                 animating |= f.playing;
             }
             let origin = transform_origin(block_rect, b.align, content.x);
-            // 歌われた line が slide して離れる。
+            // A sung line sliding away.
             let content = match (cfg.line_exit, st.exit) {
                 (Some([rem, secs]), Some(e)) => content + vec2(if cfg.exit_by_side && b.align == Align::Right { -rem } else { rem } * cfg.rem() * EASE.at(((f.now - e) / secs.max(0.01) as f64) as f32), 0.0),
                 _ => content,
             };
-            // active になる line が slide in する。他の singers のものは反対側から。
+            // A line becoming active sliding in, other singers' from the other side.
             let content = match cfg.line_enter {
                 Some([rem, secs]) if st.selected && t >= b.start && t < b.start + secs as f64 => {
                     animating |= f.playing;
@@ -1857,7 +1857,7 @@ impl View {
                     if cfg.aura_colors.is_empty() {
                         painter.add(aura_mesh(whole, theme::with_alpha(cfg.active, a * opacity)));
                     } else {
-                        // 各 colour の soft な pools が、line に沿って重なる。
+                        // Soft pools of each colour, overlapping along the line.
                         let n = cfg.aura_colors.len() as f32;
                         for (k, c) in cfg.aura_colors.iter().enumerate() {
                             let w = whole.width() * 1.5 / n;
@@ -1875,10 +1875,10 @@ impl View {
                 let px = cfg.rem() / 10.0;
                 paint_marker(&painter, &cfg, pos2(block_rect.left() - left * px, block_rect.center().y), vec2(w, h) * px, cfg.marker_hover * opacity, b.align == Align::Right);
             }
-            // line 全体自身の glow。その words の下にあり、line の soft な copy で、1 回作られる。
+            // The whole line's own glow, under its words; a soft copy of the line, made once.
             let line_glow = if hovered && cfg.hover_glow.is_some() && (on || !cfg.hover_glow_sung) { cfg.hover_glow } else if on { cfg.active_glow } else { None };
-            // line が glow を止めると fade out するため、それらの frames でも求められる。pointer のみが
-            // lit した glow は Animation speed に従い、in も out も同様。sung line のものは song の pace を保つ。
+            // Fading out once the line stops glowing, so it's asked for on those frames too. A glow
+            // only the pointer lit follows Animation speed, out as well as in; a sung line's keeps the song's pace.
             let k = if cfg.active_glow.is_some() || cfg.hover_glow.is_some() {
                 let pointer_lit = ctx.data_mut(|d| {
                     let lit = d.get_temp_mut_or(egui::Id::unique(("lyr-line-glow-pointer", i)), false);
@@ -1897,7 +1897,7 @@ impl View {
                 for (ci, c) in colors.iter().enumerate() {
                     let r = ((radius * cfg.rem() / 10.0 * (1.0 + ci as f32) * 4.0).round() / 4.0).max(1.0);
                     let key = (hash((image_key, ppp.to_bits())) ^ 0x6c69_6e65, i * 8 + ci);
-                    // line の words は、その image を作らなければならないときにのみ集められる。
+                    // The line's words are only gathered when its image has to be made.
                     let made = self.glow.cached_line(&ctx, key, r, scale).or_else(|| {
                         let words: Vec<(&Word, f32)> = b.words.iter().map(|w| (w, 1.0)).collect();
                         self.glow.blurred_line(&ctx, key, r, &words, &[], &[], scale, atlas, ppp)
@@ -1912,7 +1912,7 @@ impl View {
 
             if b.instrumental {
                 let em = cfg.inst_em();
-                // note の middle は edge から 1/3 em (`paint_instrumental` を参照)。
+                // The note's middle is 1/3 em from the edge (see `paint_instrumental`).
                 let inset = if cfg.instrumental == Instrumental::Note { em / 3.0 } else { em * 0.5 };
                 let ix = match b.align {
                     Align::Left => inset,
@@ -1929,7 +1929,7 @@ impl View {
                     painter.circle_filled(c, em * 0.95 * scale, theme::glass(a * opacity));
                     painter.circle_stroke(c, em * 0.95 * scale, egui::Stroke::new(1.0, theme::glass(a * opacity)));
                 }
-                // 自身の middle を中心に breathing する。
+                // Breathing, about its own middle.
                 let bxf = match cfg.breathe.filter(|_| on) {
                     Some([lo, hi, secs]) => {
                         animating |= f.playing;
@@ -1941,28 +1941,28 @@ impl View {
                 };
                 animating |= paint_instrumental(&painter, &mut self.glow, &ctx, &cfg, b, &bxf, t, f.now, st, dim * opacity, line_w - cfg.size * 0.5) && (f.playing || st.exit.is_some());
             } else {
-                // 歌われている line は、その blurred copy が clear になるにつれて、その上に sharp に入る: copy は
-                // lit な words を表示できず、blur がなくなるとそれらがすべて一度に現れてしまう。
+                // A line being sung comes in sharp over its blurred copy as that clears: the copy
+                // can't show words lit, and they'd all turn up at once when the blur ran out.
                 let sharp = if blur <= 0.05 {
                     1.0
                 } else if on {
-                    // blur され得る最大に対して: 次の line として、最後の line として、または theme 自身の start として。
+                    // Against the most it can have been blurred by: as the next line, the last one, or the theme's own start.
                     let from = [cfg.blur_from, up_t.first().map(|u| u[1]), past_t.first().map(|u| u[1])].into_iter().flatten().fold(0.05, f32::max);
                     1.0 - (blur / from).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
                 if blur > 0.05 {
-                    // `filter: blur()` を line 全体に適用: その text、romanization と translation。
+                    // `filter: blur()` on the whole line: its text, romanization and translation.
                     let r = (blur * 4.0).round() / 4.0;
-                    // line が sharp になると、ここから entrance なしで表示される。
+                    // Shown from here without an entrance when the line goes sharp.
                     for d in &b.decos {
                         self.deco_born.entry(d.id).or_insert(f.now - 10.0);
                     }
-                    // `blurred_line` が check する radius と scale 以外で image が示すもの: line の
-                    // wrap と text size、および steps でそれに bake された alpha。
+                    // What the image shows besides the radius and scale `blurred_line` checks: the
+                    // line's wrap and text size, and the alpha baked into it, in steps.
                     let line_key = hash((image_key, ((dim * 64.0).round() / 64.0).to_bits(), ppp.to_bits()));
-                    // image に入るものは、作らなければならないときにのみ集められる。
+                    // What goes in the image is only gathered when it has to be made.
                     let made = self.glow.cached_line(&ctx, (line_key, i), r, scale).or_else(|| {
                         let deco_words: Vec<(&Word, f32)> = b
                             .decos
@@ -1985,12 +1985,12 @@ impl View {
                             })
                             .collect();
                         let words: Vec<(&Word, f32)> = b.words.iter().map(|w| (w, if w.bg { dim * cfg.bg_alpha } else { dim })).chain(deco_words).collect();
-                        // romanization pill は line の一部であるため、それとともに blur される。
+                        // The romanization pill is part of the line, so it's blurred with it.
                         let pills: Vec<(Rect, f32)> = b.decos.iter().filter(|d| d.pill).map(|d| (d.rect, cfg.deco_rem())).collect();
                         self.glow.blurred_line(&ctx, (line_key, i), r, &words, &texts, &pills, scale, atlas, ppp)
                     });
                     if let Some((tex, rr, uv)) = made {
-                        // line の scale で rendered される。screen pixels に 1:1 で landing するよう snapped される。
+                        // Rendered at the line's scale; snapped so it lands 1:1 on screen pixels.
                         let to = xf.rect(rr);
                         let snapped = (to.min.to_vec2() * ppp).round() / ppp;
                         painter.image(tex, to.translate(snapped - to.min.to_vec2()), uv, theme::with_alpha(dim_tint, opacity * (1.0 - sharp)));
@@ -2012,13 +2012,13 @@ impl View {
                         if enter < 1.0 {
                             animating = true;
                         }
-                        // `blyrics-decoration-in`: 0.4em 上から fade in する。
+                        // `blyrics-decoration-in`: fades in from 0.4em above.
                         let font_size = match &d.body {
                             DecoBody::Text(_, f) => f.size,
                             DecoBody::Timed { words, .. } => words.first().map_or(cfg.deco_rem() * 1.6, |w| w.font.size),
                         };
                         let dxf = Xf { content: xf.content + vec2(0.0, -0.4 * font_size * (1.0 - e)), ..xf };
-                        // Unsung words の alpha は、歌われていない lines でのみ decoration を隠す。
+                        // Unsung words' alpha hides a decoration only on lines not being sung.
                         let a = e * opacity * if on { 1.0 } else { (dim / 0.05).min(1.0) };
                         if d.pill {
                             let r = dxf.rect(d.rect);
@@ -2032,8 +2032,8 @@ impl View {
                             DecoBody::Text(text, font) => {
                                 let g = ctx.fonts_mut(|fv| deco_galley(fv, text.clone(), font.clone(), d.wrap, b.align));
                                 let pad = if d.roman { vec2(cfg.deco_rem() * 0.75 + 1.0, cfg.deco_rem() * 0.25 + 1.0) } else { Vec2::ZERO };
-                                // `--blyrics-translated-color`。line の transform を通して描画され、
-                                // layout された 1 つの size で描画される。
+                                // `--blyrics-translated-color`. Drawn through the line's transform
+                                // at the one laid-out size.
                                 paint_galley(&painter, &g, d.rect.min + pad, &dxf, theme::with_alpha(Color32::WHITE, DECO_ALPHA * a), atlas);
                             }
                         }
@@ -2042,7 +2042,7 @@ impl View {
                 }
             }
 
-            // line を click してそこへ seek する (拡張機能は line の time へ seek する)。
+            // Click a line to seek to it (the extension seeks to the line's time).
             let hit = block_rect.intersect(rect);
             if hit.is_positive() {
                 let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), egui::Sense::click());
@@ -2054,13 +2054,13 @@ impl View {
                 }
             }
         }
-        // 最後の line が歌われると、credits block が 1 line mini views が開くべきものになる:
-        // そうでなければ songwriters と Unison credit が clipped される。
+        // Once the last line is sung, the credits block is what the one-line mini views
+        // should open to: otherwise the songwriters and Unison credit are clipped.
         if credits_focused && let Some(c) = credits {
             active_h = layout.blocks[c].height;
         }
-        // Glows (lit text の drop-shadows) は painting 中に queue された。それらが属する lit text の
-        // 下に、記録された positions に insert して描画する。
+        // Glows (drop-shadows of the lit text) were queued while painting; draw them under
+        // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
         fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
         Out { seek, animating, user_scrolling: user, active_h }
@@ -2131,8 +2131,8 @@ impl View {
         let richsync = lyrics.sync == Sync::Word;
         let same_song = self.layout.as_ref().is_some_and(|l| l.blocks.len() == blocks.len() && self.states.len() == blocks.len() && l.richsync == richsync && same_lines(l, &blocks));
         if same_song {
-            // Decorations が到着した (または window が resized された): lines は新しい places へ slide し、
-            // view は current line へ再び scroll する。それが今どこにあっても。
+            // Decorations arrived (or the window resized): lines slide to their new places,
+            // and the view scrolls again to the current line, wherever that now is.
             self.last_scroll.clear();
             let old = self.layout.as_ref().unwrap();
             let now = ui.input(|i| i.time);
@@ -2157,7 +2157,7 @@ fn same_lines(l: &Layout, blocks: &[Block]) -> bool {
     l.blocks.iter().zip(blocks).all(|(a, b)| a.line == b.line && a.start == b.start && a.words.len() == b.words.len())
 }
 
-/// `findNearestAgent`: instrumental break は、最も近い singer の side を取る。
+/// `findNearestAgent`: an instrumental break takes the side of the singer nearest it.
 fn nearest_agent(l: &Lyrics, i: usize) -> Option<String> {
     l.lines[i + 1..].iter().chain(l.lines[..i].iter().rev()).find(|x| !x.instrumental && x.agent.is_some()).and_then(|x| x.agent.clone())
 }
@@ -2166,15 +2166,15 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// scroll における 1 line の part の duration。active line からの距離による
-/// (`LINE_SCROLL_AFTER_FUNCTION` と `above` variant)。
-/// line が、scroll が来る side にあるかどうか。
+/// Duration of one line's part in a scroll, by its distance from the active line
+/// (`LINE_SCROLL_AFTER_FUNCTION` and the `above` variant).
+/// Whether a line sits on the side the scroll is coming from.
 fn is_above(rel: isize, delta: f32) -> bool {
     let up = delta < 0.0;
     (rel < 0 && !up) || (rel > 0 && up)
 }
 
-/// theme の `scroll_curve`: 歌われている line から `rel` lines の line に対する seconds。
+/// A theme's `scroll_curve`: seconds for a line `rel` lines from the sung one.
 fn curve_duration(rel: isize, delta: f32, [above, above_log, below, below_log, below_step]: [f32; 5]) -> f64 {
     let i = rel.unsigned_abs() as f64;
     let log = (i + 1.0).ln();
@@ -2195,7 +2195,7 @@ fn transform_origin(block: Rect, align: Align, content_left: f32) -> Pos2 {
     }
 }
 
-/// line の transform: content に対する相対 positions → screen、`origin` を中心に scaled。
+/// The line's transform: content-relative positions → screen, scaled about `origin`.
 #[derive(Clone, Copy)]
 struct Xf {
     origin: Pos2,
@@ -2213,10 +2213,10 @@ impl Xf {
     }
 }
 
-/// Lines は view の top と bottom edges で cut off される代わりに、そこで fade out する。
-/// edge zone を横切る geometry は薄い horizontal bands に slice され、各 band は
-/// 自身の height で dim されるため、fade は smooth で、edge で正確に zero に達する
-/// (per-vertex alpha のみでは glyph 全体で interpolate し、visible な cut が残る)。
+/// Lines fade out over the top and bottom edges of the view instead of being cut off
+/// there. Geometry crossing an edge zone is sliced into thin horizontal bands, each
+/// dimmed by its own height, so the fade is smooth and reaches zero exactly at the edge
+/// (per-vertex alpha alone interpolates across a glyph and leaves a visible cut).
 fn fade_edges(ctx: &egui::Context, layer: egui::LayerId, from: ShapeIdx, rect: Rect, size: f32) {
     let zone = (size * 1.6).min(rect.height() * 0.15).max(1.0);
     let edge = EdgeFade { rect, zone };
@@ -2275,7 +2275,7 @@ impl EdgeFade {
             uv: a.uv + (b.uv - a.uv) * t,
             color: a.color.lerp_to_gamma(b.color, t),
         };
-        // horizontal line の片側にある polygon の部分。
+        // The part of a polygon on one side of a horizontal line.
         let clip = |poly: &[Vertex], y: f32, keep_below: bool, kept: &mut Vec<Vertex>| {
             let inside = |v: &Vertex| if keep_below { v.pos.y >= y } else { v.pos.y <= y };
             kept.clear();
@@ -2298,7 +2298,7 @@ impl EdgeFade {
             if hi <= r.top() || lo >= r.bottom() {
                 continue;
             }
-            // 両方の edge zones から clear: cut または dim するものはない。
+            // Clear of both edge zones: nothing to cut or dim.
             if lo >= r.top() + z && hi <= r.bottom() - z {
                 let base = out.vertices.len() as u32;
                 out.vertices.extend_from_slice(&poly);
@@ -2326,7 +2326,7 @@ impl EdgeFade {
     }
 }
 
-/// line transform を通して描画された layout 済み galley。font texture 上の glyph quads として。
+/// A laid-out galley drawn through a line transform, as glyph quads on the font texture.
 fn paint_galley(painter: &egui::Painter, g: &Galley, at: Pos2, xf: &Xf, color: Color32, atlas: [usize; 2]) {
     let mut mesh = Mesh::with_texture(TextureId::default());
     let none: [f32; 0] = [];
@@ -2349,17 +2349,17 @@ fn paint_galley(painter: &egui::Painter, g: &Galley, at: Pos2, xf: &Xf, color: C
 
 // ------------------------------------------------------------------ words
 
-/// この frame における line の highlight animations の位置。
+/// Where a line's highlight animations are this frame.
 struct LitState {
-    /// Line はまだその animations を実行中 (song time がそれらを駆動する)。
+    /// Line still running its animations (song time drives them).
     live: bool,
-    /// Exit: 始まってからの wall time と、それが起きた song time。
+    /// Exit: wall time since it started, and the song time it happened at.
     exit: Option<(f32, f64)>,
     t: f64,
-    /// line が始まるときの song time。
+    /// When the line starts, song time.
     line_start: f64,
     fill: Fill,
-    /// この line の glow colour。
+    /// This line's glow colour.
     glow: Color32,
 }
 
@@ -2376,16 +2376,16 @@ impl LitState {
     }
 }
 
-/// この frame における word の見た目。
+/// What a word looks like this frame.
 struct WordLook {
-    /// Lit layer の opacity。
+    /// Lit layer opacity.
     opacity: f32,
-    /// Gradient の start/end。word (または letter-index space) に対する fractions として。
+    /// Gradient start/end, as fractions of the word (or letter-index space).
     start: f32,
     end: f32,
-    /// points 単位の glow radius (0 = なし)。
+    /// Glow radius in points (0 = none).
     glow: f32,
-    /// この word の `--blyrics-glow-color` の alpha。
+    /// Alpha of this word's `--blyrics-glow-color`.
     glow_alpha: f32,
 }
 
@@ -2394,14 +2394,14 @@ fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
     let none = WordLook { opacity: 0.0, start: SWIPE_START.0, end: SWIPE_END.0, glow: 0.0, glow_alpha };
     let full = |opacity: f32| WordLook { opacity, start: SWIPE_START.1, end: SWIPE_END.1, glow: 0.0, glow_alpha };
     if let Some((since, exit_t)) = lit.exit {
-        // 既に歌われた words は 0.5 s かけて fade back する。残りは reset された。
+        // Words already sung fade back over 0.5 s; the rest were reset.
         if exit_t < w.start {
             return none;
         }
         let end = cfg.sung_fade.map_or(0.0, |f| f[0]);
         let p = ((since as f64 - cfg.exit_fade.1).max(0.0) / cfg.exit_fade.0) as f32;
         let mut look = full(lerp(1.0, end, EASE.at(p)).min(1.0));
-        // line とともに止まるのではなく、glow が尽きる。
+        // The glow running out instead of stopping with the line.
         if cfg.glow_fade > 0.0 && glow_alpha >= GLOW_INVISIBLE {
             let gone = (exit_t - w.start) + since as f64;
             look.glow = glow_radius(gone, (w.dur.max(0.0) * cfg.glow_ratio).max(cfg.glow_min).min(cfg.glow_fade + (exit_t - w.start)), cfg.glow_rem * cfg.rem(), cfg.glow_ease);
@@ -2411,24 +2411,24 @@ fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
     if !lit.live {
         return none;
     }
-    // line 全体が一度に lit する。その words の timing が何であれ。
+    // The whole line lights at once, whatever its words' timing.
     let e = lit.t - if lit.fill == Fill::Line { lit.line_start } else { w.start };
     if e < 0.0 {
         return none;
     }
-    // `resolveLineGlowSuppression`: 見えないほど淡い glow colour は一切 animate されない。
+    // `resolveLineGlowSuppression`: a glow colour too faint to see isn't animated at all.
     let glow_rem = if glow_alpha < GLOW_INVISIBLE { 0.0 } else if w.letters && cfg.wave.glow_rem > 0.0 { cfg.wave.glow_rem * cfg.rem() } else { cfg.glow_rem * cfg.rem() };
-    // Sung words が resting alpha へ落ち着く。
+    // Sung words settling to their resting alpha.
     let rest = |look: WordLook| match cfg.sung_fade {
         Some([alpha, secs]) if e > w.dur.max(0.0) => WordLook { opacity: lerp(look.opacity, alpha, EASE.at(((e - w.dur.max(0.0)) / secs.max(0.01) as f64) as f32)), ..look },
         _ => look,
     };
-    // Background vocals が歌われた後に dim する。
+    // Background vocals dimming once they've been sung.
     let rest = |look: WordLook| match cfg.bg_sung.filter(|_| w.bg && e > w.dur.max(0.0)) {
         Some(alpha) => WordLook { opacity: lerp(look.opacity, alpha, EASE.at(((e - w.dur.max(0.0)) / 0.3) as f32)), ..rest(look) },
         None => rest(look),
     };
-    // Background vocals が歌われている間、控えめにされる。
+    // Background vocals held back while they're being sung.
     let rest = |look: WordLook| match cfg.bg_lit.filter(|_| w.bg && e <= w.dur.max(0.0)) {
         Some(alpha) => {
             let r = rest(look);
@@ -2436,7 +2436,7 @@ fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
         }
         None => rest(look),
     };
-    // word の bump が始まると、淡い状態から現れる。
+    // Coming up from faint as the word's bump starts.
     let rest = |look: WordLook| match cfg.bounce.filter(|b| b.from_alpha > 0.0) {
         Some(b) => {
             let k = EASE.at((e / bounce_secs(&b, w) as f64) as f32);
@@ -2447,8 +2447,8 @@ fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
     };
     rest(match lit.fill {
         Fill::Line | Fill::Word => {
-            // Word: 短い transition を伴う colour flip (`data-word-state`)。
-            // Line: line-synced な fade。
+            // Word: a colour flip with a short transition (`data-word-state`);
+            // Line: the line-synced fade.
             let d = if lit.fill == Fill::Word { 0.18 } else { cfg.line_fade };
             let p = EASE.at((e / d) as f32);
             WordLook { glow: glow_radius(e, cfg.glow_min, glow_rem, cfg.glow_ease), ..full(p) }
@@ -2475,7 +2475,7 @@ fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
     })
 }
 
-/// `drop-shadow` radius: 0.8rem → `ease` で 0、その後消える。
+/// `drop-shadow` radius: 0.8rem → 0 with `ease`, then gone.
 fn glow_radius(e: f64, dur: f64, from: f32, ease: Bezier) -> f32 {
     if e < 0.0 || e >= dur {
         return 0.0;
@@ -2483,18 +2483,18 @@ fn glow_radius(e: f64, dur: f64, from: f32, ease: Bezier) -> f32 {
     from * (1.0 - ease.at((e / dur) as f32))
 }
 
-/// word の bump はこの長さ続く。
+/// A word's bump lasts this long.
 fn bounce_secs(b: &WordBounce, w: &Word) -> f32 {
     b.secs + w.dur.max(0.0) as f32 * b.dur_ratio
 }
 
-/// grey に対する `c` の colour。
+/// Colour in `c` against grey.
 fn desaturate(c: Color32, k: f32) -> Color32 {
     let gray = (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) as u8;
     theme::lerp_color(Color32::from_rgba_premultiplied(gray, gray, gray, c.a()), c, k)
 }
 
-/// theme の colours における、sung line の横の bar。
+/// The bar beside the sung line, in the theme's colours.
 fn paint_marker(painter: &egui::Painter, cfg: &Cfg, center: Pos2, size: Vec2, alpha: f32, other_singer: bool) {
     let bar = Rect::from_center_size(center, size);
     let colors = if other_singer && !cfg.marker_alt.is_empty() { &cfg.marker_alt } else { &cfg.marker_colors };
@@ -2511,7 +2511,7 @@ fn paint_marker(painter: &egui::Painter, cfg: &Cfg, center: Pos2, size: Vec2, al
     }
 }
 
-/// 既定の swipe ramp に対する `planLetterWave`: letter ごとの (delay, duration)、seconds。
+/// `planLetterWave` on the default swipe ramp: (delay, duration) per letter, seconds.
 fn letter_waves(n: usize, d: f64, float: f64) -> Vec<(f64, f64)> {
     let sd = d * SWIPE_DURATION;
     let lead = d * SWIPE_LEAD;
@@ -2533,7 +2533,7 @@ fn letter_waves(n: usize, d: f64, float: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// この frame における letter の float: (em 単位の lift, scale)。
+/// A letter's float this frame: (lift in em, scale).
 fn letter_float(e: f64, wave: (f64, f64), long: bool, cfg: &Cfg) -> (f32, f32) {
     let p = (e - wave.0) / wave.1;
     if p < 0.0 {
@@ -2550,7 +2550,7 @@ fn letter_float(e: f64, wave: (f64, f64), long: bool, cfg: &Cfg) -> (f32, f32) {
     }
 }
 
-/// group の横方向 pop: (em 単位の translateX, scaleX)。
+/// The group's sideways pop: (translateX in em, scaleX).
 fn wobble(e: f64, secs: f64) -> (f32, f32) {
     if !(0.0..secs).contains(&e) {
         return (0.0, 1.0);
@@ -2568,7 +2568,7 @@ fn wobble(e: f64, secs: f64) -> (f32, f32) {
     }
 }
 
-/// この frame における word の bump: (em 単位の lift, scale)。
+/// A word's bump this frame: (lift in em, scale).
 fn word_bounce(e: f64, b: &WordBounce, secs: f32) -> (f32, f32) {
     if e < 0.0 {
         return (0.0, 1.0);
@@ -2577,35 +2577,35 @@ fn word_bounce(e: f64, b: &WordBounce, secs: f32) -> (f32, f32) {
     if p >= 1.0 {
         return (b.settle, 1.0);
     }
-    // 上がって戻る。spring は下がる途中で resting point を 1 回通過する。
+    // Up and back; a spring passes its resting point once on the way down.
     let shape = if b.spring { (p * std::f32::consts::PI * 1.5).sin() * (1.0 - p) * 1.4 } else { (p * std::f32::consts::PI).sin() };
     (b.settle * p + b.lift * shape, lerp(1.0, b.scale.max(0.1), shape.max(0.0)))
 }
 
-/// この frame 用に positioned された、word の 1 glyph。
+/// One glyph of a word, positioned for this frame.
 struct GlyphQuad {
     rect: Rect,
     uv: Rect,
-    /// letter-space gradient 用の letter index と count。
+    /// Letter index and count, for the letter-space gradient.
     letter: usize,
     letters: usize,
 }
 
-/// content coordinates における、この frame の word の glyphs (line transform の前):
-/// letter floats が適用され、次に group の wobble。font の size で 1 回 layout され、
-/// line とともに scaled される: 第 2 の size は、すべての glyph の第 2 の copy を
-/// 共有 font atlas に置くことになり、それは増える一方である。
+/// A word's glyphs this frame, in content coordinates (before the line transform):
+/// letter floats applied, then the group's wobble. Laid out once, at the font's size,
+/// and scaled with the line: a second size would put a second copy of every glyph in
+/// the shared font atlas, which only ever grows.
 fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Option<(f32, f32, f32)>, atlas: [usize; 2]) -> Vec<GlyphQuad> {
     let g = ctx.fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), w.font.clone(), Color32::WHITE));
     let n: usize = g.rows.iter().map(|r| r.row.glyphs.len()).sum();
-    // line の start から: それまでは、その letters はまだ resting scale になっていない。
+    // From the line's start: until then its letters aren't at their resting scale yet.
     let waves = if w.letters && lit.live && lit.exit.is_none() && lit.t >= lit.line_start { Some(letter_waves(n, w.dur.max(0.0), cfg.wave.secs as f64)) } else { None };
     let e = lit.t - w.start;
     let em = w.font.size;
-    // 歌われるまで低く resting し、次に glide up する。
+    // Resting low until sung, then gliding up.
     let rise_secs = cfg.rise_secs + w.dur.max(0.0) * cfg.rise_ratio;
     let rise = if (cfg.rise_px > 0.0 || cfg.rest_em != 0.0) && !w.line_synced { (cfg.rise_px + cfg.rest_em * em) * (1.0 - EASE.at((e.max(0.0) / rise_secs) as f32)) } else { 0.0 };
-    // 歌われるまで少し小さく resting する。
+    // Resting a little small until sung.
     let rest = if cfg.word_rest_scale < 1.0 && !w.line_synced { lerp(cfg.word_rest_scale, 1.0, EASE.at((e.max(0.0) / cfg.rise_secs) as f32)) } else { 1.0 };
     let bounce = cfg.bounce.filter(|_| lit.live && lit.exit.is_none() && !w.line_synced).map(|b| (word_bounce(e, &b, bounce_secs(&b, w)), b.side_em * ((e as f32 / bounce_secs(&b, w).max(0.01)).clamp(0.0, 1.0) * std::f32::consts::PI).sin()));
     let mut out = Vec::with_capacity(n);
@@ -2624,13 +2624,13 @@ fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Op
                 r = Rect::from_min_max(c + (r.min - c) * rest, c + (r.max - c) * rest);
             }
             if let Some((b, side)) = bounce {
-                // word はその centre を中心に、1 つとして動く。
+                // The word moves as one, about its centre.
                 let c = pos2(w.pos.x + w.w * 0.5, w.pos.y + w.h * 0.5);
                 r = Rect::from_min_max(c + (r.min - c) * b.1, c + (r.max - c) * b.1).translate(vec2(side * em, -b.0 * em));
             }
             if let Some(waves) = &waves {
                 let (lift, s) = letter_float(e, waves[idx], w.long, cfg);
-                // Letters は自身の centre を中心に scale する (`.blyrics--letter` box)。
+                // Letters scale about their own centre (`.blyrics--letter` box).
                 let c = pos2(w.pos.x + row.pos.x + gl.pos.x + gl.advance_width * 0.5, r.center().y);
                 r = Rect::from_min_max(c + (r.min - c) * s, c + (r.max - c) * s).translate(vec2(0.0, -lift * em));
             }
@@ -2648,8 +2648,8 @@ fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Op
     out
 }
 
-/// lit gradient に従う alpha で glyph quad を描画する: `a` の左で 1、`b` の右で 0
-/// (screen x)。その間は linear。そのため soft edge は正確で、決して box にならない。
+/// Draw a glyph quad, alpha following the lit gradient: 1 left of `a`, 0 right of `b`
+/// (screen x), linear between, so the soft edge is exact and never a box.
 fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(f32) -> f32, cuts: &[f32]) {
     let mut xs = vec![r.left()];
     xs.extend(cuts.iter().copied().filter(|&c| c > r.left() && c < r.right()));
@@ -2674,9 +2674,9 @@ fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(
     }
 }
 
-/// screen x における、1 glyph 上の lit gradient: (alpha function, cut points)。
-/// Letter mode は letter ごとの masks (index space) に従う。そうでなければ word box。
-/// `rtl`: word は右から左へ読むため、右から lit する。
+/// The lit gradient over one glyph, in screen x: (alpha function, cut points).
+/// Letter mode follows the per-letter masks (index space); otherwise the word box.
+/// `rtl`: the word reads right to left, so it's lit from the right.
 fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &WordLook, by_letter: bool, rtl: bool) -> (Box<dyn Fn(f32) -> f32>, Vec<f32>) {
     let (s, e) = (look.start, look.end);
     if rtl && !by_letter {
@@ -2687,10 +2687,10 @@ fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &Word
     }
     if by_letter {
         let n = letters.max(1) as f32;
-        // この glyph 全体の letter units: X = letter + (x - left) / width。
+        // In letter units across this glyph: X = letter + (x - left) / width.
         let (l, w) = (q.left(), q.width().max(1e-6));
         let i = letter as f32;
-        let x_at = |v: f32| l + (v * n - i) * w; // X/n == v となる場所
+        let x_at = |v: f32| l + (v * n - i) * w; // where X/n == v
         let (xs, xe) = (x_at(s), x_at(e) + 1.0);
         let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
         (Box::new(f), vec![xs, xe])
@@ -2723,7 +2723,7 @@ fn paint_words(
     let mut per_word = Vec::with_capacity(words.len());
     for w in words {
         let gr = &groups[w.group];
-        // Wobble: group はその最初の word の timing で pop する (transform-origin: centre)。
+        // Wobble: the group pops with its first word's timing (transform-origin: centre).
         let wob = if cfg.wobble && gr.wobbles && lit.live && lit.exit.is_none() {
             let first = &words[gr.first];
             let (tx, sx) = wobble(lit.t - first.start, cfg.wobble_secs);
@@ -2736,8 +2736,8 @@ fn paint_words(
         };
         let quads = word_glyphs(ctx, w, lit, cfg, wob, atlas);
         let dim_c = if w.bg { dim * cfg.bg_alpha } else { dim } * opacity;
-        // soft shadow: 2 つの淡い copies。そのため geometry は少し増えるだけである。
-        // まだ lit していない words に対して、lit したものに対してそれを off に保つ theme において。
+        // A soft shadow: two faint copies, so it's no more than a little extra geometry.
+        // On words not yet lit, in a theme that keeps it off lit ones.
         let shadowed = !cfg.shadow_unsung || lit.t < w.start || !lit.live;
         if let Some([down, a]) = cfg.word_shadow.filter(|_| shadowed) {
             let k = cfg.rem() / 10.0;
@@ -2752,11 +2752,11 @@ fn paint_words(
         }
         per_word.push((quads, wob));
     }
-    // dim run、次にその上の highlight run (`.blyrics-highlight-run`, z-index 1):
-    // 各 word の drop-shadow、次にその lit text。
+    // The dim run, then the highlight run over it (`.blyrics-highlight-run`, z-index 1):
+    // each word's drop-shadow, then its lit text.
     painter.add(Shape::mesh(base));
-    // compact pill では、歌われている row のみが light できる。その words は通常の sweep を
-    // 通して順に fill される。離れる row は cut せず fade out する。
+    // In the compact pill only the row being sung may light. Its words still fill in
+    // turn through the normal sweep; the row it leaves fades out instead of cutting.
     const ROW_FADE: f64 = 0.3;
     let active_row = if cfg.active_row && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep {
         words
@@ -2774,16 +2774,16 @@ fn paint_words(
         .filter(|start| start.is_finite());
     for (wi, (w, (quads, wob))) in words.iter().zip(per_word).enumerate() {
         let look = word_look(w, lit, cfg);
-        // pill の background vocals は、line の全期間、dim layer に留まる。
-        // sung rows のみに gating すると、それらの line が exit する間、短時間 lit したままになり、
-        // row が scroll up するとき flash として現れた。
+        // The pill's background vocals stay on the dim layer for the line's whole life.
+        // Gating only the sung rows left them briefly lit while their line exited, which
+        // showed up as a flash as the row scrolled up.
         let look = if cfg.active_row && w.bg {
             WordLook { opacity: 0.0, ..look }
         } else if cfg.active_row && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep && !w.line_synced {
             match active_row {
                 Some(row) if (w.pos.y - row).abs() <= 0.5 => look,
                 Some(row) if w.pos.y < row => {
-                    // 上の row は次の row の最初の word まで active だった: それを fade down する。
+                    // The row above was active until the next row's first word: fade it down.
                     let p = next_start.map_or(1.0, |start| ((lit.t - start) / ROW_FADE).clamp(0.0, 1.0)) as f32;
                     WordLook { opacity: look.opacity * (1.0 - p), ..look }
                 }
@@ -2808,14 +2808,14 @@ fn paint_words(
             let r = xf.rect(q.rect);
             let (alpha, cuts) = lit_gradient(&r, q.letter, q.letters, word_box, &look, w.letters, w.rtl);
             if let Some((width, stroke)) = cfg.stroke {
-                // text stroke: stroke の colour における lit glyph が自身の周りにある。
+                // A text stroke: the lit glyph in the stroke's colour around itself.
                 let c = theme::with_alpha(stroke, look.opacity * opacity);
                 for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
                     push_quad(&mut m, r.translate(d * width), q.uv, c, alpha.as_ref(), &cuts);
                 }
             }
             push_quad(&mut m, r, q.uv, color, alpha.as_ref(), &cuts);
-            // sweep の edge の背後にある coloured band。stop が次々に続く。
+            // A coloured band behind the sweep's edge, one stop after another.
             let stops = cfg.band.len();
             if stops > 0 && look.start < cfg.sweep_end.0 - 1e-3 && lit.exit.is_none() && !w.line_synced {
                 let step = cfg.band_width / stops as f32 * word_box.width();
@@ -2836,7 +2836,7 @@ fn paint_words(
                 word: word_box,
                 by_letter: w.letters,
                 rtl: w.rtl,
-                // steps で。そのため fading glow の image をその間に保持できる。
+                // In steps, so a fading glow's image can be kept between them.
                 radius: ((look.glow * xf.scale * 4.0).round() / 4.0).max(0.25),
                 pills: Vec::new(),
                 color: theme::with_alpha(lit.glow, look.glow_alpha * look.opacity * opacity),
@@ -2850,7 +2850,7 @@ fn paint_words(
     }
 }
 
-/// theme 独自 style の instrumental break: 3 つの dots が順に fill される、または ring が閉じる。
+/// An instrumental break in a theme's own style: three dots filling in turn, or a ring closing.
 #[allow(clippy::too_many_arguments)]
 fn paint_break(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, now: f64, st: LineState, dim: f32, content_w: f32) -> bool {
     let e = t - b.start;
@@ -2877,8 +2877,8 @@ fn paint_break(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, n
                 let s = egui::epaint::Shadow { offset: [0, 0], blur: (em * 0.8).min(255.0) as u8, spread: 0, color: theme::with_alpha(cfg.active, cfg.inst_glow * (dim + lit).min(1.0)) };
                 painter.add(s.as_shape(Rect::from_center_size(c, Vec2::splat(em * 0.5)), egui::CornerRadius::same((em * 0.25) as u8)));
             }
-            // transform を通した 1 つの layout 済み size: breathing size は新しい
-            // glyphs をすべての frame で font atlas へ追加し、egui がそれを空にしなければならなくなる。
+            // One laid-out size, through the transform: a breathing size would add new
+            // glyphs to the font atlas every frame until egui has to empty it.
             let color = theme::with_alpha(cfg.active, dim + (1.0 - dim) * lit);
             let g = painter.layout_no_wrap(crate::theme::icon::MUSIC.to_string(),crate::theme::icon_font(em * 0.8), color);
             let atlas = painter.ctx().fonts(|f| f.font_image_size());
@@ -2894,7 +2894,7 @@ fn paint_break(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, n
         Instrumental::Ring => {
             let c = xf.point(pos2(x0 + em * 0.4, cy));
             let radius = em * 0.36 * xf.scale;
-            // 角度における ring の edge: theme の ring は進むにつれて ripple する。
+            // The ring's edge at an angle: a theme's ring ripples as it goes.
             let wavy = |a: f32| radius * if cfg.ring_wave { 1.0 + 0.07 * (a * 8.0 + now as f32 * 3.0).sin() } else { 1.0 };
             if cfg.ring_wave {
                 let round: Vec<Pos2> = (0..=96).map(|i| {
@@ -2918,7 +2918,7 @@ fn paint_break(painter: &egui::Painter, cfg: &Cfg, b: &Block, xf: &Xf, t: f64, n
 
 // ------------------------------------------------------------------ glow
 
-/// この frame の glyphs が判明した後に 1 回 rasterize する、word の drop-shadow。
+/// A word's drop-shadow to rasterize once this frame's glyphs are known.
 pub struct GlowJob {
     key: (u64, usize, u32, u32),
     quads: Vec<(Rect, Rect, usize, usize, f32)>,
@@ -2926,33 +2926,33 @@ pub struct GlowJob {
     look: WordLook,
     by_letter: bool,
     rtl: bool,
-    /// points 単位の blur radius (CSS: 標準偏差 = radius / 2)。
+    /// Blur radius in points (CSS: std deviation = radius / 2).
     radius: f32,
-    /// text の下の romanization pills (box, corner radius): `rgba(255,255,255,.05)`、
-    /// 1px の `rgba(255,255,255,.1)` border を伴う。
+    /// Romanization pills under the text (box, corner radius): `rgba(255,255,255,.05)` with
+    /// a 1px `rgba(255,255,255,.1)` border.
     pills: Vec<(Rect, f32)>,
     color: Color32,
-    /// paint list 内の placeholder。word の lit text の下。
+    /// Placeholder in the paint list, under the word's lit text.
     layer: ShapeIdx,
 }
 
-/// 64 px steps で size された GL texture。収まる新しい image はその場で書き込まれ
-/// (`glTexSubImage2D`)、新しい texture または新しい size は driver に allocate させ、144
-/// frames per second ではそれらの allocations が 100 MB を超えて保持された (すべての line の blur step ごとの
-/// 新しい texture がその大部分だった)。
+/// A GL texture sized in 64 px steps. A new image that fits is written into it in place
+/// (`glTexSubImage2D`); a new texture or a new size makes the driver allocate, and at 144
+/// frames a second it kept over 100 MB of those allocations (a new texture per blur step of
+/// every line was the bulk of it).
 struct Slot {
     tex: TextureHandle,
     size: [usize; 2],
-    /// current image が cover する部分。
+    /// The part the current image covers.
     used: [usize; 2],
-    /// current image について: 変わらないもの (動かなくなった glow) は再送されない。
+    /// Of the current image: an unchanged one (a glow that has stopped moving) isn't sent again.
     hash: u64,
-    /// word の glow が何から描画されたか (`glow_source`): 同じものは再描画されない。
+    /// What a word's glow was drawn from (`glow_source`): the same again isn't drawn again.
     source: u64,
 }
 
 const SLOT_STEP: usize = 64;
-/// 次の glow または line が書き込むために保持される unused slots。
+/// Unused slots kept for the next glow or line to write into.
 const SPARE_SLOTS: usize = 8;
 
 impl Slot {
@@ -2961,12 +2961,12 @@ impl Slot {
     }
 }
 
-/// 1/4 px 単位の blurred line の radius と、1/1000 単位の scale。
+/// A blurred line's radius in 1/4 px and scale in 1/1000.
 type LineStep = (i32, i32);
 
-/// blurred line の image が何のために保持されるか。その scale は blur が示せる範囲でのみ重要である:
-/// soft glow は 5% ごと、slight blur は 1% ごとに再描画されるため、line が
-/// 新しい size へ easing する間、その途中のすべての frame で新たに blur されることはない。
+/// What a blurred line's image is kept for. Its scale only matters as far as the blur can
+/// show it: a soft glow is drawn again for each 5% and a slight blur for each 1%, so a line
+/// easing to its new size isn't blurred afresh on every frame on the way.
 fn line_step(radius: f32, scale: f32) -> LineStep {
     let per = if radius >= 8.0 { 20.0 } else if radius >= 1.0 { 100.0 } else { 1000.0 };
     ((radius * 4.0) as i32, ((scale * per).round() / per * 1000.0).round() as i32)
@@ -2974,17 +2974,17 @@ fn line_step(radius: f32, scale: f32) -> LineStep {
 
 #[derive(Default)]
 struct Glow {
-    /// font atlas の copy。必要な glyphs がまだ含まれていないときに refresh される。
+    /// A copy of the font atlas, refreshed when glyphs we need aren't in it yet.
     atlas: Option<Arc<Coverage>>,
     textures: HashMap<(u64, usize, u32, u32), (Slot, f64)>,
-    /// line ごとに: その blurred image、それが描画された radius (1/4 px 単位) と scale (1/1000 単位)、
-    /// 描画先。
+    /// Per line: its blurred image, the radius (in 1/4 px) and scale (in 1/1000) it was
+    /// drawn at, where it goes.
     lines: HashMap<(u64, usize), (Slot, LineStep, Rect, f64)>,
     spare: Vec<Slot>,
     scratch: Vec<f32>,
     note: Option<(usize, Arc<Vec<f32>>)>,
     note_tex: Option<(usize, TextureHandle)>,
-    /// note の fill と glow textures が示すもの: steps における size、progress と wave。
+    /// What the note's fill and glow textures show: size, progress and wave, in steps.
     note_fill: Option<(usize, u32, u32)>,
 }
 
@@ -2995,14 +2995,14 @@ impl Glow {
             Some(a) => a.size != size || need.iter().any(|uv| glyph_blank(a, *uv)),
         };
         if stale {
-            // coverage (alpha) のみが保持される: egui が渡す RGBA image の 4 分の 1。
+            // Only the coverage (alpha) is kept: a quarter of the RGBA image egui hands out.
             let img = ctx.fonts(|f| f.image());
             self.atlas = Some(Arc::new(Coverage { size: img.size, alpha: img.pixels.iter().map(|p| p.a()).collect() }));
         }
         self.atlas.clone().unwrap()
     }
 
-    /// `img` を texture に入れる: 収まれば `old`、そうでなければ収まる spare、そうでなければ新しいもの。
+    /// Puts `img` in a texture: `old` if it fits, else a spare one that does, else a new one.
     fn upload(&mut self, ctx: &egui::Context, old: Option<Slot>, img: ColorImage, name: &str) -> Slot {
         let used = img.size;
         let image_hash = hash((used, &img.pixels));
@@ -3012,9 +3012,9 @@ impl Glow {
         {
             return old.unwrap();
         }
-        // image に transparent な column と row を加えたもの。そのため、その edge での filtering は
-        // 独自の texture 上にあった場合と同じものを読む。それより前にあった、より大きな image がそれらを超えて残したものは
-        // 決して sample されない。
+        // The image plus a transparent column and row, so filtering at its edge reads what it
+        // did on a texture of its own; whatever an earlier, bigger image left past them is
+        // never sampled.
         let (w, h) = (used[0] + 1, used[1] + 1);
         let bucket = [w.next_multiple_of(SLOT_STEP), h.next_multiple_of(SLOT_STEP)];
         let fits = |s: &Slot| s.size[0] >= w && s.size[1] >= h && s.size[0] * s.size[1] <= 2 * bucket[0] * bucket[1];
@@ -3028,7 +3028,7 @@ impl Glow {
         };
         let slot = slot.or_else(|| self.spare.iter().position(fits).map(|k| self.spare.swap_remove(k)));
         let size = slot.as_ref().map_or(bucket, |s| s.size);
-        // 新しい texture は full size を得る。古いものは描画される部分のみ。
+        // A new texture gets its full size; an old one only the part being drawn.
         let (pw, ph) = if slot.is_some() { (w, h) } else { (size[0], size[1]) };
         let mut pixels = vec![Color32::TRANSPARENT; pw * ph];
         for (y, row) in img.pixels.chunks_exact(used[0]).enumerate() {
@@ -3062,7 +3062,7 @@ impl Glow {
                 let bounds = j.quads.iter().fold(Rect::NOTHING, |a, q| a.union(q.0));
                 let source = glow_source(&j, bounds, ppp);
                 let (slot, rect) = match self.textures.remove(&j.key) {
-                    // 同じ picture。word がどこへ移動しても。
+                    // The same picture, wherever the word has moved to.
                     Some((s, _)) if s.source == source => {
                         let pad = ((j.radius * 0.5 * ppp).max(0.3) * 3.0).ceil() + 2.0;
                         let rect = Rect::from_min_size(bounds.min - Vec2::splat(pad / ppp), vec2(s.used[0] as f32, s.used[1] as f32) / ppp);
@@ -3094,7 +3094,7 @@ impl Glow {
         }
     }
 
-    /// `key` 用に `blurred_line` が作った image。それがまだこの radius と scale にある場合。
+    /// The image `blurred_line` made for `key`, if it's still at this radius and scale.
     fn cached_line(&mut self, ctx: &egui::Context, key: (u64, usize), radius: f32, scale: f32) -> Option<(TextureId, Rect, Rect)> {
         let (s, r, rect, used) = self.lines.get_mut(&key)?;
         if *r != line_step(radius, scale) {
@@ -3104,9 +3104,9 @@ impl Glow {
         Some((s.tex.id(), *rect, s.uv()))
     }
 
-    /// blur された line 全体 (`filter: blur()`): その words (各々独自の alpha を持つ)、その text
-    /// decorations と pills。content coordinates で、line の `scale` で rendered されるため
-    /// image は screen 上で resample されない。最新の radius と scale で line ごとに cached される。
+    /// A whole line blurred (`filter: blur()`): its words, each at its own alpha, its text
+    /// decorations and pills, in content coordinates, rendered at the line's `scale` so the
+    /// image isn't resampled on screen. Cached per line at its latest radius and scale.
     #[allow(clippy::too_many_arguments)]
     fn blurred_line(
         &mut self,
@@ -3170,7 +3170,7 @@ impl Glow {
             look: WordLook { opacity: 1.0, start: 2.0, end: 3.0, glow: 0.0, glow_alpha: 0.0 },
             by_letter: false,
             rtl: false,
-            // CSS `blur(r)` は σ = r の Gaussian である。
+            // CSS `blur(r)` is a Gaussian with σ = r.
             radius: radius * 2.0,
             pills: pills.to_vec(),
             color: Color32::WHITE,
@@ -3185,8 +3185,8 @@ impl Glow {
     }
 }
 
-/// active line の背後の diffuse light: line の start に向けて最も明るい ellipse で、
-/// `r` の edges の前に fade out する。
+/// The diffuse light behind the active line: an ellipse brightest towards the line's start,
+/// fading out before the edges of `r`.
 fn aura_mesh(r: Rect, color: Color32) -> egui::Mesh {
     const STEPS: usize = 48;
     const RINGS: [(f32, f32); 5] = [(0.0, 1.0), (0.32, 0.57), (0.59, 0.27), (0.76, 0.1), (1.0, 0.0)];
@@ -3210,8 +3210,8 @@ fn aura_mesh(r: Rect, color: Color32) -> egui::Mesh {
     m
 }
 
-/// glyph の texels が、こちらの atlas copy ですべて empty かどうか (それ以降に追加された)。
-/// font atlas の coverage。texel あたり 1 byte。
+/// Whether a glyph's texels are all empty in our atlas copy (it was added since).
+/// The font atlas's coverage, one byte per texel.
 struct Coverage {
     size: [usize; 2],
     alpha: Vec<u8>,
@@ -3233,9 +3233,9 @@ fn glyph_blank(a: &Coverage, uv: Rect) -> bool {
     true
 }
 
-/// blur された lit glyph pixels (coverage × gradient): CSS `drop-shadow(0 0 r color)`
-/// は element の alpha の σ = r / 2 の Gaussian で、その下に描画される。`ppp`: bitmap
-/// pixels。quads の coordinates の unit あたり。
+/// The lit glyph pixels (coverage × gradient) blurred: CSS `drop-shadow(0 0 r color)`
+/// is a Gaussian with σ = r / 2 of the element's alpha, drawn under it. `ppp`: bitmap
+/// pixels per unit of the quads' coordinates.
 fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32>) -> Option<(ColorImage, Rect)> {
     let sigma = (j.radius * 0.5 * ppp).max(0.3);
     let pad = (sigma * 3.0).ceil() + 2.0;
@@ -3264,15 +3264,15 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
         if tw <= 0 || th <= 0 {
             continue;
         }
-        // bitmap pixels における destination box (glyphs は line により少し scaled される場合がある)。
+        // Destination box in bitmap pixels (glyphs may be scaled a little by the line).
         let dx0 = (r.left() - origin.x) * ppp;
         let dy0 = (r.top() - origin.y) * ppp;
         let dw = r.width() * ppp;
         let dh = r.height() * ppp;
         let (ix0, iy0) = (dx0.floor().max(0.0) as usize, dy0.floor().max(0.0) as usize);
         let (ix1, iy1) = (((dx0 + dw).ceil() as usize).min(w), ((dy0 + dh).ceil() as usize).min(h));
-        // Bilinear で、glyph 自身の texels の外側には何もない: atlas と異なる scale では、
-        // nearest-texel picks は rows を drop または double し、edges は jagged になる。
+        // Bilinear, with nothing outside the glyph's own texels: at another scale than the
+        // atlas's, nearest-texel picks drop or double rows and the edges go jagged.
         let texel = |x: isize, y: isize| -> f32 {
             if x < 0 || y < 0 || x >= tw || y >= th {
                 return 0.0;
@@ -3310,8 +3310,8 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
     Some((img, Rect::from_min_size(origin, vec2(w as f32, h as f32) / ppp)))
 }
 
-/// word の glow image が依存するもの。blur を通して見えないほど小さい steps で: その
-/// word 内の glyphs の places、gradient と radius。word がどこにあるかではない。
+/// What a word's glow image depends on, in steps too small to see through the blur: its
+/// glyphs' places within the word, the gradient and the radius. Not where the word is.
 fn glow_source(j: &GlowJob, bounds: Rect, ppp: f32) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -3319,7 +3319,7 @@ fn glow_source(j: &GlowJob, bounds: Rect, ppp: f32) -> u64 {
     for r in j.quads.iter().map(|q| q.0).chain(std::iter::once(j.word)) {
         [step(r.left() - bounds.left()), step(r.top() - bounds.top()), step(r.right() - bounds.left()), step(r.bottom() - bounds.top())].hash(&mut h);
     }
-    // glyphs も同様: 別の weight が同じ boxes を設定できる。
+    // The glyphs too: another weight can set the same boxes.
     for q in &j.quads {
         [q.1.min.x, q.1.min.y, q.1.max.x, q.1.max.y].map(f32::to_bits).hash(&mut h);
     }
@@ -3328,9 +3328,9 @@ fn glow_source(j: &GlowJob, bounds: Rect, ppp: f32) -> u64 {
     h.finish().max(1)
 }
 
-/// Gaussian blur: 小さい σ では true kernel (Skia の cut-off は 2)、そうでなければ axis ごとに 3 回の box passes
-/// (browsers が大きな blurs に使うもの)。σ が 1 未満の boxes は 1 つの
-/// 3-tap box になり、soft ではなく blocky に見える。
+/// Gaussian blur: a true kernel for small σ (Skia's cut-off is 2), else three box passes
+/// per axis (what browsers use for large blurs). Boxes for a σ under 1 come out as one
+/// 3-tap box, which looks blocky instead of soft.
 fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
     if sigma < 2.0 {
         let r = (sigma * 3.0).ceil() as usize;
@@ -3342,7 +3342,7 @@ fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
         convolve(&tmp, buf, w, h, &k, false);
         return;
     }
-    // n = 3 の box sizes (W3C filter effects / "boxes for gauss")。
+    // Box sizes for n = 3 (W3C filter effects / "boxes for gauss").
     let n = 3.0f32;
     let ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
     let mut wl = ideal.floor() as i32;
@@ -3364,7 +3364,7 @@ fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
     }
 }
 
-/// separable kernel の 1 axis (奇数 length、centred)。edges を超えると zero。
+/// One axis of a separable kernel (odd length, centred), zero past the edges.
 fn convolve(src: &[f32], dst: &mut [f32], w: usize, h: usize, k: &[f32], horizontal: bool) {
     let r = (k.len() / 2) as isize;
     let (n, lines) = if horizontal { (w, h) } else { (h, w) };
@@ -3383,8 +3383,8 @@ fn convolve(src: &[f32], dst: &mut [f32], w: usize, h: usize, k: &[f32], horizon
     }
 }
 
-/// alpha bitmap への romanization pill。egui の rect のように anti-aliased: 5% fill と
-/// その内側の 1-point 10% border (`min`/`size`/`radius` は bitmap pixels)。
+/// A romanization pill into an alpha bitmap, anti-aliased like egui's rect: the 5% fill
+/// with its 1-point 10% border inside (`min`/`size`/`radius` in bitmap pixels).
 fn paint_pill(buf: &mut [f32], w: usize, h: usize, min: Vec2, size: Vec2, radius: f32, ppp: f32) {
     let radius = radius.min(size.x * 0.5).min(size.y * 0.5);
     let half = size * 0.5;
@@ -3394,7 +3394,7 @@ fn paint_pill(buf: &mut [f32], w: usize, h: usize, min: Vec2, size: Vec2, radius
     let over = |d: &mut f32, a: f32| *d = (*d + a - *d * a).min(1.0);
     for y in y0..y1 {
         for x in x0..x1 {
-            // rounded box への signed distance。内側では negative。
+            // Signed distance to the rounded box, negative inside.
             let p = vec2(x as f32 + 0.5, y as f32 + 0.5) - centre;
             let q = vec2(p.x.abs(), p.y.abs()) - half + Vec2::splat(radius);
             let d = vec2(q.x.max(0.0), q.y.max(0.0)).length() + q.x.max(q.y).min(0.0) - radius;
@@ -3430,13 +3430,13 @@ fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizont
 
 // ------------------------------------------------------------------ instrumental
 
-/// polygon としての music note (Material Symbols `music_note`、24-unit viewBox)。
+/// The music note (Material Symbols `music_note`, 24-unit viewBox) as a polygon.
 fn note_polygon() -> &'static [Pos2] {
     static NOTE: std::sync::OnceLock<Vec<Pos2>> = std::sync::OnceLock::new();
     NOTE.get_or_init(|| svg_path("M10 21q-1.65 0-2.825-1.175T6 17t1.175-2.825T10 13q.575 0 1.063.138t.937.412V4q0-.425.288-.712T13 3h4q.425 0 .713.288T18 4v2q0 .425-.288.713T17 7h-3v10q0 1.65-1.175 2.825T10 21"))
 }
 
-/// polyline への minimal な SVG path reader (M L H V Q T Z、absolute と relative)。
+/// A minimal SVG path reader (M L H V Q T Z, absolute and relative) into a polyline.
 fn svg_path(d: &str) -> Vec<Pos2> {
     let mut toks: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -3450,7 +3450,7 @@ fn svg_path(d: &str) -> Vec<Pos2> {
             flush(&mut cur, &mut toks);
             toks.push(c.to_string());
         } else if (c == '-' && !cur.is_empty() && !cur.ends_with('e')) || (c == '.' && cur.contains('.')) {
-            // 符号、または 2 つ目の decimal point は、次の number を開始する。
+            // A sign, or a second decimal point, starts the next number.
             flush(&mut cur, &mut toks);
             cur.push(c);
         } else if c == ' ' || c == ',' {
@@ -3547,14 +3547,14 @@ fn point_in_polygon(poly: &[Pos2], p: Pos2) -> bool {
     inside
 }
 
-/// viewBox x における wave の top edge。2 つの paths の間で morphing し (`m`: 0 high, 1 low)、
-/// `flatten` によりその base (y = 4) に向けて flattened される。
+/// The wave's top edge at viewBox x, morphing between the two paths (`m`: 0 high, 1 low)
+/// and flattened toward its base (y = 4) by `flatten`.
 fn wave_y(x: f32, m: f32, flatten: f32) -> f32 {
-    // `M -4 3 Q 1 2 5 3 Q 10 4 14 3 Q 18 2 22 3 Q 26 4 30 3`。low path は
-    // y = 3 を中心に control points を mirror する。対応する command lists は point ごとに interpolate する。
+    // `M -4 3 Q 1 2 5 3 Q 10 4 14 3 Q 18 2 22 3 Q 26 4 30 3`; the low path mirrors the
+    // control points around y = 3. Matching command lists interpolate point by point.
     let segs: [(f32, f32, f32, f32); 4] = [(-4.0, 1.0, 5.0, 2.0), (5.0, 10.0, 14.0, 4.0), (14.0, 18.0, 22.0, 2.0), (22.0, 26.0, 30.0, 4.0)];
     let (a, c, b, high) = *segs.iter().find(|s| x <= s.2).unwrap_or(&segs[3]);
-    // x(t) = (1-t)^2 a + 2(1-t)t c + t^2 b; [0, 1] で t を解く。
+    // x(t) = (1-t)^2 a + 2(1-t)t c + t^2 b; solve for t in [0, 1].
     let qa = a - 2.0 * c + b;
     let qb = 2.0 * (c - a);
     let qc = a - x;
@@ -3578,7 +3578,7 @@ fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Cont
     if cfg.instrumental != Instrumental::Note {
         return paint_break(painter, cfg, b, xf, t, now, st, dim, content_w);
     }
-    // icon: 高さ 1 em、幅 4/3 em、edge に向けて 1/3 em 引かれる。viewBox 24 はその中央にある。
+    // The icon: one em tall, 4/3 em wide, pulled 1/3 em toward the edge; viewBox 24 centred in it.
     let box_x = match b.align {
         Align::Left => -em / 3.0,
         Align::Right => content_w - em,
@@ -3591,15 +3591,15 @@ fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Cont
     let to_screen = |p: Pos2| xf.point(vb_origin + p.to_vec2() * unit);
     let e = t - b.start;
     let d = b.dur.max(0.001);
-    // Fill opacity: start から 150 ms かけて in、line の後 0.5 s かけて out。
+    // Fill opacity: in over 150 ms from the start, out over 0.5 s after the line.
     let mut fill_a = if st.selected && e >= 0.0 { EASE.at((e / 0.15) as f32) } else { 0.0 };
     if let Some(x) = st.exit {
         fill_a = 1.0 - EASE.at(((now - x) / FADE_OUT) as f32);
     }
-    // pixel の fraction の steps で: その間、下の textures は保持される。
+    // In steps of a fraction of a pixel: between them the textures below are kept.
     let p = ((e / d).clamp(0.0, 1.0) as f32 * 128.0).round() / 128.0;
-    // Clip: 24-unit box の translateY(78%) -> translateY(-4%)、linear。wave は
-    // flatten し (scaleY 1.2 -> 0, ease-in)、1.25 s ごとに high <-> low を morph する。
+    // Clip: translateY(78%) -> translateY(-4%) of the 24-unit box, linear; the wave
+    // flattens (scaleY 1.2 -> 0, ease-in) and morphs high <-> low every 1.25 s.
     let travel = lerp(0.78, -0.04, p) * 24.0;
     let flatten = lerp(1.2, 0.0, EASE_IN.at(p));
     let phase = ((e.max(0.0) % 1.25) / 1.25) as f32;
@@ -3610,7 +3610,7 @@ fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Cont
     let note_tex = glow.note_texture(ctx, sz);
     painter.image(note_tex, rect, full, theme::with_alpha(Color32::WHITE, dim));
     if fill_a > 0.0 {
-        // `feGaussianBlur stdDeviation=5` (viewBox units)。fill の下で 0.6。
+        // `feGaussianBlur stdDeviation=5` (viewBox units) at 0.6 under the fill.
         let sigma = 5.0 * sz as f32 / 24.0;
         let pad = (sigma * 3.0).ceil() as usize;
         let gpad = pad as f32 / sz as f32 * 24.0;
@@ -3628,7 +3628,7 @@ fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Cont
                             continue;
                         }
                         let q = pos2((x as f32 + 0.5) / sz as f32 * 24.0, (y as f32 + 0.5) / sz as f32 * 24.0);
-                        // clip は wave shape とその下の rect (y >= 3.9) を下へ移動したもの。
+                        // The clip is the wave shape plus the rect under it (y >= 3.9), moved down.
                         if q.y >= wave_y(q.x, m, flatten).min(3.9) + travel {
                             fill[y * sz + x] = v;
                         }
@@ -3669,7 +3669,7 @@ fn mask_image(v: &[f32], w: usize, a: f32) -> ColorImage {
 }
 
 impl Glow {
-    /// `sz` pixels square における note の coverage (2x2 supersampled)、cached。
+    /// The note's coverage at `sz` pixels square (2x2 supersampled), cached.
     fn note_mask(&mut self, sz: usize) -> Arc<Vec<f32>> {
         if let Some((s, m)) = &self.note
             && *s == sz
@@ -3708,7 +3708,7 @@ impl Glow {
         id
     }
 
-    /// 最後に描画された note の glow と fill。それが `key` が求めるものである場合。
+    /// The note's glow and fill as last drawn, if that's what `key` asks for.
     fn note_images(&mut self, ctx: &egui::Context, key: (usize, u32, u32)) -> Option<((TextureId, Rect), (TextureId, Rect))> {
         if self.note_fill != Some(key) {
             return None;
@@ -3723,7 +3723,7 @@ impl Glow {
         Some((kept(1)?, kept(2)?))
     }
 
-    /// この frame の instrumental note の fill または glow と、それが cover する texture の部分。
+    /// The instrumental note's fill or glow this frame, and the part of the texture it covers.
     fn set_tex(&mut self, ctx: &egui::Context, slot: u32, img: ColorImage) -> (TextureId, Rect) {
         let key = (u64::MAX, usize::MAX, slot, 0);
         let now = ctx.input(|i| i.time);
@@ -3735,7 +3735,7 @@ impl Glow {
     }
 }
 
-/// Dev hook: YTM_LYR_OFF=glow,blur,view はそれらの parts を除外する (memory breakdowns)。
+/// Dev hook: YTM_LYR_OFF=glow,blur,view leaves those parts out (memory breakdowns).
 pub fn dev_off(what: &str) -> bool {
     static OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     OFF.get_or_init(|| std::env::var("YTM_LYR_OFF").unwrap_or_default()).split(',').any(|x| x == what)
@@ -3753,26 +3753,26 @@ mod tests {
         let a = g.upload(&ctx, None, img(100, 40), "t");
         assert_eq!(a.size, [128, 64]);
         let id = a.tex.id();
-        // より小さく、slot 内で少し大きく: 同じ texture を部分的に描画する。
+        // Smaller, and a little bigger within the slot: the same texture, drawn in part.
         let b = g.upload(&ctx, Some(a), img(60, 30), "t");
         assert_eq!((b.tex.id(), b.used), (id, [60, 30]));
         assert_eq!(b.uv().max, pos2(60.0 / 128.0, 30.0 / 64.0));
         let c = g.upload(&ctx, Some(b), img(120, 60), "t");
         assert_eq!(c.tex.id(), id);
-        // Outgrown: 新しい texture。古いものは、収まる次の image のために保持される。
+        // Outgrown: a new texture; the old one is kept for the next image that fits it.
         let d = g.upload(&ctx, Some(c), img(300, 40), "t");
         assert_ne!(d.tex.id(), id);
         assert_eq!(g.spare.len(), 1);
         let e = g.upload(&ctx, None, img(90, 50), "t");
         assert_eq!(e.tex.id(), id);
-        // 小さい image に対して大きすぎる: 再利用されない。
+        // Far too big for a small image: not reused.
         let f = g.upload(&ctx, Some(d), img(10, 10), "t");
         assert_eq!(f.size, [64, 64]);
     }
 
     #[test]
     fn bezier_matches_css_ease() {
-        // CSS `ease` (cubic-bezier(0.25, 0.1, 0.25, 1)) の reference values。
+        // Reference values of CSS `ease` (cubic-bezier(0.25, 0.1, 0.25, 1)).
         assert!((EASE.at(0.5) - 0.8024).abs() < 0.002);
         assert!((EASE.at(0.25) - 0.4094).abs() < 0.002);
         assert!((EASE_IN.at(0.5) - 0.3153).abs() < 0.002);
@@ -3797,22 +3797,22 @@ mod tests {
         let font = FontId::proportional(20.0);
         let line = |text: &str| line_synced_parts(&Line { start: 0, dur: 1000, text: text.into(), ..Default::default() }).iter().flat_map(split_part).collect::<Vec<_>>();
         let x = |f: &Flow, word: &str| f.words.iter().find(|w| w.text == word).unwrap().pos.x;
-        // Hebrew は右から読む。その内側の English はその順序を保つ。
+        // Hebrew reads from the right; the English inside it keeps its order.
         let f = flow(&mut fv, line("שלום עולם hello world"), &font, 1000.0, 27.0, Align::Right, true, 0.0, 0.0);
         assert!(x(&f, "שלום") > x(&f, "עולם"));
         assert!(x(&f, "עולם") > x(&f, "world"));
         assert!(x(&f, "world") > x(&f, "hello"));
-        // Hebrew phrase を含む English line: phrase のみが反転する。
+        // An English line with a Hebrew phrase: only the phrase turns around.
         let f = flow(&mut fv, line("my song שלום עולם remix"), &font, 1000.0, 27.0, Align::Left, false, 0.0, 0.0);
         assert!(x(&f, "song") < x(&f, "עולם") && x(&f, "עולם") < x(&f, "שלום") && x(&f, "שלום") < x(&f, "remix"));
-        // 長い line は edge を超えるのではなく wrap する。
+        // A long line wraps instead of running past the edge.
         let f = flow(&mut fv, line(&"word ".repeat(40)), &font, 300.0, 27.0, Align::Left, false, 0.0, 0.0);
         assert!(f.height > 27.0 && f.words.iter().all(|w| w.pos.x + w.w <= 300.0 + 0.5));
     }
 
-    /// 2 words の RTL phrase の各 word が landing する場所。以前と現在の layout で、
-    /// app の fonts を使用: 最初の word は右に属する (古い layout は左に置いた)。
-    /// Hebrew と Arabic 用に app が fallback する system fonts が必要。
+    /// Where each word of a two-word RTL phrase lands, laid out as before and as now, with
+    /// the app's fonts: the first word belongs on the right (the old layout put it left).
+    /// Needs the system fonts the app falls back to for Hebrew and Arabic.
     /// `cargo test --release -- --ignored rtl_word_positions --nocapture`
     #[test]
     #[ignore]
@@ -3831,8 +3831,8 @@ mod tests {
         }
     }
 
-    /// Paused では、view は settle し、その後 frames を求めない。他のものがそれを起こす frames の間の
-    /// gaps がどれだけ長くても。
+    /// Paused, the view settles and then asks for no frames, however long the gaps
+    /// between the frames something else wakes it for.
     #[test]
     fn paused_lyrics_stop_asking_for_frames() {
         let ctx = shot_ctx();
@@ -3841,7 +3841,7 @@ mod tests {
         let lyrics = Lyrics { lines, sync: Sync::Word, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
         let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
         let mut view = View::default();
-        // (frame time, song time, playing) → すぐに別の frame を求めたかどうか。
+        // (frame time, song time, playing) → whether it asked for another frame soon.
         let mut frame = |now: f64, t: f64, playing: bool| {
             let input = egui::RawInput { time: Some(now), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
             let mut animating = false;
@@ -3854,7 +3854,7 @@ mod tests {
             let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
             animating || delay < std::time::Duration::from_millis(500)
         };
-        // word の middle まで playing し、そこで paused。
+        // Playing into the middle of a word, then paused there.
         let (mut now, t) = (100.0, 5.45);
         for k in 0..90 {
             frame(now, 4.0 + k as f64 / 60.0, true);
@@ -3866,15 +3866,15 @@ mod tests {
             now += 1.0 / 60.0;
         }
         assert!(!busy, "still asking for frames 4 s after pausing");
-        // 時々起こされる (別の場所の timer、pointer): そのたびに、animate するものはない。
+        // Woken now and then (a timer elsewhere, the pointer): each time, nothing to animate.
         for gap in [0.7, 2.0, 2.0, 5.0, 0.3, 2.0] {
             now += gap;
             assert!(!frame(now, t, false), "a frame {gap} s after the last one started animating again");
         }
     }
 
-    /// touch screen 上の指は lyrics を scroll し、flick は coast し続ける。一方、line 上の tap は
-    /// 依然としてそこへ jump する。
+    /// A finger on a touch screen scrolls the lyrics and a flick coasts on, while a tap on
+    /// a line still jumps to it.
     #[test]
     fn a_finger_scrolls_the_lyrics_and_a_tap_still_seeks() {
         use egui::{Event, Modifiers, PointerButton, TouchDeviceId, TouchId, TouchPhase};
@@ -3886,7 +3886,7 @@ mod tests {
         let mut now = 100.0;
         let touch = |phase, pos| Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos, force: None };
         let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        // 1 frame。start で paused。seek 先を返す。
+        // One frame, paused at the start; returns where it'd seek.
         let mut frame = |view: &mut View, events: Vec<Event>| {
             let input = egui::RawInput { time: Some(now), predicted_dt: 1.0 / 60.0, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() };
             now += 1.0 / 60.0;
@@ -3899,11 +3899,11 @@ mod tests {
             out.textures_delta.clear();
             seek
         };
-        // 最初に touch し、touch screen があることを認識させる。
+        // A touch first, so it knows there's a touch screen.
         frame(&mut view, vec![touch(TouchPhase::Start, pos2(700.0, 550.0)), touch(TouchPhase::End, pos2(700.0, 550.0))]);
         frame(&mut view, vec![]);
         let top = view.scroll_top;
-        // 200 points 上へ、素早く、離す。
+        // Up 200 points, quickly, and let go.
         let mut at = pos2(300.0, 400.0);
         frame(&mut view, vec![touch(TouchPhase::Start, at), Event::PointerMoved(at), press(at, true)]);
         for _ in 0..10 {
@@ -3922,14 +3922,14 @@ mod tests {
             frame(&mut view, vec![]);
         }
         assert_eq!(view.coast, 0.0, "still coasting");
-        // screen 上の line への tap はそこへ jump する。
+        // A tap on a line on screen jumps there.
         let tap = pos2(100.0, 250.0);
         frame(&mut view, vec![touch(TouchPhase::Start, tap), Event::PointerMoved(tap), press(tap, true)]);
         let seek = frame(&mut view, vec![press(tap, false), touch(TouchPhase::End, tap)]);
         assert!(seek.is_some(), "a tap didn't seek");
     }
 
-    /// 下の pictures 用の、headless egui における app の fonts。
+    /// The app's fonts in a headless egui, for the pictures below.
     fn shot_ctx() -> egui::Context {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx, "Inter", &[]);
@@ -3939,7 +3939,7 @@ mod tests {
         ctx
     }
 
-    /// galley の glyphs を font atlas から `img` へ描画する。`clip` (y) の間のみ。
+    /// Draw a galley's glyphs from the font atlas into `img`, only between `clip` (y).
     fn blit(img: &mut image::RgbaImage, atlas: &ColorImage, at: Pos2, g: &Galley, rgb: [u8; 3], clip: (f32, f32)) {
         let (w, h) = (img.width() as i64, img.height() as i64);
         for row in &g.rows {
@@ -3966,8 +3966,8 @@ mod tests {
         }
     }
 
-    /// fallback list にその script 用の font がない PC: system の fallback が 1 つ見つける。
-    /// Devanagari font が installed されている必要がある。
+    /// A PC whose fallback list has no font for the script: the system's fallback finds one.
+    /// Needs a Devanagari font installed.
     /// `cargo test -- --ignored system_fonts_cover_scripts_the_list_lacks --nocapture`
     #[test]
     #[ignore]
@@ -3985,7 +3985,7 @@ mod tests {
         println!("laid out {} wide", g.size().x);
     }
 
-    /// bundled lyric fonts と weights の各々における Devanagari lyric。lines が layout される形で。
+    /// A Devanagari lyric in each bundled lyric font and weight, as the lines are laid out.
     /// `YTM_SHOT=<file.png> cargo test --release -- --ignored devanagari_png --nocapture`
     #[test]
     #[ignore]
@@ -4013,9 +4013,9 @@ mod tests {
         img.save(std::env::var("YTM_SHOT").unwrap_or_else(|_| "devanagari.png".into())).unwrap();
     }
 
-    /// view より背の高い lyric line の before/after picture。その 6th row が
-    /// 歌われている間: 古い view は line の top に留まった。新しいものはそれに合わせて page down する。
-    /// view positions は scroll code のもの (line の top、次に paging rule)。
+    /// Before/after picture of a lyric line taller than the view, while its 6th row is
+    /// sung: the old view stayed at the line's top; the new one pages down with it. The
+    /// view positions are the scroll code's (the line's top, then the paging rule).
     /// `YTM_SHOT=<file.png> cargo test --release -- --ignored paging_before_after_png`
     #[test]
     #[ignore]
@@ -4037,7 +4037,7 @@ mod tests {
         let atlas = ctx.fonts(|f| f.image());
         let sung_row = 5.0;
         let y_row = sung_row * lh;
-        // Old: line の top。New: view 内の sung row とその次の row。
+        // Old: the line's top. New: the sung row and the one after it in view.
         let tops = [0.0f32, (y_row + lh * 2.0 - view_h).max(0.0)];
         let (col, pad) = (width + 70.0, 30.0);
         let (iw, ih) = ((col * 2.0) as u32, (view_h + 110.0) as u32);
@@ -4046,7 +4046,7 @@ mod tests {
             let x0 = pad + col * k as f32;
             let (v0, v1) = (60.0, 60.0 + view_h);
             blit(&mut img, &atlas, pos2(x0, 20.0), &labels[k], [200, 196, 210], (0.0, ih as f32));
-            // view の frame。
+            // The view's frame.
             for x in (x0 - 10.0) as u32..(x0 + width + 10.0) as u32 {
                 for y in [v0 as u32 - 1, v1 as u32] {
                     img.put_pixel(x, y, image::Rgba([90, 84, 104, 255]));
@@ -4063,7 +4063,7 @@ mod tests {
         println!("wrote {out}");
     }
 
-    /// app の fonts を使った right-to-left text の before/after picture (#29)。PNG へ。
+    /// Before/after picture of right-to-left text with the app's fonts (#29), to a PNG.
     /// `YTM_SHOT=<file.png> cargo test --release -- --ignored rtl_before_after_png`
     #[test]
     #[ignore]
@@ -4078,7 +4078,7 @@ mod tests {
         let (col, width) = (560.0, 470.0);
         let title_font = crate::theme::semibold(26.0);
         let lyric_font = crate::theme::lyric_font_for("Inter", crate::preset::Weight::Bold, 30.0, lyric);
-        // 描画されるすべてのものに対する (position, galley)。
+        // (position, galley) for everything drawn.
         let mut draw: Vec<(Pos2, Arc<Galley>)> = Vec::new();
         ctx.fonts_mut(|f| {
             for (i, label) in ["Before (0.2.28)", "After"].into_iter().enumerate() {
@@ -4089,8 +4089,8 @@ mod tests {
                 draw.push((pos2(30.0, y), f.layout_no_wrap(t.to_string(), title_font.clone(), Color32::WHITE)));
                 draw.push((pos2(30.0 + col, y), f.layout_job(crate::bidi::job(t, title_font.clone(), Color32::WHITE))));
             }
-            // Lyrics: 古い view は words を左から右へ置き、width で wrap した。
-            // 新しいものは右から。
+            // Lyrics: the old view put the words left to right, wrapping at the width; the
+            // new one from the right.
             let y = 240.0;
             let (lh, space) = (30.0 * 1.333, text_size(f, " ", &lyric_font).x);
             let mut at = vec2(0.0, 0.0);
@@ -4112,7 +4112,7 @@ mod tests {
         let atlas = ctx.fonts(|f| f.image());
         let (w, h) = ((col * 2.0) as u32, 470u32);
         let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([24, 22, 30, 255]));
-        // column divider。
+        // The column divider.
         for y in 0..h {
             img.put_pixel(col as u32 - 15, y, image::Rgba([70, 66, 80, 255]));
         }
@@ -4135,10 +4135,10 @@ mod tests {
 
     #[test]
     fn letter_waves_crest_when_lit() {
-        // 4 letters の 1 s word: 最後の letter は最初の letter より遅く始まる。
+        // A 1 s word with 4 letters: the last letter starts later than the first.
         let w = letter_waves(4, 1.0, 0.9);
         assert!(w[0].0 < w[3].0);
-        // duration ゼロの words はすべての letters を一緒に float させる。
+        // Zero-duration words float all letters together.
         assert!(letter_waves(3, 0.0, 0.9).iter().all(|w| w.0 == 0.0 && (w.1 - 0.9).abs() < 1e-9));
     }
 
@@ -4148,14 +4148,14 @@ mod tests {
         assert_ne!(line_step(26.0, 0.94), line_step(26.0, 1.012));
         assert_eq!(line_step(2.0, 1.001), line_step(2.0, 1.004));
         assert_ne!(line_step(2.0, 1.0), line_step(2.0, 1.012));
-        // わずかに blurred され、正確なままである。
+        // Barely blurred, it stays exact.
         assert_ne!(line_step(0.5, 1.001), line_step(0.5, 1.002));
     }
 
     #[test]
     fn a_scroll_curve_grows_with_distance() {
         let curve = [620.0, 16.0, 650.0, 58.0, 12.0];
-        // sung line 自体: 下にあり、何も追加されない。
+        // The sung line itself: below, with nothing added.
         assert!((curve_duration(0, 10.0, curve) - 0.650).abs() < 1e-6);
         assert!((curve_duration(-3, 10.0, curve) - (0.620 + 4f64.ln() * 0.016)).abs() < 1e-6);
         assert!((curve_duration(3, 10.0, curve) - (0.650 + 4f64.ln() * 0.058 + 0.036)).abs() < 1e-6);

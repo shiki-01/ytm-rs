@@ -1,8 +1,8 @@
-//! "Recognize song": mini player のような card で、聴き取り中と、見つけた内容を
-//! しばらく表示する。app が前面にある間は app の上、player bar の上に表示し、それ以外は
-//! 他の window より上に保たれる専用の小さな window に表示する (曲は別の
-//! app や game で再生されている可能性が高い)。聴き取るために自前の再生を一時停止した場合、見つけた内容が
-//! 代わりに再生される。
+//! "Recognize song": a card like the mini player, while it listens and for a while with
+//! what it found. Over the app, above the player bar, while the app is in front; else in a
+//! small window of its own kept above the others (the song is most likely playing in
+//! another app, or a game). When it paused our own playback to listen, what it found plays
+//! instead.
 
 use std::time::Duration;
 
@@ -15,52 +15,52 @@ use crate::model::Track;
 use crate::recognize::{BARS, Phase, Problem};
 use crate::theme::{self, icon};
 
-/// 自前の pause が fade out する時間 (200 ms) と出力の遅延: 録音する価値はない。
+/// Our own pause fading out (200 ms), and the output's delay: not worth recording.
 const PAUSE_SETTLES: Duration = Duration::from_millis(400);
-/// 回答を表示し続ける時間 (秒) (pointer が上に乗っている間はより長く)。
+/// How long an answer stays up, in seconds (longer while the pointer is on it).
 const HOLD: f64 = 8.0;
-/// Play または Add to playlist の後: pointer の有無にかかわらずこの時間表示し、その後 fade する。
+/// After Play or Add to playlist: up this long, pointer on it or not, then it fades.
 const ACTED_HOLD: f64 = 3.0;
-/// fade out の時間 (秒)。
+/// Its fade out, in seconds.
 const FADE: f64 = 0.4;
-/// mini player の strip。
+/// The mini player's strip.
 const SIZE: Vec2 = mini::SIZE;
-/// screen の隅から、および mini player からの距離。
+/// From the screen's corner, and from the mini player.
 const MARGIN: f32 = 16.0;
-/// app 上での card の角 (専用 window の角は system のもの)。
+/// The card's corners over the app (its own window's are the system's).
 const RADIUS: f32 = 12.0;
-/// player bar と inline card の間隔で、toast の余白に合わせる。
+/// Gap between the player bar and the inline card, matching the toast's clearance.
 const BAR_GAP: f32 = 12.0;
 
 #[derive(Default)]
 pub(super) struct Recognizing {
-    /// それ越しに聴き取るために一時停止した、自前の再生。
+    /// Our playback, paused to listen past it.
     paused: Option<Paused>,
-    /// 回答が来た時刻 (egui の時刻)。
+    /// When the answer came, in egui's time.
     answered: Option<f64>,
-    /// pointer が card の上にある: 表示し続ける。
+    /// The pointer is on the card: it stays up.
     hovered: bool,
-    /// Play または Add to playlist が click された時刻: 少し後に fade して消える。
+    /// When Play or Add to playlist was clicked: it fades away a little later.
     acted: Option<f64>,
-    /// 描画される bar: 一気に上がり、ゆっくり下がる。
+    /// The bars as drawn: up at once, falling back slowly.
     bars: [f32; BARS],
-    /// 前 frame で app が前面にあったか: 戻ってくると回答を片付ける。
+    /// The app was in front last frame: coming back to it puts the answer away.
     front: bool,
 }
 
 struct Paused {
     id: String,
-    /// player が停止済み: それ以降の再再生は user の操作によるもの。
+    /// The player has stopped: from then on, playing again is the user's doing.
     settled: bool,
 }
 
-/// 聴き取りを開始する。その間、自前の再生は一時停止し、他の app を聴き取れるようにする。ただし
-/// jam 中は行わない (全員を一時停止してしまうため)。
+/// Starts listening. Our own playback pauses meanwhile, so it hears the other app; not
+/// in a jam, where that would pause everyone.
 pub(super) fn start(app: &mut App) {
     if app.recognize.busy() {
         return;
     }
-    // frame が進む前に cancel して再開した場合: 依然として自前のもので、一時停止中。
+    // Canceled and started again before a frame went by: still ours, paused.
     let kept = app.recognizing.paused.take().filter(|p| app.current_id() == Some(p.id.as_str()));
     let pause = kept.is_none() && app.playing() && !app.jam.active();
     let settling = pause || kept.as_ref().is_some_and(|p| !p.settled);
@@ -75,8 +75,8 @@ pub(super) fn start(app: &mut App) {
     }
 }
 
-/// shortcut、tray の項目、search box の button: 開始するか、進行中のものを
-/// 停止する。
+/// The shortcut, the tray's item and the search box's button: starts, or stops what's
+/// under way.
 pub(super) fn toggle(app: &mut App) {
     if app.recognize.busy() {
         app.recognize.close();
@@ -85,12 +85,12 @@ pub(super) fn toggle(app: &mut App) {
     }
 }
 
-/// frame ごとに1回、描画されるか否かにかかわらず (window が tray にある場合もある) 実行する: 回答を受け取り、
-/// 十分な時間表示したら片付ける。
+/// Once a frame, drawn or not (the window can be in the tray): takes the answer, and puts
+/// it away once it has been up long enough.
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let Some(phase) = app.recognize.phase() else {
-        // 聴き取り中に cancel された場合: 残したまま一時停止中なら (または
-        // pause がまだ完了していない場合: これはその後に来る) 自前の曲に戻す。
+        // Canceled while listening: our song again, if still paused as we left it (or the
+        // pause isn't through yet: this comes after it).
         if app.recognizing.paused.take().is_some_and(|p| app.current_id() == Some(p.id.as_str()) && (!p.settled || !app.playing())) {
             app.audio.send(AudioCmd::Resume);
         }
@@ -98,14 +98,14 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         app.recognizing.acted = None;
         return;
     };
-    // card の window は、app が tray にある場合や最小化されている場合も表示される。
+    // The card's window shows with the app's in the tray or minimized too.
     ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
     ctx.request_repaint_after(Duration::from_millis(250));
     let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
-    // 別の曲、または pause が落ち着いた後に自前の曲が再び再生される場合: user の操作によるもの。
+    // Another song, or ours again once the pause has settled: the user's doing.
     let (playing, changed) = (app.playing(), app.recognizing.paused.as_ref().is_some_and(|p| app.current_id() != Some(p.id.as_str())));
     let heard = if matches!(phase, Phase::Listening { .. }) { app.recognize.bars() } else { [0.0; BARS] };
-    // 開いた search が表示される場所: mini player ではない。
+    // Where the search it opened shows: not the mini player.
     let front = in_app(app, ctx);
     let r = &mut app.recognizing;
     let back = front && !std::mem::replace(&mut r.front, front);
@@ -123,26 +123,26 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     match r.answered {
         _ if matches!(phase, Phase::Listening { .. } | Phase::Identifying) => {}
         None => answer(app, phase, now),
-        // 再生または追加された場合: picker のために app が前面に出るか否かにかかわらず、fade したら消える。
+        // Played or added: gone once faded, the app coming up for the picker or not.
         Some(_) if r.acted.is_some_and(|at| now - at > ACTED_HOLD + theme::secs(FADE)) => app.recognize.close(),
         Some(_) if r.acted.is_some() => ctx.request_repaint(),
-        // 開いた search として、いま app 内で表示されている。
+        // Seen in the app now, as the search it opened.
         Some(_) if back => app.recognize.close(),
         Some(at) if now - at > HOLD && !r.hovered => app.recognize.close(),
         Some(_) => {}
     }
 }
 
-/// 自前の再生を一時停止していた場合 (その間に jam が開始していない場合) は見つけた内容が再生され、それ以外は自前の再生が
-/// 再開する。推測は再生しない: 確実な match がない場合、card には YouTube Music の top hit を
-/// そのものとして再生できるよう表示する。Shazam が挙げた内容の search も開く。
+/// What it found plays, if it paused ours (and no jam started meanwhile); else ours plays
+/// again. A guess doesn't play: without a sure match, the card shows YouTube Music's top hit
+/// to play, as itself. The search for what Shazam named opens too.
 fn answer(app: &mut App, phase: Phase, now: f64) {
     app.recognizing.answered = Some(now);
     let ours = app.recognizing.paused.take().is_some() && !app.jam.active();
     let found = match phase {
         Phase::Found(t) => {
             app.actions.push(Action::Go(Page::Search(format!("{} {}", t.title, t.artist_line()))));
-            // Explicit なものを非表示にしている場合: それは再生されないため、自前のものが再生される。
+            // Explicit ones hidden: it wouldn't play, so ours does.
             Some(t).filter(|t| !(app.hide_explicit && t.explicit))
         }
         Phase::Unsure(h, _) => {
@@ -158,20 +158,20 @@ fn answer(app: &mut App, phase: Phase, now: f64) {
     }
 }
 
-/// card の opacity: Play または Add to playlist の後に fade するまでは 1。
+/// The card's opacity: 1 until it fades after Play or Add to playlist.
 fn opacity(app: &App, ctx: &egui::Context) -> f32 {
     let Some(at) = app.recognizing.acted else { return 1.0 };
     let t = ((ctx.input(|i| i.time) - at - ACTED_HOLD) / theme::secs(FADE)).clamp(0.0, 1.0) as f32;
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
-/// app が前面にある間は app の上に表示する (mini player は小さすぎるため除く)。それ以外は
-/// 専用の window に表示する。
+/// Over the app while it's in front (and not the mini player, too small for it); else in
+/// a window of its own.
 fn in_app(app: &App, ctx: &egui::Context) -> bool {
     !app.window_hidden && !app.mini.busy() && ctx.input(|i| i.viewport().focused) != Some(false)
 }
 
-/// card 専用の window。`App::ui` から、hidden window の早期 return の前に呼ばれる。
+/// The card's own window. From `App::ui`, before the hidden window's early return.
 pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
     if in_app(app, ctx) {
         return;
@@ -184,9 +184,9 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
         .with_decorations(false)
         .with_always_on_top()
         .with_taskbar(false)
-        // fade して消えられるようにするため。
+        // So it can fade away.
         .with_transparent(true)
-        // keyboard は使わない: user は曲を再生している app や game にいる可能性が高い。
+        // Not the keyboard: the user is likely in the app playing the song, or a game.
         .with_active(false);
     if let Some(p) = place(app, ctx) {
         builder = builder.with_position(p);
@@ -195,7 +195,7 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
     let out = ctx.show_viewport_immediate(ViewportId::from_hash_of("recognize"), builder, |ui, _| {
         let ctx = ui.ctx().clone();
         ui.multiply_opacity(fade);
-        // card の button の下: それ以外の部分は app を前面に出す。
+        // Under the card's buttons: the rest of it brings the app up.
         let bg = ui.interact(ctx.viewport_rect(), egui::Id::unique("recognize-focus"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let mut out = card(app, ui, ctx.viewport_rect(), &v, 0.0);
         out.focus = bg.clicked();
@@ -206,7 +206,7 @@ pub(super) fn popout(app: &mut App, ctx: &egui::Context) {
     apply(app, ctx, v.track, out);
 }
 
-/// app 上の card で、player bar の上の右下に表示する。
+/// The card over the app, in the bottom right above the player bar.
 pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
     if !in_app(app, ctx) {
         return;
@@ -232,19 +232,19 @@ pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
     apply(app, ctx, v.track, out);
 }
 
-/// card が表示する内容。
+/// What the card shows.
 struct View {
-    /// 見つけた内容 (または Shazam が聴き取った内容の top hit)。
+    /// What it found (or the top hit for what Shazam heard).
     track: Option<Track>,
     title: String,
     line: String,
-    /// 何かを聴き取っている間、badge からこの速さで広がる ring: 聴き取り中であることを示す。
+    /// Rings out from the badge, this fast, while it hears something: it's listening.
     pulse: Option<f64>,
     failed: bool,
     busy: bool,
-    /// player 内の曲である: Play は表示しない。
+    /// It's the song in the player: no Play.
     played: bool,
-    /// Explicit なものを非表示にしている場合: 再生されない。
+    /// Explicit ones hidden: it wouldn't play.
     playable: bool,
     bars: [f32; BARS],
 }
@@ -256,7 +256,7 @@ fn view(app: &App) -> Option<View> {
         _ => None,
     };
     let (title, line): (String, String) = match (&phase, &track) {
-        // Play と Add to playlist が対象とするもので、Shazam が挙げたものではない。
+        // What Play and Add to playlist would take, not what Shazam named.
         (_, Some(t)) => (t.title.clone(), t.artist_line()),
         (Phase::Unsure(h, _), _) => (h.title.clone(), h.artist.clone()),
         (Phase::Listening { hearing: false }, _) => (tr!("recognize-waiting").into(), tr!("recognize-waiting-line").into()),
@@ -288,14 +288,14 @@ struct Out {
     close: bool,
     play: bool,
     playlist: bool,
-    /// card 専用の window が click された: app が前面に出る。
+    /// The card's own window was clicked: the app comes up.
     focus: bool,
     hovered: bool,
 }
 
-/// `r` 内の card で、mini player の strip のように layout する: 左に cover (聴き取り中は badge)、
-/// title と artist、その下に Play と Add to playlist、または
-/// 聴き取っている内容。Close は hover 時に右上に表示される。
+/// The card in `r`, laid out as the mini player's strip: the cover (or a badge while it
+/// listens) on the left, title and artists, and under them Play and Add to playlist, or
+/// what it hears. Close shows on hover, at the top right.
 fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     let ctx = ui.ctx().clone();
     let mut out = Out::default();
@@ -326,7 +326,7 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
         }
     }
 
-    // title と artist、または実行中の内容。
+    // Title and artists, or what it's doing.
     let (x0, x1) = (art.right() + 12.0, r.right() - 10.0);
     let w = x1 - x0;
     let explicit = v.track.as_ref().is_some_and(|t| t.explicit);
@@ -335,7 +335,7 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     let line = widgets::galley_wrapped(ui, &v.line, theme::regular(12.5), theme::text_dim(), w, if buttons { 1 } else { 2 });
     ui.painter().galley(pos2(x0, art.top() + 22.0), line, theme::text_dim());
 
-    // strip の control がある場所。
+    // Where the strip has its controls.
     let cy = art.bottom() - 17.0;
     if buttons {
         let row = Rect::from_min_max(pos2(x0, cy - 18.0), pos2(x1, cy + 18.0));
@@ -352,7 +352,7 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
         }
     }
 
-    // Close は strip と同様: hover 時に、title がその下に隠れるよう backdrop の上に表示する。
+    // Close, as the strip's: on hover, over a backdrop so the title goes under it.
     let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 6.0), Vec2::splat(28.0));
     let name = if v.busy { tr!("recognize-cancel") } else { tr!("recognize-dismiss") };
     let resp = named(ui.interact(b, egui::Id::unique("recognize-close"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -368,13 +368,13 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
         let fg = theme::lerp_color(theme::text_dim(), Color32::WHITE, h);
         icon_at(ui, b.center(), icon::X, 14.0, fg.gamma_multiply(reveal));
     }
-    // まだ隠れている間は対象外: そこへの素早い click は card に向けたもの。
+    // Not while still hidden: a quick click there was meant for the card.
     out.close = resp.clicked() && (reveal > 0.5 || resp.has_focus());
     out
 }
 
-/// 聴き取り中に card の下段に表示されるもの: 低いものから高いものへ並ぶ bar で、それぞれその帯域で
-/// 聴き取った音の大きさに応じ、accent から lavender へ fade する色にする (None: 平らで暗く)。
+/// What's on the card's bottom row while it listens: bars from low to high, each as loud as
+/// what it hears there, in the accent fading to lavender (None: flat and dim).
 fn meter(ui: &Ui, r: Rect, bars: &[f32; BARS], accent: Option<Color32>) {
     let gap = 3.0;
     let w = (r.width() - gap * (BARS - 1) as f32) / BARS as f32;
@@ -397,8 +397,8 @@ fn meter(ui: &Ui, r: Rect, bars: &[f32; BARS], accent: Option<Color32>) {
     ui.painter().add(mesh);
 }
 
-/// Play、または Add to playlist: app 内の picker を前面に出す (mini player からも出す。そこには
-/// picker の余地がないため)。
+/// Play, or Add to playlist: the picker in the app, brought to the front (out of the mini
+/// player too, which has no room for it).
 fn apply(app: &mut App, ctx: &egui::Context, track: Option<Track>, out: Out) {
     match track {
         Some(t) if out.play => app.actions.push(Action::Play(vec![t], 0)),
@@ -406,13 +406,13 @@ fn apply(app: &mut App, ctx: &egui::Context, track: Option<Track>, out: Out) {
             if app.mini.active() {
                 app.actions.push(Action::Mini(false));
             }
-            // Wayland では window を前面に出せないため、picker はその中で待つ。
+            // On Wayland, where the window can't be brought up, the picker waits in it.
             app.bring_back(ctx, crate::wayland_window());
             app.actions.push(Action::AddToPlaylist(vec![t]));
         }
         _ if out.focus => {
-            // 開いた search が表示される場所: mini player ではない。回答は app が前面に出た時点で
-            // 消える (`tick`)。
+            // Where the search it opened shows: not in the mini player. The answer goes once
+            // the app is in front (`tick`).
             if app.mini.active() && app.recognizing.answered.is_some() {
                 app.actions.push(Action::Mini(false));
             }
@@ -430,9 +430,9 @@ fn apply(app: &mut App, ctx: &egui::Context, track: Option<Track>, out: Out) {
     }
 }
 
-/// card の window の位置 (points): mini player が表示中はその横 (上に、余地がなければ下に)、
-/// それ以外は app の screen の右下で、system が taskbar の位置を教えてくれる場合は
-/// それを避ける。
+/// The card's window, in points: beside the mini player while it's up (above it, or below
+/// without room), else in the bottom right of the app's screen, clear of the taskbar where
+/// the system says where that is.
 fn place(app: &App, ctx: &egui::Context) -> Option<Pos2> {
     let ppp = ctx.pixels_per_point();
     let area = crate::fullscreen::work_area()

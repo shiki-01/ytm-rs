@@ -1,4 +1,4 @@
-//! backend の応答を app に適用する。
+//! What the backend answers, applied to the app.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -30,7 +30,7 @@ fn preload_search(ctx: &egui::Context, r: &SearchResults) {
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
         let cover = self.media_cover.lock().unwrap().take();
-        // 一覧に表示された track の art。
+        // The listed track's art.
         if let Some((id, file)) = cover
             && self.current().is_some_and(|t| t.id == id)
             && let Some(m) = &mut self.media
@@ -47,8 +47,8 @@ impl App {
                     self.left_at_end();
                     self.sleep_at_song_end();
                 }
-                // A-B repeat は次の曲より優先される: loop 内で曲が終わった (または
-                // fade out し始めた) 場合は loop の開始位置に戻る。
+                // A-B repeat comes before the next song: a song that ran out (or began
+                // fading out) inside its loop goes back to the loop's start.
                 AudioEvent::Finished { generation } if generation == self.generation && self.ab_stretch().is_some() => {
                     if let Some((start, _)) = self.ab_stretch() {
                         self.loop_sought = Some(std::time::Instant::now());
@@ -61,7 +61,7 @@ impl App {
                         self.play_current();
                     } else {
                         self.next();
-                        // 最後の曲が終わった: radio の次の曲が来たら続けて再生する。
+                        // The last song ran out: radio's next songs carry on when they come.
                         self.ended = self.queue.at_end() && !self.buffering;
                         if self.ended {
                             self.top_up();
@@ -69,12 +69,12 @@ impl App {
                     }
                 }
                 AudioEvent::Finished { .. } => {}
-                // 次の曲へ crossfade する。Repeat one の場合は同じ曲へ crossfade する。
-                // queue の末尾では末尾のまま待つ。
-                // sleep timer が曲の終わりに設定されている場合は、代わりに最後まで再生する (`Finished`)。
-                // 区間を loop している場合、`keep_looping` はその区間の終わりで戻る: 曲の長さより前に
-                // 音楽が終わる曲は、その終わりより前に次の曲を求め (seek で戻った後にも
-                // 再度求める)。取りこぼした場合は `Finished` が戻る。
+                // Crossfade into the next song, or into the song again on Repeat one; the
+                // end of the queue waits for the end.
+                // With the sleep timer set to the song's end, it plays out instead (`Finished`).
+                // Looping a stretch, `keep_looping` goes back at its end: a song whose music
+                // ends before its length asks for the next one before that end (and asks
+                // again after the seek back). Missed, `Finished` goes back.
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
                     self.handoff = true;
@@ -102,11 +102,11 @@ impl App {
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),
-                // OS の media controls から来た window (例: KDE のもの。GNOME のものは .desktop file を使う)。
+                // The window from the OS's media controls (KDE's, say; GNOME's use the .desktop file).
                 MediaControlEvent::Raise => self.show_window(ctx),
                 MediaControlEvent::Quit => self.quit(ctx),
-                // Shuffle ボタンと Repeat ボタンと同様に行う (jam の guest は shuffle できない)。いずれに
-                // しても widget には現在の app の状態が返される。
+                // As the Shuffle and Repeat buttons do (a jam guest can't shuffle); either
+                // way the widget hears back what the app has now.
                 MediaControlEvent::SetShuffle(on) => {
                     if on != self.queue.shuffled() {
                         self.toggle_shuffle();
@@ -126,8 +126,8 @@ impl App {
                         self.audio.set_volume(v);
                     }
                 }
-                // seek は seek bar と同様に行う: jam では host へ、まだ読み込まれていない曲では開始
-                // 位置へ送り、収めるための長さがない場合は行わない。
+                // Seeks go the way the seek bar's do: to the host in a jam, to the start
+                // point of a song not loaded yet, and none without a length to keep them in.
                 ev => {
                     let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
                     if let Some(len) = len
@@ -141,7 +141,7 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
-        // ここで再生している場合 (jam の host の位置ではない): 離れた位置を記録する。
+        // Playing here (not at a jam host's position): where it's left is noted.
         if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
             self.left_from = self.current().map(|t| t.id.clone());
         }
@@ -149,12 +149,12 @@ impl App {
             self.buffering = false;
             self.skip_streak = 0;
             self.prefetch_next();
-            // Dev hook: YTM_SEEK=<secs> は、最初の track の再生が始まったらその位置へ jump する。
+            // Dev hook: YTM_SEEK=<secs> jumps into the first track once it starts.
             if self.generation == 1 {
                 if let Some(s) = std::env::var("YTM_SEEK").ok().and_then(|v| v.parse::<f32>().ok()) {
                     self.audio.send(AudioCmd::Seek(Duration::from_secs_f32(s)));
                 }
-                // YTM_SEEK_LATER=<secs>@<delay> は、その秒数後にもう一度 seek する。
+                // YTM_SEEK_LATER=<secs>@<delay> seeks again that many seconds later.
                 if let Some((s, d)) = dev_var("YTM_SEEK_LATER").and_then(|v| v.split_once('@')).and_then(|(s, d)| Some((s.parse::<f32>().ok()?, d.parse::<f32>().ok()?))) {
                     let audio = self.audio.clone();
                     std::thread::spawn(move || {
@@ -164,8 +164,8 @@ impl App {
                 }
             }
         }
-        // 並べ替え済みの playlist は、時期が来たら新しい順序で再度読み込む。最初の page なしに読み込みが
-        // 終わったもの (失敗したもの) は待機をやめるため、Sort が戻ってくる。
+        // Sorted playlists load again when it's time, for their new order. One whose load
+        // ended without its first page (it failed) stops waiting, so Sort comes back.
         let mut due = Vec::new();
         let lists = &self.lists;
         self.sorting.retain(|id, w| {
@@ -182,13 +182,13 @@ impl App {
             self.suggest_due = None;
             let q = self.search_text.trim().to_owned();
             match crate::link::parse(&q) {
-                // link は検索しない: 代わりにその曲を表示する。
+                // A link isn't searched for: its song shows instead.
                 Some(link) => {
                     if matches!(link, Link::Song { .. }) && self.link_preview.as_ref().is_none_or(|(l, song)| *l != link || song.is_err()) {
                         self.backend.request(Req::Link { link, to: LinkUse::Preview });
                     }
                 }
-                // 空の box で sign in している場合は account の最近の検索を表示する。
+                // An empty box signed in shows the account's recent searches.
                 None if !q.is_empty() || self.logged_in => self.backend.request(Req::Suggest { query: q, round: self.suggest_round }),
                 None => {}
             }
@@ -204,7 +204,7 @@ impl App {
             Cmd::VolumeDown => self.nudge_volume(false),
             Cmd::SetVolume(v) => self.audio.set_volume(v.clamp(0.0, 1.0)),
             Cmd::Like(v) => {
-                // 明示的に求められた場合: heart を長押しするのは、誤って click する可能性がある場合のためである。
+                // Asked for outright: holding the heart is for clicks that might slip.
                 if let Some(action) = self.heard_like_action(v.unwrap_or(!self.heard_liked())) {
                     self.apply(action);
                 }
@@ -253,7 +253,7 @@ impl App {
                 self.mood = Some(m);
             }
             Resp::VideoStream { video_id, max_height, stream } => {
-                // 画質が変更される前に求められたものではない。
+                // Not one asked for before the quality changed.
                 if let Some((id, player)) = &mut self.video
                     && *id == video_id
                     && max_height == self.video_quality
@@ -261,7 +261,7 @@ impl App {
                     let none = stream.is_none();
                     *player = stream.map(|s| crate::video::Player::start(s, self.backend.http(), self.audio.status.clone()));
                     if none {
-                        // 画質変更前の picture を freeze したものではない。
+                        // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;
                         self.toast(crate::tr!("status-video-unavailable"));
                     }
@@ -285,7 +285,7 @@ impl App {
                 self.search = Some(r);
                 self.loading = false;
             }
-            // その検索が表示中の page である間は保持する。
+            // Kept while its search is the page shown.
             Resp::SearchIn(r) if self.page == Page::Search(r.query.clone()) => {
                 if self.scope_for(&r.query) == r.scope {
                     self.loading = false;
@@ -299,7 +299,7 @@ impl App {
                 self.more_search(ctx, query, scope, section, token, tracks, continuation);
             }
             Resp::SearchForgotten => {
-                // その間に破棄された応答により list が入力内容より遅れた: 再度求める。
+                // Replies dropped meanwhile left the list behind what's typed: ask again.
                 self.forgets_pending = self.forgets_pending.saturating_sub(1);
                 if self.forgets_pending == 0 {
                     self.suggest_due = Some(now);
@@ -307,8 +307,8 @@ impl App {
             }
             Resp::Suggest { query, round, terms, mut hits } => {
                 if round == self.suggest_round && self.search_text.trim() == query {
-                    // 明示的な曲は、それらが非表示の間は除外する。(Episode は podcast を表示した場合にのみ
-                    // 含まれる: `ytm::suggestions` を参照。)
+                    // Explicit songs stay out while those are hidden. (Episodes come only
+                    // with podcasts shown: see `ytm::suggestions`.)
                     hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.hide_explicit && t.explicit));
                     super::widgets::preload_cards(ctx, &hits);
                     self.suggestions = (query, terms, hits);
@@ -316,7 +316,7 @@ impl App {
                 }
             }
             Resp::Collection { load, c, more } => {
-                // 選択された行は番号で管理する: 行の位置が変わらない間だけ有効である。
+                // Picked rows go by number: they only stand while the rows stay where they are.
                 let id = c.id.clone();
                 let rows = |app: &Self| app.opened(&id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
                 let before = rows(&*self);
@@ -325,7 +325,7 @@ impl App {
                 super::widgets::preload_tracks(ctx, &c.tracks);
                 super::widgets::preload_cover(ctx, &c.thumbs, (200.0 * ctx.pixels_per_point()) as u32);
                 self.collection_in(load, c, more);
-                // この読み込みから得る順序を待っている sort (古いものは保持しない)。
+                // A sort waiting for its order, from this load (an older one isn't kept).
                 let sorted = self.lists.get(&id).filter(|o| o.load == load).zip(self.sorting.get_mut(&id)).is_some_and(|(o, w)| w.arrived(&o.c.sorts, now));
                 if sorted {
                     self.sorting.remove(&id);
@@ -339,20 +339,20 @@ impl App {
                 // 追加読み込みされた分も、その都度データ側で開始する。
                 super::widgets::preload_tracks(ctx, &tracks);
                 self.collection_more(id, load, tracks, set_ids, more);
-                // その後: その終了により、すべて揃ったものとして数えられた。
+                // Afterwards: its ending counted it as all there.
                 if let Some(id) = failed {
                     self.lists.load_failed(&id, load);
                 }
             }
             Resp::Artist(mut a) => {
-                // その間に離れた artist への遅い応答は、画面上のものを置き換えない。
+                // A slow answer for an artist left meanwhile doesn't replace the one on screen.
                 if matches!(&self.page, Page::Artist(id) if *id != a.id) {
                     return;
                 }
                 if self.page == Page::Artist(a.id.clone()) {
                     self.loading = false;
                 }
-                // ここでの subscribe が応答される前に求められたものは、それ以前の状態である可能性がある。
+                // Asked for before a subscribe here was answered, it can be from before that.
                 if let Some(channel) = &a.channel_id {
                     a.subscribed = self.subscriptions.shown(channel, a.subscribed, a.asked);
                 }
@@ -365,8 +365,8 @@ impl App {
                 self.artist = Some(a);
             }
             Resp::Library(mut l) => {
-                // 読み込めなかった半分は、表示されていたもの (または前回起動時の sidebar) を保持し、
-                // 空にはしない。
+                // A half that didn't load keeps what was shown (or last launch's sidebar),
+                // rather than emptying it.
                 if l.playlists_failed {
                     l.playlists = self.library.as_ref().map(|o| o.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default();
                 }
@@ -376,12 +376,12 @@ impl App {
                 if l.artists_failed {
                     l.artists = self.library.as_ref().map(|o| o.artists.clone()).unwrap_or_default();
                 }
-                // ここで最近編集した playlist について述べている内容は、それ以前の状態である可能性がある。
+                // What it says of a playlist edited here lately can be from before that.
                 let edited: Vec<String> = l.playlists.iter().filter_map(|c| match &c.target {
                     Target::Playlist(id) if self.lists.edits.pending(id) => Some(id.clone()),
                     _ => None,
                 }).collect();
-                // ここで削除され、Undo を待っているものは除外したままにする。
+                // One deleted here, waiting on its Undo, stays out.
                 l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
                 super::widgets::preload_cards(ctx, &l.playlists);
                 super::widgets::preload_cards(ctx, &l.albums);
@@ -420,7 +420,7 @@ impl App {
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::ConfirmDownload { target, title, tracks, count } => {
-                // playlist 編集で選択した picture はもう表示しない。
+                // Edit playlist's picked picture isn't shown any more.
                 if let Some(Dialog::EditPlaylist { cover: Some(super::NewCover::Picked(uri, _)), .. }) = &self.dialog {
                     ctx.forget_image(uri);
                 }
@@ -476,22 +476,22 @@ impl App {
                 }
             }
             Resp::Art { key, art } => {
-                // 古い request の失敗では、既に表示されている cover は失われない。
+                // An older request's failure doesn't take away a cover already showing.
                 let covered = self.art_key.as_deref() == Some(key.as_str()) && !self.art_uncovered;
                 if self.current_id() == Some(key.as_str()) && (art.is_some() || !covered) {
                     self.art_uncovered = art.is_none();
-                    // cover がない場合: 前の曲の色ではなく、idle 状態の backdrop の色を使う (#356)。
+                    // No cover: the idle backdrop's colours, not the song before's (#356).
                     let mut art = art.unwrap_or_else(crate::art::idle);
                     crate::art::soften(&mut art, self.look().background.blur_passes.saturating_sub(6));
                     self.mini.cover_changed();
                     self.track_art = Some(art);
                     self.art_key = Some(key);
-                    // 画面上の animated cover は独自の色を保持する。
+                    // An animated cover on screen keeps its own colours.
                     self.show_cover_colours(now);
                 }
             }
-            // Smart shuffle のもの: queue がその曲を再生しながら shuffle されたままである間、
-            // 最後に求められたものだけを使う。末尾に追加する autoplay のものは決して使わない。
+            // Smart shuffle's: only the latest one asked for, while the queue is still
+            // shuffled with that song playing. Never autoplay's, which adds to the end.
             Resp::Radio { seed, tracks, smart: true } => {
                 if self.smart_seed.as_ref() == Some(&seed) {
                     self.smart_seed = None;
@@ -502,7 +502,7 @@ impl App {
             }
             Resp::Radio { seed, tracks, smart: false } => {
                 self.radio_pending = false;
-                // その後に置き換えられた queue の場合: 現在再生中のものが独自のものを取得する。
+                // For a queue since replaced: the one playing now gets its own.
                 if !self.queue.tracks.iter().any(|t| t.id == seed) {
                     self.top_up();
                     return;
@@ -511,7 +511,7 @@ impl App {
                 self.queue.add_radio(&seed, tracks);
                 let grew = self.queue.tracks.len() > had;
                 if std::mem::take(&mut self.ended) && grew {
-                    // radio の読み込み中に track が終わった: 今すぐ続ける。
+                    // The track ended while radio was loading: continue now.
                     self.next();
                 } else if !self.buffering {
                     self.prefetch_next();
@@ -522,7 +522,7 @@ impl App {
                     self.link_preview = match found {
                         Ok(LinkTo::Song(t)) => Some((link, Ok(t))),
                         Ok(_) => None,
-                        // `toast` を経由せず、検索 box の下にそのまま描画する。
+                        // Drawn as it is under the search box, not through `toast`.
                         Err(e) => Some((link, Err(super::without_urls(e)))),
                     };
                 }
@@ -530,7 +530,7 @@ impl App {
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
             Resp::Link { found: Err(e), to: LinkUse::Queue, .. } => self.toast(e),
             Resp::Link { link, found, .. } => {
-                // その間に別のものが求められた場合を除く。
+                // Unless something else was asked for meanwhile.
                 if self.link_pending.take_if(|l| *l == link).is_none() {
                     return;
                 }
@@ -538,7 +538,7 @@ impl App {
                     Err(e) => self.toast(e),
                     Ok(LinkTo::Page(target)) => self.apply(Action::Open(target)),
                     Ok(LinkTo::Song(t)) => self.play_linked(t),
-                    // 他人の jam では曲だけを取り込む。
+                    // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
                     Ok(LinkTo::InList(source, tracks, i)) => {
                         self.queue_source = Some(source);
@@ -546,7 +546,7 @@ impl App {
                     }
                 }
             }
-            // その間に別の再生が求められた場合を除く。最後に求められたとおりに shuffle する。
+            // Unless something else was asked to play meanwhile; shuffled as last asked.
             Resp::PlayQueue { target, title, tracks } => {
                 if let Some((p, shuffled)) = &self.play_pending
                     && *p == target
@@ -602,7 +602,7 @@ impl App {
                     } else {
                         self.liked.remove(&video_id);
                         self.lists.edits.forget_like_edit(&video_id);
-                        // YouTube Music は video の like を、対応する audio track の下に一覧表示する場合がある。
+                        // YouTube Music may list a video like under its matched audio track.
                         self.request_liked(true);
                     }
                 } else {
@@ -635,7 +635,7 @@ impl App {
                     self.ratings.invalidate(id);
                 }
                 if done == 0 {
-                    // Spotify transfer が Liked Music へ追加している (一時停止中の可能性がある): これはそれを待つ。
+                    // A Spotify transfer is adding to Liked Music (maybe paused): this waits for it.
                     self.toast(crate::tr!("status-waiting-transfer"));
                 } else if total > 1 && done < total && (like || self.rating_settings.unlike_notices) {
                     let mut note = if like {
@@ -667,12 +667,12 @@ impl App {
             }
             Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change),
             Resp::Subscribed { channel_id, on, ok } => {
-                // 変更前に取得した reload よりも、現在の状態を優先する。
+                // As it now stands, over a reload fetched before the change.
                 let now = self.subscriptions.finish(&channel_id, on, ok);
                 if let Some(a) = self.artist.as_mut().filter(|a| a.channel_id.as_deref() == Some(&channel_id)) {
                     a.subscribed = now;
                 }
-                // Library › Artists に今すぐ表示する (または表示しなくなる)。
+                // Library › Artists lists it now (or no longer).
                 if ok {
                     self.request_library();
                 }
@@ -684,12 +684,12 @@ impl App {
                 });
             }
             Resp::DeleteFailed { error } => {
-                // まだ存在する: library に再度一覧表示される。
+                // It's still there: the library lists it again.
                 self.request_library();
                 self.toast(error);
             }
             Resp::RemoveFailed { id, error } => {
-                // その曲はまだ存在する: reload とともに戻ってくる。
+                // Its songs are still there: they come back with a reload.
                 self.removal_failed(&id);
                 if self.lists.known(&id) {
                     self.load_list(&id, false, true);
@@ -702,7 +702,7 @@ impl App {
             }
             Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
-                // 追加済みとして表示された: 再度除外し、reload で残りを確認する。
+                // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
                 self.sync_card_count(&id);
                 if self.lists.get(&id).is_some() {
@@ -711,7 +711,7 @@ impl App {
                 self.on_error(e);
             }
             Resp::PlaylistMoved { id, move_id, ok } => {
-                // その後に離れた account や channel の移動については対象外とする。
+                // Not for moves of an account or channel left since.
                 if !ok && self.lists.awaiting_move(&id, move_id) {
                     self.toast(crate::tr!("status-playlist-move-failed"));
                 }
@@ -728,13 +728,13 @@ impl App {
                 }
             }
             Resp::PlayingAs { generation, listed, song } => {
-                // 検索対象だった track について: jam への参加では、新規再生なしに queue が入れ替わる。
+                // For the track it was looked up for: joining a jam swaps the queue without a new play.
                 if generation == self.generation
                     && self.current_id() == Some(listed.as_str())
                     && let Some(track) = self.current().cloned()
                 {
                     let shown = match song {
-                        // 曲に album と art がない場合は、一覧の track のものを保持する。
+                        // The song keeps the listed track's album and art when it has none.
                         Some(song) => {
                             let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
                             self.playing_as = Some(PlayingAs { generation, listed: track.id.clone(), song: song.clone() });
@@ -747,7 +747,7 @@ impl App {
                     };
                     self.show_in_media(&shown);
                     self.refresh_lyrics(shown);
-                    // 検索中に jam が始まった: 全員が host の upload を再生する。
+                    // A jam began while it was being looked up: everyone plays the host's upload.
                     if self.jam.active() {
                         self.play_listed_upload();
                     }
@@ -776,8 +776,8 @@ impl App {
                 match error {
                     Some(e) => self.toast(e),
                     None => {
-                        // sign in 後と同様にすべて reload するが、同じ sign in で同じ channels であり、
-                        // 変更されたのは使用するものだけである。
+                        // Everything reloads as after signing in, but it's the same sign-in
+                        // with the same channels: only which one is used changed.
                         let channels = self.channels.take().map(|c| crate::backend::Channels { current: page_id, epoch, ..c });
                         let asked = self.channels_asked;
                         self.on_resp(ctx, Resp::LoggedIn(true), now);
@@ -787,15 +787,15 @@ impl App {
                 }
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
-            // page が待っていたものだけが失敗理由を示し、別の request は示さない。
+            // Only what the page was waiting for says why it failed, not some other request.
             Resp::Error(e) => {
                 if self.page_waiting() {
                     self.offline = false;
                 }
                 self.on_error(e);
             }
-            // 戻る: Try again の場合と同様に、読み込めなかった page を読み込む。それでも
-            // 失敗する場合は、到達した間隔で確認を続ける。
+            // Back: the page that couldn't load loads, as Try again would. Should it still
+            // fail, the checks go on as far apart as they'd got.
             Resp::Reachable(true) if self.offline && self.load_failed => {
                 let wait = self.online_wait;
                 self.refresh();
@@ -806,15 +806,15 @@ impl App {
                 if self.page_waiting() {
                     self.offline = true;
                 }
-                // 既に Downloads にいる場合は、そこを指さない。
+                // On Downloads already, it doesn't point there.
                 let here = self.page == super::Page::Library(super::LibTab::Downloads);
                 self.on_error(super::offline_text(here).to_owned());
             }
         }
     }
 
-    /// 検索の次の page: 求められた結果にのみ追加し、その section が同じ token をまだ待っている場合にのみ
-    /// 追加する (その後に refresh や別の query があった場合は古い)。
+    /// A search's next page: only into the results it was asked for, and only if that
+    /// section still waits on the same token (a refresh or another query since, it's stale).
     #[allow(clippy::too_many_arguments)]
     fn more_search(&mut self, ctx: &egui::Context, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
         // 追加読み込みされた分も、その都度データ側で開始する。
@@ -832,21 +832,21 @@ impl App {
             return;
         }
         *loading = false;
-        // 自身を指す page は何度も求められることになる。
+        // A page that points back at itself would be asked for again and again.
         *more = continuation.filter(|next| *next != token);
-        // YouTube Music は page をまたいで行を繰り返す場合がある。list では各曲を一度だけ表示する。
+        // YouTube Music can repeat a row across pages; the list shows each song once.
         let mut seen: HashSet<String> = listed.iter().map(|t| t.id.clone()).collect();
         listed.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())));
     }
 
-    /// 表示中のものを置き換える home feed。
+    /// The home feed, replacing the one shown.
     fn on_home(&mut self, page: HomePage) {
-        // account menu が応答するまで (Req::Account)。
+        // Until the account menu answers (Req::Account).
         if self.account_avatar.is_none() {
             self.account_avatar = page.shelves.iter().find(|s| s.own).and_then(|s| s.strap_thumb.clone());
         }
         let mut chips = page.chips;
-        // feed 自体が有効な mood を示す。chips が送られない場合は bar を保持する。
+        // The feed marks the active mood itself; keep the bar when it doesn't send chips.
         if chips.is_empty() {
             chips = self.home.as_ref().map(|h| h.chips.clone()).unwrap_or_default();
         }
@@ -862,14 +862,14 @@ impl App {
         if self.page == Page::Home {
             self.loading = false;
         }
-        // mood で filter される場合を除き、次回起動用に保持する。
+        // Kept for the next launch, unless a mood filters it.
         if let Some(h) = self.home.as_ref().filter(|h| !self.home_mood && !h.shelves.is_empty() && !h.chips.iter().any(|c| c.selected)) {
             let cache = super::HomeCache { logged_in: self.logged_in, hl: self.locale.hl.to_owned(), gl: self.locale.gl.to_owned(), chips: h.chips.clone(), shelves: h.shelves.clone() };
             super::HomeCache::store(self.backend.data_dir(), Some(cache));
         }
     }
 
-    /// 他の version と一緒に like が移った曲: ここでも like されていない。
+    /// Songs whose likes went along with their other versions': not liked here either.
     fn other_half_unliked(&mut self, ids: impl IntoIterator<Item = String>) {
         for id in ids {
             self.ratings.invalidate(&id);
@@ -882,17 +882,17 @@ impl App {
         }
     }
 
-    /// Library › Downloads をまとめて読み取る: すべての file を確認する (disk 処理のため、表示時に行い、
-    /// 各曲が保存されるたびには行わない)。
+    /// Library › Downloads read whole: every file looked at (disk work, so on a visit,
+    /// not as each song lands).
     pub(super) fn read_downloads(&mut self) {
-        // 最初に数える: その間に保存された曲は見逃さず、次回に再度取り込む。
+        // Counted first: a song saved meanwhile is taken on again next time, not missed.
         self.downloads_seen = crate::downloads::saves();
         self.downloads = Some(crate::downloads::all());
     }
 
-    /// Library › Downloads は、読み取り後に保存された曲を index から先頭に取り込む
-    /// (他の file は確認しない)。新しい file が先に来るため、選択された行は移動する:
-    /// 同じ曲が選択されたままになる。
+    /// Library › Downloads takes on the songs saved since it was read, at the top, from
+    /// the index (no look at the other files). New files come first, so the picked rows
+    /// move: the same songs stay picked.
     fn reload_downloads(&mut self) {
         let Some(old) = self.downloads.take() else { return self.read_downloads() };
         let (seen, mut new) = crate::downloads::saved_since(self.downloads_seen);
@@ -913,9 +913,9 @@ impl App {
         self.downloads = Some(new);
     }
 
-    /// album、playlist、選択範囲の download が進んだ。開始時に toast を1回、終了時に toast を1回表示し、
-    /// 曲ごとに1回は表示しない: それらの page と Library › Downloads に
-    /// 進み具合が表示される。
+    /// Downloads of albums, playlists and selections moved on. One toast as each starts
+    /// and one as it ends, not one per song: their pages and Library › Downloads show
+    /// how far they are.
     fn on_download_runs(&mut self, runs: Vec<crate::backend::DownloadRun>) {
         let mut notes = Vec::new();
         for r in &runs {
@@ -930,7 +930,7 @@ impl App {
                 });
             }
         }
-        // 完了した list は "Downloaded" のために再度確認される。
+        // Lists that finished are looked at again for their "Downloaded".
         if runs.iter().any(|r| r.finished()) {
             self.all_downloaded.clear();
         }
@@ -945,15 +945,15 @@ impl App {
         }
     }
 
-    /// 多数の曲への like または unlike が完了した: `failed` は YouTube
-    /// Music に拒否されたものである。
+    /// Liking or unliking many songs at once has finished: `failed` are the ones YouTube
+    /// Music refused.
     fn on_liked_many(&mut self, video_ids: Vec<String>, failed: Vec<String>, like: bool) {
         for id in &failed {
             self.ratings.invalidate(id);
         }
         log::debug!("like={like} answered: {} taken, {} refused {:?}", video_ids.len(), failed.len(), failed.iter().take(5).collect::<Vec<_>>());
         self.lists.edits.confirm_likes(&video_ids, &failed);
-        // 拒否されたものは reload で元の状態に戻る。
+        // The refused ones come back as they were with a reload.
         if !failed.is_empty() {
             self.request_liked(true);
         }
@@ -976,10 +976,10 @@ impl App {
         self.toast(msg);
     }
 
-    /// 確認済みの playlist の変更を適用する。
+    /// Apply an acknowledged playlist change.
     fn on_playlist_changed(&mut self, id: String, change: PlaylistChange) {
         self.request_library();
-        // 取り込まれた sort は、その順序での reload を待つ。それ以外は sort を終了する。
+        // A sort taken waits on, for the reload in its order; anything else ends it.
         match self.sorting.get_mut(&id) {
             Some(w) if change == PlaylistChange::Sorted => w.taken(),
             _ => {
@@ -987,9 +987,9 @@ impl App {
             }
         }
         if change == PlaylistChange::Deleted {
-            // その読み込みも破棄され、queue はそれを待たなくなる。
+            // Its load is dropped too, and the queue stops waiting for it.
             self.lists.forget(&id);
-            // download したまま保持すると、起動のたびに読み込まれ、そのたびに失敗する。
+            // Kept downloaded, it would be loaded at every launch, and fail each time.
             self.kept_downloaded.retain(|k| *k != id);
             if self.queue.fill.as_ref().is_some_and(|f| f.id == id) {
                 self.queue.fill = None;
@@ -999,14 +999,14 @@ impl App {
             if change == PlaylistChange::Removed {
                 self.lists.edits.confirm_removal(&id);
             }
-            // 戻る (または再生する) ために保持する: reload する。削除後も YouTube Music に
-            // まだ一覧表示されているものは、到着時に破棄される。
+            // Kept for going back (or playing): reload it. What YouTube Music still
+            // lists after a removal is dropped as it arrives.
             if self.lists.known(&id) {
                 self.load_list(&id, false, true);
             }
         }
         let message = match change {
-            // それ以前の toast は Undo を提供する。
+            // Their earlier toasts offer Undo.
             PlaylistChange::Removed | PlaylistChange::Deleted => return,
             PlaylistChange::Added => crate::tr!("status-playlist-added"),
             PlaylistChange::Updated => crate::tr!("status-playlist-updated"),
@@ -1018,7 +1018,7 @@ impl App {
         self.toast(message);
     }
 
-    /// 曲を再生できなかった: skip するか、skip しても効果がない場合は停止する。
+    /// A song couldn't play: skip it, or stop when skipping can't help.
     fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>) {
         if generation == self.generation {
             if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
@@ -1028,8 +1028,8 @@ impl App {
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
             let has_next = !self.queue.at_end() && self.queue.index.is_some();
             let age_restricted = msg.contains("age-restricted") || msg.contains("confirm your age");
-            // account に問題がある場合は skip しても効果がない: このような album の残りも
-            // それを必要とする。代わりにその曲で停止する。
+            // Skipping can't help when the account is the problem: the rest of
+            // an album like this needs it too. Stop on the song instead.
             if let Some(block) = account_block(&msg, self.logged_in) {
                 self.skip_streak = 0;
                 self.toast(match block {
@@ -1040,25 +1040,25 @@ impl App {
             }
             let reason = if age_restricted { crate::tr!("status-age-restricted") } else { msg.as_str() };
             if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
-                // 再生できない1曲で queue を止めない。
+                // Don't stall the queue on one unplayable song.
                 self.skip_streak += 1;
                 self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
                 self.next();
             } else {
                 self.skip_streak = 0;
-                // 最後の曲: radio の次の曲が来たら、それに続けて再生する。
+                // The last song: radio's next songs, when they come, go on from it.
                 self.ended = !has_next;
                 self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
         }
     }
 
-    /// sign in または sign out: 前の account に属していたものは消え、新しい account の home、
-    /// library、like が読み込まれる。
+    /// Signed in or out: what belonged to the last account goes, and the new one's home,
+    /// library and likes load.
     fn on_logged_in(&mut self, v: bool, now: f64) {
-        // その間に行われた Undo は前の account のものだった: この account として送信しない。
+        // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
-        // その playlist への追加に関する質問も同様である。
+        // So is a question about adding to its playlist.
         if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
             self.dialog = None;
         }
@@ -1067,7 +1067,7 @@ impl App {
         self.logged_in = v;
         self.channels = None;
         self.channels_asked = None;
-        // 最近の検索は account に属する。
+        // Recent searches belong to the account.
         self.suggestions = Default::default();
         self.suggest_sel = None;
         self.forgetting = None;
@@ -1081,20 +1081,20 @@ impl App {
         self.history = None;
         self.uploads = None;
         self.scoped.clear();
-        // subscribe しているかどうかは、この account (または channel) が判断する。
+        // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;
         self.subscriptions = Default::default();
-        // 自分の playlist は別の account には異なる表示になり (private なものは一切表示されず)、
-        // その like はこの account のものではない。
+        // Your own playlists show differently (and private ones not at all) to another
+        // account, and its likes aren't this one's.
         self.lists.clear();
         self.lists.edits = Default::default();
         self.liked.clear();
-        // download したまま保持されている playlist は前の account (または channel) のもので、その private な
-        // ものである可能性がある: この account では読み込まない。download 済みのものは残る。
+        // The playlists kept downloaded are the last account's (or channel's), maybe its
+        // private ones: they aren't loaded for this one. What's downloaded stays.
         self.kept_downloaded.clear();
         self.queue.fill = None;
-        // queue の開始元は前の account のものだった: その Liked Music は
-        // 同じ id を持つこの account のものではない。
+        // What the queue was started from was the last account's: its Liked Music isn't
+        // this one's, which has the same id.
         self.queue_source = None;
         self.play_pending = None;
         (self.link_pending, self.link_preview) = (None, None);
@@ -1104,7 +1104,7 @@ impl App {
         self.home = None;
         self.home_loading = true;
         self.home_mood = false;
-        // 前の account のもの: 次回起動時はこの account のものを待つ。
+        // The last account's: the next launch waits for this one's.
         super::HomeCache::store(self.backend.data_dir(), None);
         self.backend.request(Req::Home(None));
         if v {
@@ -1115,8 +1115,8 @@ impl App {
         self.toast(if v { crate::tr!("status-signed-in") } else { crate::tr!("status-signed-out") });
     }
 
-    /// request が失敗した: それを待っていた page は待機をやめ、error が表示される。
-    /// page がまだ最初の data を待っているかどうか: 現在の error はその page 自体のものである。
+    /// A request failed: pages waiting for it stop waiting, and the error shows.
+    /// Whether the page is still waiting for its first data: an error now is its own.
     fn page_waiting(&self) -> bool {
         self.loading || (self.page == Page::Home && self.home_loading)
     }
@@ -1124,12 +1124,12 @@ impl App {
     fn on_error(&mut self, e: String) {
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
-            // 一度も読み込まれなかった場合は表示するものがない。
+            // Nothing to show if it never loaded.
             if info.is_none() {
                 self.dialog = None;
             }
         }
-        // まだ最初の data を待っている page は、永遠に読み込み続けるのではなく retry を表示する。
+        // A page still waiting for its first data shows a retry instead of loading forever.
         self.load_failed |= self.page_waiting();
         self.loading = false;
         self.home_loading = false;
@@ -1142,10 +1142,10 @@ impl App {
     }
 }
 
-/// 再生を停止するまでに連続して skip される再生できない曲の数。
+/// Unplayable songs skipped in a row before playback stops.
 const MAX_SKIPS: u32 = 3;
 
-/// 多数の曲の download が完了した際の結果。選択範囲の title は空である。
+/// What a finished download of many songs did. A selection has an empty title.
 fn download_summary(r: &crate::backend::DownloadRun, title: &str) -> String {
     let name = if title.is_empty() {
         String::new()
@@ -1196,9 +1196,9 @@ mod download_summary_tests {
     }
 }
 
-/// account が原因で曲が失敗した場合 (Premium 限定、または sign in が必要)、
-/// skip の代わりに表示する message: そのような album の残りも同じように
-/// 失敗する。
+/// When a song failed because of the account (Premium-only, or needs signing in),
+/// the message to show instead of skipping: the rest of an album like that fails the
+/// same way.
 enum AccountBlock {
     Premium,
     SignIn,

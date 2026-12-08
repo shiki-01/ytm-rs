@@ -1,49 +1,49 @@
-//! app 独自の title bar。system frame はなく、window buttons は右上に描かれ、
-//! window 上部の空いた部分で window を移動でき (double-click で最大化)、その edges で
-//! resize できる。Windows では常時有効である (winit は snapping に必要な window styles を保持するため、
-//! screen edge への drag や Win+arrows は引き続き動作する)。Linux では、desktop が
-//! Wayland window に frame を描かない場合 (GNOME)、または Settings › Window で求められた場合。
+//! The app's own title bar: no system frame, the window buttons drawn at the top right,
+//! the empty top of the window to move it by (double-click maximizes), and its edges to
+//! resize it by. On Windows always (winit keeps the window styles snapping needs, so
+//! dragging to a screen edge and Win+arrows still work). On Linux where the desktop
+//! draws no frame for a Wayland window (GNOME), or when Settings › Window asks for it.
 //!
-//! macOS では system の frame が残る (その corners、shadow、resizing、full screen) が、
-//! title strip は残らない。app は window の上端まで広がり、system の window
-//! buttons (traffic lights) は app 独自の上部 row の左側、その line 上に置かれる。
+//! On macOS the system's frame stays (its corners, shadow, resizing and full screen),
+//! but not its title strip: the app runs up to the window's top, and the system's window
+//! buttons (the traffic lights) sit at the left of the app's own top row, on its line.
 
 use egui::{Color32, CursorIcon, Id, Pos2, Rect, ResizeDirection, Sense, Stroke, Ui, ViewportCommand, pos2, vec2};
 
 use crate::theme;
 
-/// window の上部。search box の row を含む。その中央が、search box と logo が共有する
-/// line である。
+/// The top of the window, the search box's row included: its middle is the line the
+/// search box and the logo share.
 pub const HEIGHT: f32 = 56.0;
-/// window 右上の、window buttons を収める notch。window の上端から垂れ下がり、
-/// page がその横に置くものの高さはこれである。
+/// The notch at the window's top right that holds the window buttons, hanging from its
+/// top edge, and what a page puts beside them: this tall.
 const NOTCH_H: f32 = 32.0;
-/// notch 内の button と、その highlight が window の上端からどれだけ離れるか。notch の
-/// 下端からも離れる。
+/// A button in the notch, and how far its highlight stays from the window's top: clear
+/// of the notch's bottom edge too.
 pub const NOTCH_BUTTON: egui::Vec2 = vec2(30.0, 24.0);
 const NOTCH_TOP: f32 = 3.0;
 const NOTCH_GAP: f32 = 2.0;
-/// window の edge から最も外側の button までと、notch の曲がった側から
-/// 最も内側の button まで。後者は curve を避ける。
+/// From the window's edge to the outermost button, and from the notch's curved side to
+/// its innermost one, which clears the curve.
 const NOTCH_PAD_EDGE: f32 = 3.0;
 const NOTCH_PAD_IN: f32 = 8.0;
-/// notch が window の上端と接する curve と、その丸い下部の corner。
+/// The curve where the notch meets the window's top edge, and its rounded bottom corner.
 const NOTCH_FLARE: f32 = 8.0;
 const NOTCH_CURVE: f32 = 14.0;
-/// window buttons と、page が notch に置くものの間。細い line。
+/// Between the window buttons and what a page puts in the notch: a thin line.
 const NOTCH_SEP: f32 = 7.0;
 const BUTTONS_W: f32 = 3.0 * NOTCH_BUTTON.x + 2.0 * NOTCH_GAP;
-/// Windows が描くような classic window button の幅。title bar の全高。
+/// A classic window button's width, as Windows draws them: the title bar's full height.
 const CLASSIC_BUTTON_W: f32 = 46.0;
-/// window の edge から resizing が始まる距離と、corner に沿った距離。
+/// How far in from the window's edge resizing starts, and along a corner.
 const EDGE: f32 = 5.0;
 const CORNER: f32 = 14.0;
 
-/// Linux: title bar を誰が描くか (Settings › Window)。window は settings の読み込み前に
-/// frame の有無を決めて作られるため、data folder 内の `titlebar` に保存される。
+/// Linux: who draws the title bar (Settings › Window), saved in `titlebar` in the data
+/// folder since the window is made with or without a frame before settings load.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Choice {
-    /// desktop が frame を描かない場所では app のもの、それ以外では system のもの。
+    /// The app's where the desktop draws none, the system's elsewhere.
     #[default]
     Auto,
     Own,
@@ -78,19 +78,19 @@ impl Choice {
         std::fs::write(data_dir.join("titlebar"), key)
     }
 
-    /// この選択で Linux 上で app が title bar を描くかどうか。`wayland`:
-    /// window が Wayland のもの。`desktop`: `XDG_CURRENT_DESKTOP`。
+    /// Whether the app draws the title bar on Linux with this choice. `wayland`: the
+    /// window is a Wayland one; `desktop`: `XDG_CURRENT_DESKTOP`.
     pub fn own(self, wayland: bool, desktop: &str) -> bool {
         match self {
             Self::Own => true,
             Self::System => false,
-            // GNOME は Wayland windows の周囲に frame を描かない (xdg-decoration がない) ため、
-            // winit が代わりに描くものは素の strip である。X11 windows には frame が付く。
+            // GNOME draws no frame around Wayland windows (it has no xdg-decoration),
+            // and what winit draws in its place is a bare strip. X11 windows get one.
             Self::Auto => wayland && desktop.split(':').any(|d| d.trim().eq_ignore_ascii_case("gnome")),
         }
     }
 
-    /// [`Self::own`] と同様。この session について。
+    /// As [`Self::own`], for this session.
     pub fn own_here(self) -> bool {
         self.own(crate::wayland_window(), &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
     }
@@ -98,38 +98,38 @@ impl Choice {
 
 static CUSTOM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-/// window が作られる前に、この実行で title bar を誰が描くかを確定させる。
+/// Settle who draws this run's title bar, before the window is made.
 pub fn init(data_dir: &std::path::Path) {
     let _ = CUSTOM.set(decide(data_dir));
 }
 
-/// traffic lights の左端が来る位置と、window 左上にそれらが占める空間
-/// (lights と、その前と同じだけの後ろの空間)。
+/// Where the traffic lights' left edge goes, and the room they take at the window's
+/// top left (the lights, and as much again after them as before).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LIGHTS_X: f32 = 20.0;
 const LIGHTS_W: f32 = 84.0;
 
-/// 3つの window buttons。最初のものの左端から最後のものの右端まで
-/// (macOS 26 のもの。それ以前は少し狭い)。`LIGHTS_W` は左上にそれらのために
-/// 確保される空間であり、これは buttons 自体である。
+/// The three window buttons, from the left edge of the first to the right edge of the
+/// last (macOS 26's; earlier ones are a little narrower). `LIGHTS_W` is the room kept
+/// for them at the top left; this is the buttons alone.
 const LIGHTS_SPAN: f32 = 60.0;
 
-/// sidebar の icon rail が取りうる最小の幅。macOS では window buttons がその上部に重なり、
-/// その前と同じだけの後ろの空間があるため、その edge が buttons に接しない。
-/// fullscreen では buttons は隠れるが、この幅は維持され、
-/// 入出時に rail が跳ねない。
+/// The narrowest the sidebar's icon rail can be: on macOS the window buttons sit over its
+/// top, with as much room after them as before, so its edge doesn't run up against them.
+/// It stays this wide in fullscreen, where they're hidden, so the rail doesn't jump going
+/// in and out.
 pub fn rail_min() -> f32 {
     if inset() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
 }
 
-/// macOS: system の window buttons が app の上部 row に重なり、system の title strip は
-/// なくなる。`YTM_NATIVE_TITLEBAR` は strip を保持する。
+/// macOS: the system's window buttons over the app's top row, the system's title strip
+/// gone. `YTM_NATIVE_TITLEBAR` keeps the strip.
 pub fn inset() -> bool {
     cfg!(target_os = "macos") && std::env::var_os("YTM_NATIVE_TITLEBAR").is_none()
 }
 
-/// window の上部が app の 56 point の row で、window buttons がその line 上にあるかどうか。
-/// app 独自の title bar、または app に重なる macOS の buttons のいずれか。
+/// Whether the window's top is the app's 56-point row, the window buttons on its line:
+/// the app's own title bar, or macOS's buttons over the app.
 pub fn own_row() -> bool {
     custom() || inset()
 }
@@ -144,26 +144,26 @@ fn decide(data_dir: &std::path::Path) -> bool {
     cfg!(windows)
 }
 
-/// app が title bar を自身で描くかどうか。Windows、および [`init`] が確定した Linux。
-/// ただし `YTM_NATIVE_TITLEBAR` が system のものを求める場合は除く。
+/// Whether the app draws the title bar itself: on Windows, and on Linux as [`init`]
+/// settled it, unless `YTM_NATIVE_TITLEBAR` asks for the system's.
 pub fn custom() -> bool {
     *CUSTOM.get_or_init(|| cfg!(windows) && std::env::var_os("YTM_NATIVE_TITLEBAR").is_none())
 }
 
-/// full screen には title bar がない。app 独自の full screen (`crate::fullscreen`) は winit を
-/// 経由しないため、app は描画の1 frame 前に、それが有効であることを伝える。
+/// Full screen has no title bar. The app's own full screen (`crate::fullscreen`) goes
+/// around winit, so the app says when it's on, once a frame before drawing.
 pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("titlebar-fullscreen"), on));
 }
 
-/// app の上部 row が今 title bar である。full screen ではそうではない。
+/// The app's top row is the title bar now: not in full screen.
 fn shown(ctx: &egui::Context) -> bool {
     own_row() && !ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-fullscreen")).unwrap_or(false)) && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
 }
 
-/// Settings › Appearance › Classic title bar。window buttons は notch 以前のように
-/// 右上に四角く並び、notch に入っていたものはその page に戻る。描画の
-/// 1 frame 前に設定される。
+/// Settings › Appearance › Classic title bar: the window buttons square along the top
+/// right, as before the notch, and what went in the notch back in its page. Once a
+/// frame before drawing.
 pub fn set_classic(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("titlebar-classic"), on));
 }
@@ -176,16 +176,16 @@ fn maximized(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().maximized.unwrap_or(false))
 }
 
-/// page の buttons がどちらの上部 corner に入るか。右の window buttons の notch、または
-/// 左の独自のもの。
+/// Which top corner a page's buttons go in: the window buttons' notch at the right, or
+/// one of their own at the left.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Side {
     Start,
     End,
 }
 
-/// 各 notch に pages が確保した空間の量。この pass と前回。notch を埋める page より前に描かれた row は、
-/// それでもそれを避ける。
+/// How much room pages have taken in each notch, this pass and the last: a row drawn
+/// before the page that fills the notch keeps clear of it all the same.
 #[derive(Clone, Copy, Default)]
 struct Taken {
     pass: u64,
@@ -200,21 +200,21 @@ fn taken(ctx: &egui::Context) -> Taken {
     if t.pass == pass { t } else { Taken { pass, end: 0.0, start: 0.0, last_end: t.end } }
 }
 
-/// gaps を含め、pages が notch に置くものの幅。
+/// The width of what pages put in a notch, the gaps between them included.
 fn items_w(taken: f32) -> f32 {
     (taken - NOTCH_GAP).max(0.0)
 }
 
-/// notch 自体の部分。window の上端への curve は含まない。右では window buttons と
-/// その横にあるもの、左では page のもの。title bar がない間 (full screen) は None で、
-/// 左のものに何もない場合も None。
+/// The notch's own part, not its curve into the window's top edge: the window buttons
+/// and what's beside them at the right, or a page's at the left. None while there's no
+/// title bar (full screen), or nothing in the left one.
 fn notch_body(ctx: &egui::Context, side: Side, end: f32, start: f32) -> Option<Rect> {
     if !notch_shown(ctx) {
         return None;
     }
     let s = ctx.viewport_rect();
     let px = 1.0 / ctx.pixels_per_point();
-    // 整数 pixel 上に置く。その直線の edges は sharp なままとなり、継ぎ目なく curve に接する。
+    // On whole pixels: its straight edges stay sharp, and meet the curve without a seam.
     let snap = |x: f32| (x / px).round() * px;
     match side {
         Side::End => {
@@ -229,8 +229,8 @@ fn notch_body(ctx: &egui::Context, side: Side, end: f32, start: f32) -> Option<R
     }
 }
 
-/// window buttons の notch (その curve を含む)、または classic buttons の corner。その右上に描かれるものは
-/// それを避ける。
+/// The window buttons' notch, its curve included, or the classic buttons' corner: what's
+/// drawn at the top right stays clear of it.
 pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
     if classic(ctx) {
         return classic_rect(ctx);
@@ -239,7 +239,7 @@ pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
     notch_body(ctx, Side::End, t.end.max(t.last_end), 0.0).map(|b| b.with_min_x(b.left() - NOTCH_FLARE))
 }
 
-/// notches が描かれる layer と、その中身のためにそのすぐ上にある layer。
+/// The layer the notches are painted on, and the one just above it for what's in them.
 fn notch_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
 }
@@ -248,9 +248,9 @@ fn notch_items_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("notch-items"))
 }
 
-/// notch 内の page の buttons のための `w` points の空間。window の edge から内側へ配置され
-/// (右のものでは右から左へ)、notch の layer 上に置かれる。title bar がない間は none。
-/// この pass の各呼び出しはさらに内側へ進み、notch はそれらを収めるために広がる。
+/// Room for `w` points of a page's buttons in a notch, laid out from the window's edge
+/// inwards (right to left in the right one), on the notch's layer: none while there's no
+/// title bar. Each call this pass goes further in; the notch grows to hold them.
 pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
     let ctx = ui.ctx();
     if !notch_shown(ctx) {
@@ -271,25 +271,25 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
         }
     };
     ctx.data_mut(|d| d.insert_temp(Id::unique("notch-taken"), t));
-    // notch の上に置く。notch は pass の最後に描かれるためである。
+    // Over the notch, which is painted at the end of the pass.
     ctx.set_sublayer(notch_layer(), notch_items_layer());
     let rect = Rect::from_x_y_ranges(x0..=x1, s.top() + NOTCH_TOP..=s.top() + NOTCH_TOP + NOTCH_BUTTON.y);
     let mut child = ui.new_child(egui::UiBuilder::new().layer_id(notch_items_layer()).max_rect(rect).layout(layout));
     child.set_clip_rect(s);
-    // notch は、それを置いたもの (Now playing が上がってくること) とともに fade や slide はしない。
+    // The notch doesn't fade or slide with what put them there (now playing coming up).
     child.set_opacity(1.0);
-    // ちょうど `w` の幅。caller が自身で buttons の間隔を決める。
+    // Exactly `w` wide: the caller spaces its buttons itself.
     child.spacing_mut().item_spacing.x = 0.0;
     Some(child)
 }
 
-/// notches が表示されているかどうか。app 独自の title bar で、classic ではなく、full screen でもない場合。
-/// 表示されている間、それらに入るものは page 内の元の場所には決して戻らない。
+/// Whether the notches are up: the app's own title bar, not classic, not in full screen.
+/// While they are, what goes in them never goes back to its place in the page.
 pub fn notch_shown(ctx: &egui::Context) -> bool {
     custom() && shown(ctx) && !classic(ctx)
 }
 
-/// classic window buttons の corner。title bar の全高。
+/// The classic window buttons' corner, the title bar's full height.
 fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
     (custom() && shown(ctx)).then(|| {
         let screen = ctx.viewport_rect();
@@ -297,14 +297,14 @@ fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
     })
 }
 
-/// notch 内の highlighted button の後ろの fill。
+/// The fill behind a highlighted button in a notch.
 pub fn notch_highlight(ui: &Ui, r: Rect, h: f32, down: bool) {
     if h > 0.0 {
         ui.painter().rect_filled(r, 7.0, theme::glass(if down { 0.20 } else { 0.14 } * h));
     }
 }
 
-/// window buttons の大きさの icon button。notch 用。
+/// An icon button the size of the window buttons, for a notch.
 pub fn notch_button(ui: &mut Ui, glyph: char, size: f32, name: &str, on: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(NOTCH_BUTTON, Sense::click());
     let resp = super::widgets::named(resp, name).on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand);
@@ -315,7 +315,7 @@ pub fn notch_button(ui: &mut Ui, glyph: char, size: f32, name: &str, on: bool) -
     resp
 }
 
-/// notch に合う chip。`selected` の間は白。
+/// A chip that fits a notch: white while `selected`.
 pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(12.5), Color32::PLACEHOLDER);
     let (r, resp) = ui.allocate_exact_size(vec2(text.size().x + 22.0, NOTCH_BUTTON.y), Sense::click());
@@ -329,20 +329,20 @@ pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     resp
 }
 
-/// notches。その後ろにあるものより暗く、その colour で。light pages ではより明るく。
+/// The notches: darker than what's behind them, in its colour; lighter on light pages.
 fn notch_fill() -> Color32 {
     if theme::light() { theme::with_alpha(Color32::WHITE, 0.55) } else { theme::with_alpha(Color32::BLACK, 0.42) }
 }
 
-/// notch。`body` と、その横で window の上端と接する curve。
+/// A notch: `body` and the curve where it meets the window's top edge, beside it.
 fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
     let corner = match side {
         Side::End => egui::CornerRadius { sw: NOTCH_CURVE as u8, ..Default::default() },
         Side::Start => egui::CornerRadius { se: NOTCH_CURVE as u8, ..Default::default() },
     };
     painter.rect_filled(body, corner, fill);
-    // curve。notch の側面と window の上端の間の corner から、
-    // 四分円を差し引いたもので、その arc は1 pixel にわたって柔らかくされる。
+    // The curve: the corner between the notch's side and the window's top, less a
+    // quarter circle, its arc softened over a pixel.
     let px = 1.0 / painter.ctx().pixels_per_point();
     let (k, c, from, to) = match side {
         Side::End => (body.left_top(), pos2(body.left() - NOTCH_FLARE, body.top() + NOTCH_FLARE), -std::f32::consts::FRAC_PI_2, 0.0),
@@ -367,32 +367,32 @@ fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
     painter.add(mesh);
 }
 
-/// window 上部にある高さ `row` の row の上の top margin。`normal`、または app の
-/// title bar の場合は window buttons の line の中央に合わせるもの。
+/// The top margin above a row `row` tall at the top of the window: `normal`, or with the
+/// app's title bar what centres it on the window buttons' line.
 pub fn top_margin(normal: i8, row: f32) -> i8 {
     if own_row() { ((HEIGHT - row) / 2.0).round() as i8 } else { normal }
 }
 
-/// `row` (上部に沿った strip) のどれだけを window buttons が右から覆うか。
+/// How much of `row` (a strip along the top) the window buttons cover from its right.
 fn overlap(ctx: &egui::Context, row: Rect) -> f32 {
     buttons_rect(ctx).map_or(0.0, |b| (row.right() - b.left()).max(0.0))
 }
 
-/// 上部に沿った row の右側に空ける空間。`normal`、または
-/// window buttons がその末端を覆う場合はその横に置く。
+/// The space to leave at the right of a row along the top: `normal`, or beside the
+/// window buttons when they cover its end.
 pub fn right_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     let o = overlap(ctx, row);
     if o > 0.0 { o + 10.0 } else { normal }
 }
 
-/// macOS: traffic lights の corner。window の左上にあり、そこに描かれるものは
-/// それを避ける。full screen では None で、そこには存在しない。
+/// macOS: the traffic lights' corner, at the window's top left, which what's drawn
+/// there stays clear of. None in full screen, which has none.
 pub fn lights_rect(ctx: &egui::Context) -> Option<Rect> {
     (inset() && shown(ctx)).then(|| Rect::from_min_size(ctx.viewport_rect().min, vec2(LIGHTS_W, HEIGHT)))
 }
 
-/// 上部に沿った row の左側に空ける空間。`normal`、または traffic
-/// lights がその始まりに重なる場合はそれを過ぎた位置に置く。
+/// The space to leave at the left of a row along the top: `normal`, or past the traffic
+/// lights when they're over its start.
 pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     match lights_rect(ctx) {
         Some(l) if row.left() < l.right() && row.top() < l.bottom() => (l.right() - row.left()).max(normal),
@@ -400,21 +400,21 @@ pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     }
 }
 
-/// traffic lights が上部 row を独占できるよう、sidebar の content がどれだけ下から始まるか。
-/// traffic lights、sidebar の menu button、logo は横に並ぶと収まらないためである。
+/// How far down the sidebar's content starts so the traffic lights have the top row to
+/// themselves: they and the sidebar's menu button and logo don't fit side by side.
 pub fn below_lights(ctx: &egui::Context) -> f32 {
     if lights_rect(ctx).is_some() { HEIGHT } else { 0.0 }
 }
 
-/// 描画前、frame ごとに一度。macOS は traffic lights を app の上部 row に保持し、
-/// Windows は maximize button がどこにあったかを、それが再び描かれるまで忘れる (mini
-/// player や full screen ではそうではない)。`full`: full window が表示されている (mini player は
-/// system の title strip を保持する)。それらの間を切り替え中は None。
+/// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and
+/// Windows forgets where the maximize button was until it's drawn again (not in the mini
+/// player or full screen). `full`: the full window is up (the mini player keeps the
+/// system's title strip), None while switching between them.
 ///
-/// macOS は、window を再び layout する際に、
-/// それらを独自の title strip が置く位置に戻す (resize、full screen の終了、mini player の後に frame が戻る)。そして
-/// それは変更のために描かれた frame の後に来ることがある。そのため、変更の直後しばらくの間は、
-/// それらが所定の位置に収まるまで、1秒に数回再確認される。
+/// macOS puts them back where its own title strip would have them when it lays the
+/// window out again (resized, full screen left, the frame back after the mini player),
+/// and that can come after the frame drawn for the change. So for a moment after one,
+/// it's looked at again a few times a second, until they stay put.
 pub fn sync(ctx: &egui::Context, full: Option<bool>) {
     #[cfg(windows)]
     frame::snap_forget();
@@ -434,21 +434,21 @@ pub fn sync(ctx: &egui::Context, full: Option<bool>) {
     let _ = (ctx, full);
 }
 
-/// その上に他に何も pointer を取らない `rect` で window を移動する。double-click で
-/// 最大化または復元する。その strip 上に描かれるものより前に呼ぶ。
+/// Move the window by `rect` where nothing else on it takes the pointer; double-click
+/// maximizes or restores it. Call it before what's drawn on that strip.
 ///
-/// click のみを感知する。egui は drag を、その下で drag を感知するものに渡す。button はそうしないため、
-/// Back を押してから移動した press が window を移動させてしまうことがある。それを移動させるのは、
-/// ここに着地した press であり (上に click 可能なものはない)、press
-/// 自体で記録され (egui は、click 専用のものへの press を、click には遠すぎるほど移動すると忘れる)、
-/// その後 drag される。focus 可能ではない。Tab はそれを skip する。
+/// It only senses clicks: egui gives a drag to whatever senses drags under a button
+/// that doesn't, so a press on Back that then moved would move the window. What moves
+/// it is a press that landed here (nothing clickable on top), noted on the press
+/// itself (egui forgets a press on something click-only once it moves too far for a
+/// click), and then dragged. Not focusable: Tab skips it.
 pub fn drag_area(ui: &Ui, rect: Rect, id: &str) {
     if !shown(ui.ctx()) {
         return;
     }
     if toggles(ui, &drag_strip(ui, rect, id)) {
         let max = maximized(ui.ctx());
-        // macOS: title bar の double-click について System Settings › Desktop & Dock が示す内容。
+        // macOS: what System Settings › Desktop & Dock says a double-click on a title bar does.
         #[cfg(target_os = "macos")]
         match mac::double_click() {
             mac::DoubleClick::Minimize => return ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
@@ -459,17 +459,17 @@ pub fn drag_area(ui: &Ui, rect: Rect, id: &str) {
     }
 }
 
-/// strip `resp` への click が window を最大化または復元するかどうか。指の場合は
-/// [`double_tapped`] のみによる。egui は taps も clicks として数えるため、その double-click も認めると、
-/// 素早い3回目の tap で window が元に戻ってしまう。
+/// Whether a click on the strip `resp` maximizes or restores the window: a finger's by
+/// [`double_tapped`] alone. egui counts taps as clicks too, so letting its double-click in
+/// as well would toggle the window back on a quick third tap.
 fn toggles(ui: &Ui, resp: &egui::Response) -> bool {
     let finger = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. })));
     if finger { double_tapped(ui, resp) } else { resp.double_clicked() }
 }
 
-/// `resp` への指の double tap。指は mouse の click より正確には着地せず、
-/// egui の double-click は両方の clicks が6 points 以内かつ0.3秒以内であることを求める (#190)。tap は
-/// 前の tap から touch target の幅以内、かつ GNOME の double-click 時間以内であれば数えられる。
+/// A finger's double tap on `resp`. A finger lands less exactly than a mouse clicks, and
+/// egui's double-click wants both clicks within 6 points and 0.3 s (#190): a tap counts
+/// within a touch target's width of the one before, and GNOME's double-click time.
 fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
     const DELAY: f64 = 0.4;
     const NEAR: f32 = 48.0;
@@ -478,7 +478,7 @@ fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
     let id = resp.id.with("tap");
     let double = ui.data(|d| d.get_temp::<(f64, Pos2)>(id)).is_some_and(|(t, p)| now - t < DELAY && p.distance(at) < NEAR);
     ui.data_mut(|d| {
-        // 3回目の tap は、元に戻すのではなく、最初からやり直す。
+        // A third tap starts over, rather than toggling back.
         if double {
             d.remove::<(f64, Pos2)>(id);
         } else {
@@ -488,8 +488,8 @@ fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
     double
 }
 
-/// double-click なしの [`drag_area`]。system の frame の有無にかかわらない (mini
-/// player はどこでもその background で移動する)。caller の double-click のための response。
+/// [`drag_area`] without the double-click, with or without the system's frame (the mini
+/// player moves by its background everywhere): the response, for the caller's double-click.
 pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
@@ -501,7 +501,7 @@ pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
         ui.ctx().data_mut(|d| d.remove::<bool>(pressed_here));
     }
     if !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
-        // 一度だけ。system は button が離されるまで window を移動する。
+        // Once: the system moves the window until the button is let go.
         let from = ui.input(|i| i.pointer.press_origin().map(|p| p * i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
         if !from.is_some_and(crate::fullscreen::start_drag) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -510,21 +510,21 @@ pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
     resp
 }
 
-/// window の右 edge にある scroll bar が、window の右 edge からどれだけ内側に置かれるか。
-/// window を resize する edge を避けるためである。
+/// How far in from the window's right edge a scroll bar there sits, clear of the edge
+/// that resizes the window.
 pub fn edge_inset() -> f32 {
     if custom() { EDGE } else { 0.0 }
 }
 
-/// 右上の notch 内の window button のための interactive hit area。window の
-/// 上端、notch の下端まで届き、Close については window の右端まで届く。そのため、
-/// 最大化中に pointer を corner へ投げ入れても Close が highlight され click される。
+/// Interactive hit area for a window button inside the top-right notch: reaches the
+/// window's top edge, the notch's bottom, and for Close the window's right edge so throwing
+/// the pointer into the corner while maximized still highlights and clicks Close.
 fn window_button_hit(r: Rect, screen: Rect, notch_bottom: f32, close: bool) -> Rect {
     Rect::from_min_max(pos2(r.left(), screen.top()), pos2(if close { screen.right() } else { r.right() }, notch_bottom))
 }
 
-/// notches と、右のものの中の minimize、maximize または restore、close。pass の最後に、
-/// pages がそれらに置くものを置いた後に行う。
+/// The notches, and in the right one minimize, maximize or restore, and close. Last in
+/// the pass, once pages have put what they will in them.
 pub fn window_buttons(ctx: &egui::Context) {
     if classic(ctx) {
         return classic_buttons(ctx);
@@ -534,11 +534,11 @@ pub fn window_buttons(ctx: &egui::Context) {
     let start = notch_body(ctx, Side::Start, 0.0, t.start);
     let max = maximized(ctx);
     let screen = ctx.viewport_rect();
-    // layer はこの area のものであるため、pages が notch に置くもの (そのすぐ上) はそれとともに移動する。
+    // The layer is this area's, so what pages put in the notch (just above it) moves with it.
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
         let fill = notch_fill();
-        // notches も、その buttons の間で window を移動する。
+        // The notches move the window too, between their buttons.
         for (b, side) in [(Some(body), Side::End), (start, Side::Start)] {
             let Some(b) = b else { continue };
             paint_notch(ui.painter(), b, side, fill);
@@ -568,18 +568,18 @@ pub fn window_buttons(ctx: &egui::Context) {
     });
 }
 
-/// classic window buttons。四角く、右上に横に並び、title bar の
-/// 全高で、Windows が描くとおりである。
+/// The classic window buttons: square, side by side at the top right, the title bar's
+/// full height, as Windows draws them.
 fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, HEIGHT));
-            // Close は window の右端まで届くため、最大化中に corner へ投げ入れられた pointer でも
-            // それを click できる。
+            // Close reaches the window's right edge, so the pointer thrown into the corner
+            // while maximized still clicks it.
             let hit = if kind == Kind::Close { r.with_max_x(ctx.viewport_rect().right()) } else { r };
-            // notch の ids ではない。切り替えを通じて保持された click が、今その下にあるものに着地してはならないためである。
+            // Not the notch's ids: a click held through the switch mustn't land on what's under it now.
             let resp = super::widgets::named(ui.interact(hit, Id::unique(("classic-window-button", i)), Sense::click()), name);
             let top = ctx.viewport_rect().top() + if max { 0.0 } else { EDGE };
             let snap = if kind.maximizes() { snap(ui, r.with_min_y(top)) } else { Snap::default() };
@@ -594,7 +594,7 @@ fn classic_buttons(ctx: &egui::Context) {
     });
 }
 
-/// Minimize、maximize または restore (`max`: window が最大化されている)、close。それらの名前付き。
+/// Minimize, maximize or restore (`max`: the window is maximized), and close, with their names.
 fn kinds(max: bool) -> [(Kind, &'static str); 3] {
     [
         (Kind::Minimize, crate::tr!("window-minimize")),
@@ -626,8 +626,8 @@ impl Kind {
     }
 }
 
-/// maximize button 上の pointer について Windows 11 が知らせる内容。Windows はそこを、その snap layouts のために
-/// 自側のものとして扱うため、egui は pointer が離れたように見る。他では何もない。
+/// What Windows 11 tells of the pointer over the maximize button, which it takes for its
+/// own there (for its snap layouts) so egui sees the pointer leave. Nothing elsewhere.
 #[derive(Clone, Copy, Default)]
 struct Snap {
     hovered: bool,
@@ -635,8 +635,8 @@ struct Snap {
     clicked: bool,
 }
 
-/// この frame で、Windows 11 に window の maximize button として `hit` (points 単位) を扱わせる。
-/// それに hover すると snap layouts が表示されるためである。
+/// Have Windows 11 take `hit` (in points) for the window's maximize button this frame,
+/// so hovering it shows the snap layouts.
 fn snap(ui: &Ui, hit: Rect) -> Snap {
     #[cfg(windows)]
     return frame::snap(ui, hit);
@@ -647,14 +647,14 @@ fn snap(ui: &Ui, hit: Rect) -> Snap {
     }
 }
 
-/// `r` 内の window button。notch 内では丸く、または四角く `classic` である。
+/// A window button in `r`: rounded in the notch, or square and `classic`.
 fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response, snap: Snap, classic: bool) {
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || snap.hovered, 0.1);
     let down = resp.is_pointer_button_down_on() || snap.down;
     let p = ui.painter();
     let radius = if classic { 0.0 } else { 7.0 };
     let fg = if kind == Kind::Close {
-        // Windows 自身の close の赤と、保持されている間はより暗い赤。
+        // Windows' own close red, and a darker one while held.
         let red = match (classic, down) {
             (true, true) => Color32::from_rgb(0x94, 0x1F, 0x15),
             (true, false) => Color32::from_rgb(0xC4, 0x2B, 0x1C),
@@ -673,7 +673,7 @@ fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response, snap: Snap,
         }
         theme::lerp_color(theme::text_dim(), theme::text(), h)
     };
-    // 細い glyphs。横10 points。整数 pixel 上に置き、sharp なままにする。
+    // Thin glyphs, ten points across, on whole pixels so they stay sharp.
     let px = 1.0 / ui.ctx().pixels_per_point();
     let snap = |p: Pos2| pos2((p.x / px).round() * px + px / 2.0, (p.y / px).round() * px + px / 2.0);
     let c = snap(r.center());
@@ -687,7 +687,7 @@ fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response, snap: Snap,
         }
         Kind::Restore => {
             p.rect_stroke(Rect::from_center_size(c + vec2(-1.0, 1.0), vec2(8.0, 8.0)), if classic { 1.0 } else { 1.5 }, s, egui::StrokeKind::Middle);
-            // 後ろの window。その上端と右端が、前のものの先に表示される。
+            // The window behind: its top and right edges, showing past the front one.
             let b = Rect::from_center_size(c + vec2(1.0, -1.0), vec2(8.0, 8.0));
             p.line_segment([pos2(b.left() + 2.0, b.top()), b.right_top()], s);
             p.line_segment([b.right_top(), pos2(b.right(), b.bottom() - 2.0)], s);
@@ -699,19 +699,19 @@ fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response, snap: Snap,
     }
 }
 
-/// window の edges と corners で resize する (最大化中はしない)。最後に、すべてのものの上に描かれるが、
-/// 数 points の深さだけである。
+/// Resize by the window's edges and corners (not while maximized). Drawn last, above
+/// everything, but only a few points deep.
 pub fn resize_edges(ctx: &egui::Context) {
     edges(ctx, false);
 }
 
-/// 左右の edges のみで resize する。mini player はその contents の高さであるためである。
+/// Resize by the left and right edges only: the mini player is as tall as its contents.
 pub fn resize_sides(ctx: &egui::Context) {
     edges(ctx, true);
 }
 
 fn edges(ctx: &egui::Context, sides_only: bool) {
-    // macOS は自身の frame を resize する。
+    // macOS resizes its own frame.
     if !custom() || !shown(ctx) || maximized(ctx) {
         return;
     }
@@ -731,10 +731,10 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
         (Rect::from_min_max(pos2(r - CORNER, b - EDGE), pos2(r, b)), ResizeDirection::SouthEast, CursorIcon::ResizeSouthEast),
         (Rect::from_min_max(pos2(r - EDGE, b - CORNER), pos2(r, b)), ResizeDirection::SouthEast, CursorIcon::ResizeSouthEast),
     ];
-    // `window-buttons` と `notch-items` の上 (どちらも `Order::Foreground` で、click で最前面に移動する)。
-    // 入力を受け取るのは下の細い strips のみである。各々は clicks と drags の両方を感知し
-    // (focus なしで)、その下の buttons や notch drag strips が、外側の resize edge 上でも
-    // hover や trigger を起こさないようにする。
+    // Above `window-buttons` and `notch-items` (both `Order::Foreground`, which move to top
+    // on click). Only the thin strips below take input. Each senses both clicks and drags
+    // (without focus) so buttons and notch drag strips underneath don't also hover or
+    // trigger on the outer resize edge.
     egui::Area::new(Id::unique("resize-edges"))
         .order(egui::Order::Tooltip)
         .sense(Sense::hover())
@@ -746,11 +746,11 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
                 if sides_only && !side {
                     continue;
                 }
-                // sides は、他に何もない場合は全高にわたる。
+                // The sides run the full height when they're all there is.
                 let rect = if sides_only { Rect::from_x_y_ranges(rect.x_range(), s.y_range()) } else { rect };
-                // focus 可能ではない。そうでなければ Tab のために名前のない stops が12個できる。
+                // Not focusable: twelve unnamed stops for Tab otherwise.
                 let resp = ui.interact(rect, Id::unique(("resize-edge", i)), Sense::CLICK | Sense::DRAG).on_hover_cursor(cursor);
-                // press 自体で。edge が pointer に遅れないためである。
+                // On the press itself, so the edge doesn't lag behind the pointer.
                 if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
                     ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
                 }
@@ -758,17 +758,17 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
         });
 }
 
-/// main window。`main` から得る。その全体の area が app の描画用である。
+/// The main window, from `main`: its whole area is the app's to draw on.
 ///
-/// winit の frameless window は上部に沿って1 pixel の system frame を保持する (window の
-/// 描画可能 area を1 pixel 下へ移動し、Windows が drop shadow を描き続けるようにする)。そしてそれは
-/// app の上に暗い line として現れる。ここではその shift が元に戻されるため、描画可能 area は
-/// window 全体となり、shadow は代わりに下部に沿った1 pixel の frame から
-/// 得られる。その frame は app の最下部 row の下にあり、app は常にそれを
-/// 不透明に描くため、決して現れない。winit が決めるその他の内容 (最大化時の work area) は
-/// そのままである。
+/// winit's frameless window keeps a one-pixel system frame along the top (it moves the
+/// window's drawable area down a pixel so Windows still draws the drop shadow), and that
+/// shows as a darker line above the app. Here that shift is undone, so the drawable area
+/// is the whole window, and the shadow comes from a one-pixel frame along the bottom
+/// instead. That frame sits under the app's bottom row, which the app always paints
+/// opaque, so it never shows. Anything else winit decides (the work area when maximized)
+/// stays as it is.
 ///
-/// `gl_vendor` は、OpenGL が描画する場合の OpenGL driver の vendor。[`drop_caption`] を参照。
+/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws: see [`drop_caption`].
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
@@ -777,14 +777,14 @@ pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     }
 }
 
-/// frameless window が caption style もなしで済むかどうか (#196)。winit はそれを保持する
-/// (snapping と minimize・maximize の animations のため)。window に caption が表示されなくてもである。古い chips (HD 5500) 向けの Intel の OpenGL drivers は、その場合、画像を
-/// 古い chips (HD 5500) 向けの Intel の OpenGL drivers は、その場合、画像を caption のある
-/// window の描画可能 area が始まる位置に置く。window より caption の高さだけ低い位置であり、
-/// 一方 pointer は本来の位置に着地する。style を外す full screen と、
-/// 描画可能 area が caption の下から始まる system title bar は、
-/// それを所定の位置に表示する。style を外す代償はそれらの animations のみであるため、対象は
-/// Intel の OpenGL のみである。`YTM_DROP_CAPTION=1` はどこでもそれを外し、`=0` は保持する。
+/// Whether the frameless window goes without the caption style too (#196). winit keeps
+/// it (for snapping and the minimize and maximize animations) though the window shows
+/// no caption. Intel's OpenGL drivers for older chips (HD 5500) then put the picture
+/// where a captioned window's drawable area would start, a caption's height lower than
+/// the window's, while the pointer lands where it should. Full screen, which drops the
+/// style, and the system title bar, whose drawable area does start below a caption,
+/// show it in place. Dropping the style costs only those animations, so it's for
+/// Intel's OpenGL alone. `YTM_DROP_CAPTION=1` drops it anywhere, `=0` keeps it.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn drop_caption(gl_vendor: Option<&str>, forced: Option<&str>) -> bool {
     match forced {
@@ -794,7 +794,7 @@ fn drop_caption(gl_vendor: Option<&str>, forced: Option<&str>) -> bool {
     }
 }
 
-/// macOS: main window の view。`main` から得る。
+/// macOS: the main window's view, from `main`.
 #[cfg(target_os = "macos")]
 pub fn set_view(ns_view: *mut std::ffi::c_void) {
     mac::init(ns_view);
@@ -814,20 +814,20 @@ mod mac {
         VIEW.store(ns_view, Ordering::Relaxed);
     }
 
-    /// traffic lights の左端を `left` に、その中央を window の上端から `center_y` 下に置く。または、
-    /// `full` ではない場合 (mini player) は、window に title strip を戻す。
-    /// 何かを変更する必要があったかどうか。
+    /// Put the traffic lights' left edge at `left` and their middle `center_y` down from
+    /// the window's top; or, not `full` (the mini player), give the window its title strip
+    /// back. Whether anything had to change.
     pub fn sync(full: bool, center_y: f64, left: f64) -> bool {
         let ptr = VIEW.load(Ordering::Relaxed);
         if ptr.is_null() || MainThreadMarker::new().is_none() {
             return false;
         }
-        // SAFETY: main window に対する winit の view。これは、これを呼ぶ app の loop が続く限り有効で、
-        // main thread 上で使用される。
+        // SAFETY: winit's view of the main window, alive as long as the app's loop that
+        // calls this, and used on the main thread.
         let view = unsafe { &*(ptr as *const NSView) };
         let Some(window) = view.window() else { return false };
         let mask = window.styleMask();
-        // Borderless は mini player である。full screen には macOS 独自の上部があり、下へ slide する。
+        // Borderless is the mini player; full screen has macOS's own top, sliding down.
         if !mask.contains(NSWindowStyleMask::Titled) || mask.contains(NSWindowStyleMask::FullScreen) {
             return false;
         }
@@ -835,15 +835,15 @@ mod mac {
             if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
                 return false;
             }
-            // macOS は strip を新たに layout し、buttons は通常の位置に戻る。
+            // macOS lays the strip out afresh, the buttons back in their usual place.
             set_mask(&window, mask & !NSWindowStyleMask::FullSizeContentView);
             window.setTitlebarAppearsTransparent(false);
             window.setTitleVisibility(NSWindowTitleVisibility::Visible);
             return true;
         }
         if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
-            // mini player から戻った場合。または、pill の後に frame が戻ったときに、
-            // winit がこれなしで mask を新たに設定した場合。
+            // Back from the mini player; or winit set the mask afresh, without this, when
+            // the frame came back after the pill.
             set_mask(&window, mask | NSWindowStyleMask::FullSizeContentView);
         }
         if !window.titlebarAppearsTransparent() {
@@ -851,13 +851,13 @@ mod mac {
             window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         }
         let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return false };
-        // buttons の bar とそれを保持するものを一体として移動する。pointer が buttons の上にある間の
-        // buttons の highlight はそれらとともに移動する。buttons をその内側で移動すると、
-        // それが元の場所に残ってしまった (winit#4466)。
-        // SAFETY: AppKit 独自の views。これが実行される間、window により有効に保たれる。
+        // The buttons' bar and what holds it, moved as one: the buttons' highlight while
+        // the pointer is over them moves with them. Moving the buttons inside it left
+        // that where it was (winit#4466).
+        // SAFETY: AppKit's own views, kept alive by the window for as long as this runs.
         let Some(holder) = (unsafe { close.superview() }).and_then(|bar| unsafe { bar.superview() }) else { return false };
         let Some(frame_view) = (unsafe { holder.superview() }) else { return false };
-        // window 独自の座標系で。その左下から上方向。
+        // In the window's own coordinates: from its bottom left, up.
         let at = close.convertRect_toView(close.bounds(), None);
         let height = window.frame().size.height;
         let dx = left - at.origin.x;
@@ -871,10 +871,10 @@ mod mac {
         true
     }
 
-    /// window の style を変更し、app の area は元の大きさのままにする。strip の
-    /// 出現や消失が、そうでなければその高さを area から奪うか加えてしまい、window の外側は同じままである
-    /// (strip に合わせて大きさを決めた mini player は row を1つ失う)。
-    /// 上端は所定の位置に留まる。
+    /// Change the window's style, the app's area kept the size it was: the strip coming
+    /// or going would otherwise take its height from it, or add it, with the window's
+    /// outside the same (the mini player sized to fit its strip would lose a row). The
+    /// top edge stays put.
     fn set_mask(window: &NSWindow, mask: NSWindowStyleMask) {
         let content = || window.contentView().map(|v| v.frame().size.height);
         let before = content();
@@ -896,14 +896,14 @@ mod mac {
         Nothing,
     }
 
-    /// System Settings › Desktop & Dock › "Double-click a window's title bar to" が示す内容。
+    /// What System Settings › Desktop & Dock › "Double-click a window's title bar to" says.
     pub fn double_click() -> DoubleClick {
         let defaults = NSUserDefaults::standardUserDefaults();
         match defaults.stringForKey(&NSString::from_str("AppleActionOnDoubleClick")).map(|s| s.to_string()).as_deref() {
             Some("Minimize") => DoubleClick::Minimize,
             Some("None") => DoubleClick::Nothing,
             Some(_) => DoubleClick::Zoom,
-            // 古い systems: minimize のための switch。それ以外は zoom。
+            // Older systems: a switch for minimizing, zooming otherwise.
             None if defaults.boolForKey(&NSString::from_str("AppleMiniaturizeOnDoubleClick")) => DoubleClick::Minimize,
             None => DoubleClick::Zoom,
         }
@@ -931,19 +931,19 @@ mod frame {
         WS_CAPTION,
     };
 
-    /// `super::drop_caption` を参照。
+    /// See `super::drop_caption`.
     static NO_CAPTION: AtomicBool = AtomicBool::new(false);
 
-    /// Windows 11。その snap layouts は、window が maximize button であると示す area の上に表示される。
-    /// Windows 10 にはそれがなく、その window は元のままにされる。
+    /// Windows 11, whose snap layouts show over the area a window says is its maximize
+    /// button. Windows 10 has none, and its window is left as it was.
     static SNAP_LAYOUTS: AtomicBool = AtomicBool::new(false);
 
-    /// Windows から見た maximize button。その位置 (window の pixels 単位。描かれていない間は None) と、
-    /// その上にある pointer。Windows は pointer を app の area ではなく
-    /// frame に対する messages として送るため、egui はそれを見ない。
+    /// The maximize button as Windows sees it: where it is (in the window's pixels, None
+    /// while it isn't drawn), and the pointer over it, which Windows sends as messages for
+    /// the frame rather than the app's area, so egui doesn't see it.
     struct SnapButton {
         rect: Option<RECT>,
-        /// 前 frame に描かれたため、その上の pointer の state はまだ有効である。
+        /// Drawn last frame, so the pointer's state on it still holds.
         drawn: bool,
         hovered: bool,
         down: bool,
@@ -957,8 +957,8 @@ mod frame {
         let hwnd = HWND(hwnd);
         NO_CAPTION.store(no_caption, Ordering::Relaxed);
         SNAP_LAYOUTS.store(crate::backdrop::windows_build().is_some_and(|build| build >= 22000), Ordering::Relaxed);
-        // SAFETY: app 独自の window。それを作った thread 上にある (まだ隠れている。eframe は
-        // 最初の frame の後にそれを表示する)。subclass は window が続く限り有効である。
+        // SAFETY: the app's own window, on the thread that made it (still hidden: eframe
+        // shows it after the first frame); the subclass lives as long as the window.
         unsafe {
             if !SetWindowSubclass(hwnd, Some(proc), 1, 0).as_bool() {
                 log::warn!("title bar: couldn't subclass the window");
@@ -966,17 +966,17 @@ mod frame {
             }
             let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 });
             if no_caption {
-                // winit が style を再び設定する際、subclass はそれを off に保つ。
+                // The subclass keeps it off when winit sets the style again.
                 log::info!("title bar: window without the caption style");
                 SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(WS_CAPTION.0 as i32));
             }
-            // Windows に window の areas を再び尋ねさせる。
+            // Have Windows ask for the window's areas again.
             let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 
-    /// この frame で maximize button が再び描かれるまで、window にはそれがない。
-    /// 前 frame に描かれなかった button (mini player、full screen) は pointer を解放する。
+    /// Until the maximize button is drawn again this frame, the window has none. A button
+    /// that wasn't drawn last frame (the mini player, full screen) lets go of the pointer.
     pub fn snap_forget() {
         let mut s = SNAP.lock().unwrap();
         s.rect = None;
@@ -985,18 +985,18 @@ mod frame {
         }
     }
 
-    /// `super::snap` を参照。
+    /// See `super::snap`.
     pub fn snap(ui: &egui::Ui, hit: egui::Rect) -> super::Snap {
         if !SNAP_LAYOUTS.load(Ordering::Relaxed) {
             return super::Snap::default();
         }
         let ctx = ui.ctx();
         let ppp = ctx.pixels_per_point();
-        // 最も近い位置ではなく上方向。上の resize strip に半分入った pixel row は、その strip のままになる。
+        // Up, not to the nearest: a pixel row half in the resize strip above stays the strip's.
         let px = |v: f32| (v * ppp).ceil() as i32;
         let mut s = SNAP.lock().unwrap();
         s.ctx.get_or_insert_with(|| ctx.clone());
-        // dialog の下ではない。そこでは egui も button から pointer を遠ざける。
+        // Not under a dialog, where egui keeps the pointer from the button too.
         if !ctx.memory(|m| m.allows_interaction(ui.layer_id())) {
             s.clicked = false;
             return super::Snap::default();
@@ -1006,9 +1006,9 @@ mod frame {
         super::Snap { hovered: s.hovered, down: s.down, clicked: std::mem::take(&mut s.clicked) }
     }
 
-    /// maximize button の messages。ここで応答される。pointer が、window が `HTMAXBUTTON` と応答する場所に留まる間、Windows は snap layouts を表示し、それ以降は
-    /// pointer の移動と press を frame のものとして送る。
-    /// 通常どおり進むものについては None。
+    /// The maximize button's messages, answered here: Windows shows the snap layouts while
+    /// the pointer rests where the window answers `HTMAXBUTTON`, and from then on sends the
+    /// pointer's moves and presses there as the frame's. None for what goes on as usual.
     fn snap_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let on_button = wparam.0 == HTMAXBUTTON as usize;
         let mut s = SNAP.lock().unwrap();
@@ -1016,24 +1016,24 @@ mod frame {
         let result = match msg {
             WM_NCHITTEST => {
                 let r = s.rect?;
-                // screen 座標。符号付き。main のものの左または上にある monitor。
+                // Screen coordinates, signed: a monitor left of or above the main one.
                 let mut p = POINT { x: lparam.0 as i16 as i32, y: (lparam.0 >> 16) as i16 as i32 };
-                // SAFETY: app 独自の window。その point は自側のものである。
+                // SAFETY: the app's own window; the point is ours.
                 let inside = unsafe { ScreenToClient(hwnd, &mut p) }.as_bool() && p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
                 return inside.then_some(LRESULT(HTMAXBUTTON as isize));
             }
             WM_NCMOUSEMOVE if on_button => {
                 if !s.hovered {
                     let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0 };
-                    // SAFETY: app 独自の window。その struct は自側のもので、大きさが設定されている。
+                    // SAFETY: the app's own window; the struct is ours and sized.
                     let _ = unsafe { TrackMouseEvent(&mut track) };
                 }
                 s.hovered = true;
-                // Windows へ渡す。Windows はそれによって snap layouts の timing を決める。
+                // On to Windows, which times the snap layouts by it.
                 None
             }
-            // Windows へは渡さない。Windows は pointer を独自の loop に保持してしまうためである。
-            // app の button は、click と同様に、離された時点で最大化または復元する。
+            // Not on to Windows, which would hold the pointer in a loop of its own; the
+            // app's button maximizes or restores on the release, as a click does.
             WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if on_button => {
                 (s.hovered, s.down) = (true, true);
                 Some(LRESULT(0))
@@ -1042,13 +1042,13 @@ mod frame {
                 s.clicked |= std::mem::take(&mut s.down);
                 Some(LRESULT(0))
             }
-            // resize されたか、別の monitor の scale 上にある。button は移動し、次の
-            // frame がそれを描く位置にある。
+            // Resized or on another monitor's scale: the button moved, and is where the next
+            // frame draws it.
             WM_SIZE | WM_DPICHANGED => {
                 s.rect = None;
                 return None;
             }
-            // button の外にあるか、Windows が取り消した press。その場合は click しない。
+            // Off the button, or a press Windows called off: it doesn't click.
             WM_NCMOUSEMOVE | WM_NCMOUSELEAVE | WM_MOUSEMOVE | WM_CANCELMODE | WM_CAPTURECHANGED => {
                 (s.hovered, s.down) = (false, false);
                 None
@@ -1063,12 +1063,12 @@ mod frame {
         result
     }
 
-    /// 確保された row は egui の clear の外にある。黒により DWM がそこに material を表示できる。
+    /// The reserved row is outside egui's clear. Black lets DWM show the material there.
     fn clear_edge(hwnd: HWND) {
         if !crate::backdrop::shows() {
             return;
         }
-        // SAFETY: app 独自の window。その rectangles は自側のもので、DC は解放される。
+        // SAFETY: the app's own window; the rectangles are ours, and the DC is released.
         unsafe {
             if !IsZoomed(hwnd).as_bool() {
                 return;
@@ -1090,9 +1090,9 @@ mod frame {
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
-        // SAFETY: Windows から window 独自の message で呼ばれる。WM_NCCALCSIZE で
-        // wparam が設定されている場合、lparam は NCCALCSIZE_PARAMS を指す。WM_STYLECHANGING では STYLESTRUCT を、
-        // WM_WINDOWPOSCHANGING では WINDOWPOS を指す。
+        // SAFETY: called by Windows with the window's own message; for WM_NCCALCSIZE with
+        // wparam set, lparam points at an NCCALCSIZE_PARAMS; for WM_STYLECHANGING, at a
+        // STYLESTRUCT; for WM_WINDOWPOSCHANGING, at a WINDOWPOS.
         unsafe {
             if SNAP_LAYOUTS.load(Ordering::Relaxed)
                 && let Some(result) = snap_message(hwnd, msg, wparam, lparam)
@@ -1102,8 +1102,8 @@ mod frame {
             if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 && NO_CAPTION.load(Ordering::Relaxed) {
                 (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION.0;
             }
-            // caption style がない場合。GLFW の frameless windows と同様である (#196)。work area まで最大化され、
-            // activation や新しい title の際に旧式の title bar は描かれない。
+            // Without the caption style, as GLFW's frameless windows (#196): maximized to
+            // the work area, and no old-style title bar drawn on activation or a new title.
             if NO_CAPTION.load(Ordering::Relaxed) {
                 if msg == WM_GETMINMAXINFO {
                     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
@@ -1118,8 +1118,8 @@ mod frame {
                     }
                     return result;
                 }
-                // activation は引き続き winit へ送られる。winit はそれで focus を追跡するためである。lparam -1 は
-                // Windows にそのための frame の再描画をしないよう求めるため、旧式の title bar は表示されない。
+                // Activation still goes to winit, which tracks focus by it; lparam -1 asks
+                // Windows not to repaint the frame for it, so no old-style title bar shows.
                 if msg == WM_NCACTIVATE {
                     DefSubclassProc(hwnd, msg, wparam, LPARAM(-1));
                     return LRESULT(1);
@@ -1139,23 +1139,23 @@ mod frame {
             let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
             let proposed = params.rgrc[0];
             let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-            // winit の shift。同じ rectangle が1 pixel 下にある。それ以外はそれ自身の
-            // sizing (最大化) であり、保持される。
+            // winit's shift: the same rectangle a pixel lower. Anything else is its own
+            // sizing (maximized), kept.
             let r = params.rgrc[0];
             if (r.left, r.right, r.top, r.bottom) == (proposed.left, proposed.right, proposed.top + 1, proposed.bottom + 1) {
                 params.rgrc[0] = proposed;
             }
-            // 最大化された GPU window は monitor 全体を埋めることができ、Windows はその場合それを
-            // screen へ直接提示する。blending がないため、window material は黒くなる。それより
-            // 1 pixel 小さいと composited なままになる (Chromium も同様である)。
+            // Maximized, a GPU window can fill its whole monitor, and Windows then presents
+            // it straight to the screen: no blending, so a window material turns black. A
+            // pixel short of that keeps it composited (Chromium does the same).
             if IsZoomed(hwnd).as_bool() {
                 if crate::backdrop::active() != crate::backdrop::Backdrop::None {
                     params.rgrc[0].bottom -= 1;
                 } else if fills_monitor(&params.rgrc[0]) {
-                    // ちょうどその monitor の大きさ (taskbar が自動で隠れる状態で最大化された場合) では、
-                    // 一部の drivers から exclusive full screen とみなされる。AMD の OpenGL は
-                    // その時点から約80 MB 多くを保持する。screen の edge を1 pixel 超えるとそうはならず、
-                    // 1 pixel 小さい場合とは異なり、何も表示されない。
+                    // Exactly its monitor's size (maximized with the taskbar auto-hiding),
+                    // it's taken for exclusive full screen by some drivers: AMD's OpenGL
+                    // keeps some 80 MB more for it from then on. A pixel past the screen's
+                    // edge it isn't, and, unlike a pixel short, nothing shows.
                     params.rgrc[0].bottom += 1;
                 }
             }
@@ -1163,13 +1163,13 @@ mod frame {
         }
     }
 
-    /// caption style がない場合、Windows は full-screen game に対して行うように、
-    /// taskbar を含め monitor 全体にわたって window を最大化する。winit は引き続き app の area を
-    /// work area に保つため、それを超えた strip は見えなかったが taskbar の clicks を奪った
-    /// (#196)。最大化された場合は、GLFW の frameless windows と同様に、代わりに work area を埋める。
+    /// Without the caption style Windows maximizes a window over its whole monitor, the
+    /// taskbar included, as it does a full-screen game's. winit still keeps the app's area
+    /// to the work area, so the strip past it went unseen but took the taskbar's clicks
+    /// (#196). Maximized, it fills the work area instead, as GLFW's frameless windows do.
     fn to_work_area(hwnd: HWND, mm: &mut MINMAXINFO) {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        // SAFETY: app 独自の window。`info` は自側のもので、大きさが設定されている。
+        // SAFETY: the app's own window; `info` is ours and sized.
         if !unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool() {
             return;
         }
@@ -1178,26 +1178,26 @@ mod frame {
         mm.ptMaxSize = POINT { x: w.right - w.left, y: w.bottom - w.top };
     }
 
-    /// Windows は上記の最大化された大きさを main monitor のものとして扱い、それが
-    /// その monitor を両方向に覆う場合、2つの monitors の差を加える。
-    /// taskbar のある、少なくとも main のものと同じ大きさの monitor では、そこで大きさが与えられない場合は
-    /// その work area として結果が出る。window はそれを超えて広がり、taskbar の上や
-    /// 次の monitor へ広がり、そのすべてが何も描かない frame となった (#257)。そのため、最大化された
-    /// work area より大きい最大化された window は、設定される時点でそれに戻される。
+    /// Windows takes the maximized size above as the main monitor's, and when it covers
+    /// that monitor in both directions it adds the difference between the two monitors.
+    /// On a monitor at least the main one's size, with a taskbar, no size given there
+    /// comes out as its work area: the window grew past it, over the taskbar and onto
+    /// the next monitor, all of it frame that nothing paints (#257). So a maximized
+    /// window bigger than its work area is put back to it as it's set.
     fn keep_to_work_area(hwnd: HWND, pos: &mut WINDOWPOS) {
         let r = RECT { left: pos.x, top: pos.y, right: pos.x + pos.cx, bottom: pos.y + pos.cy };
-        // SAFETY: app 独自の window。`r` は自側のものである。resize のみでは window の
-        // monitor 上に留まる。move は、winit が最大化された window の area を保持する場所へ行く。
+        // SAFETY: the app's own window; `r` is ours. A resize alone stays on the window's
+        // monitor; a move goes where winit keeps a maximized window's area.
         let monitor = unsafe { if pos.flags.contains(SWP_NOMOVE) { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) } else { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) } };
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        // SAFETY: `info` は自側のもので、大きさが設定されている。
+        // SAFETY: `info` is ours and sized.
         if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             fit(pos, info.rcWork);
         }
     }
 
-    /// `pos` が work area `w` より大きい場合に、それに保つ。その位置に置くか、window がある場所への
-    /// resize のみでその大きさにする場合である。
+    /// Keeps `pos` to the work area `w` when it's bigger: at it, or a resize alone to
+    /// its size, where the window is.
     fn fit(pos: &mut WINDOWPOS, w: RECT) {
         let (cx, cy) = (w.right - w.left, w.bottom - w.top);
         if pos.cx <= cx && pos.cy <= cy {
@@ -1210,11 +1210,11 @@ mod frame {
         }
     }
 
-    /// `r` が、それがある monitor の全体を覆うかどうか。window が別の monitor へ
-    /// 移動する間は、移動先の monitor のものである。
+    /// Whether `r` covers all of the monitor it's on: the one it's going to, while the
+    /// window moves to another.
     fn fills_monitor(r: &RECT) -> bool {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        // SAFETY: `r` と `info` は自側のもので、`info` は大きさが設定されている。
+        // SAFETY: `r` and `info` are ours, and `info` is sized.
         if !unsafe { GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool() {
             return false;
         }
@@ -1229,12 +1229,12 @@ mod frame {
 
         use super::fit;
 
-        /// #257 の monitors。1920x1080 の main のものと、その上にある 2560x1440 のもので、後者の
-        /// taskbar は48 pixels を占める。
+        /// #257's monitors: a 1920x1080 main one, and a 2560x1440 one above it whose
+        /// taskbar takes 48 pixels.
         const WORK: RECT = RECT { left: 0, top: -1440, right: 2560, bottom: -48 };
 
-        /// Windows は work area の大きさを、2つの monitors の差だけ広げる。
-        /// 上のものの左上から 3200x1752。
+        /// Windows grows the work area's size by the difference between the two monitors:
+        /// 3200x1752 from the top left of the upper one.
         #[test]
         fn maximized_on_a_bigger_monitor_stays_on_its_work_area() {
             let mut pos = WINDOWPOS { x: 0, y: -1440, cx: 3200, cy: 1752, flags: SWP_NOZORDER, ..Default::default() };
@@ -1243,7 +1243,7 @@ mod frame {
             assert_eq!(pos.flags, SWP_NOZORDER);
         }
 
-        /// resize のみでは window は移動しない。その monitor へも、他の monitor へも。
+        /// A resize alone doesn't move the window, to that monitor or any other.
         #[test]
         fn a_resize_alone_stays_where_it_is() {
             let mut pos = WINDOWPOS { x: 0, y: 0, cx: 4000, cy: 1000, flags: SWP_NOZORDER | SWP_NOMOVE, ..Default::default() };
@@ -1252,7 +1252,7 @@ mod frame {
             assert_eq!(pos.flags, SWP_NOZORDER | SWP_NOMOVE);
         }
 
-        /// 既に work area 内にある (より小さいか同じ monitor)。元のままである。
+        /// Already within the work area (a smaller or the same monitor): as it was.
         #[test]
         fn within_the_work_area_is_left_alone() {
             let mut pos = WINDOWPOS { x: 0, y: -1440, cx: 2560, cy: 1392, flags: SWP_NOZORDER, ..Default::default() };
@@ -1296,7 +1296,7 @@ mod tests {
     fn linux_draws_its_own_title_bar_only_where_the_desktop_draws_none() {
         assert!(Choice::Auto.own(true, "GNOME"));
         assert!(Choice::Auto.own(true, "ubuntu:GNOME"));
-        // XWayland windows には desktop の frame が付く。
+        // XWayland windows get the desktop's frame.
         assert!(!Choice::Auto.own(false, "GNOME"));
         assert!(!Choice::Auto.own(true, "KDE"));
         assert!(!Choice::Auto.own(true, ""));
@@ -1308,17 +1308,17 @@ mod tests {
 mod tap_tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 
-    /// title bar strip への2回の clicks。`gap` 秒と `dx` points 離れている。指
-    /// (egui-winit が tap を送る方法。pointer の events を伴う touch) または mouse による。
-    /// 2回目が最大化するかどうかは、`drag_area` が決めるとおりである。
+    /// Two clicks on a title bar strip, `gap` seconds and `dx` points apart, by a finger
+    /// (as egui-winit sends a tap: the touch with the pointer's events) or the mouse:
+    /// whether the second one maximizes, as `drag_area` decides.
     fn second_is_double(finger: bool, gap: f64, dx: f32) -> bool {
         let doubles = toggles(finger, &[(0.5, 0.0), (0.5 + gap, dx)]);
         assert!(doubles <= 1);
         doubles == 1
     }
 
-    /// (秒、右方向の points) における title bar strip への clicks。window が
-    /// 最大化または復元する回数。
+    /// Clicks on a title bar strip at (seconds, points right): how many times the window
+    /// would maximize or restore.
     fn toggles(finger: bool, clicks: &[(f64, f32)]) -> usize {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx, "", &[]);
@@ -1346,8 +1346,8 @@ mod tap_tests {
         doubles
     }
 
-    /// 素早い triple tap は一度だけ最大化する。egui が double-click として扱う taps の
-    /// pair がどれであってもである。
+    /// A quick triple tap maximizes once, whichever pair of taps egui would take as a
+    /// double-click.
     #[test]
     fn a_quick_triple_tap_maximizes_once() {
         assert_eq!(toggles(true, &[(0.5, 0.0), (0.65, 0.0), (0.8, 0.0)]), 1);
@@ -1356,12 +1356,12 @@ mod tap_tests {
 
     #[test]
     fn a_finger_double_taps_the_title_bar_as_a_finger_lands() {
-        // egui の double-click が既に扱う内容。
+        // What egui's double-click already takes.
         assert!(second_is_double(true, 0.15, 0.0));
-        // 指の2回目の tap が、最初のものから少し横、または少し後にある。
+        // A finger's second tap a little beside the first, or a little later.
         assert!(second_is_double(true, 0.15, 8.0));
         assert!(second_is_double(true, 0.35, 0.0));
-        // 遅すぎるか、別の場所である。2回の taps。
+        // Too late, or somewhere else: two taps.
         assert!(!second_is_double(true, 0.5, 0.0));
         assert!(!second_is_double(true, 0.15, 60.0));
     }
