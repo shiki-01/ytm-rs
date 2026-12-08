@@ -40,6 +40,10 @@ settings-switching = 切り替え中…
 
 settings-autoplay = 自動再生
 settings-autoplay-desc = 再生キューが終わったら、似た曲を続けて再生します。
+settings-pick-up-queue = 他のデバイスからキューを引き継ぐ
+settings-pick-up-queue-desc = このデバイスで再生していないとき、スマホなど他のデバイスで最後に再生していたキューを一時停止状態で引き継ぎます（Premium が必要です）。
+settings-share-playback = このデバイスの再生を他のデバイスへ送る
+settings-share-playback-desc = このデバイスでの再生を YouTube Music に送信し、他のデバイスから引き継げるようにします。オフにすると YouTube の再生履歴にも記録されなくなります。
 settings-smart-shuffle = スマートシャッフル
 settings-smart-shuffle-desc = シャッフル中は、再生中の曲に近い曲を3曲ごとに1曲混ぜます。シャッフルを切ると、それらは外れます。
 settings-gapless-playback = ギャップレス再生

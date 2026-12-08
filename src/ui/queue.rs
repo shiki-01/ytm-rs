@@ -280,13 +280,23 @@ impl Queue {
 
     /// What plays after the current song, to fetch ahead.
     pub fn upcoming(&self) -> Option<&Track> {
+        self.upcoming_entry().map(|e| &e.track)
+    }
+
+    /// `upcoming`, as its place in the queue.
+    pub fn upcoming_entry(&self) -> Option<&Entry> {
         let i = self.index?;
-        let entry = match self.repeat {
+        match self.repeat {
             Repeat::One => None,
             Repeat::All => self.entries.get(i + 1).or(self.entries.first()),
             Repeat::Off => self.entries.get(i + 1),
-        };
-        entry.map(|e| &e.track)
+        }
+    }
+
+    /// What plays next was picked by someone (a playlist's or album's song, one added by
+    /// hand or in a jam), not by autoplay or Smart shuffle.
+    pub fn upcoming_is_confirmed(&self) -> bool {
+        self.upcoming_entry().is_some_and(|e| e.jam.is_some() || !self.is_generated(&e.track.id))
     }
 
     /// A song started: it no longer waits for a playlist's next songs.
@@ -991,6 +1001,50 @@ mod tests {
         assert_eq!(q.index, Some(0));
         // Nothing queued: nothing to do.
         assert!(!Queue::new(Repeat::All).advance());
+    }
+
+    #[test]
+    fn only_picked_songs_are_confirmed_as_next() {
+        // The playlist's own, then ones added by hand.
+        let mut q = queue(&["a", "b"], 0, Repeat::Off);
+        assert_eq!(q.upcoming_entry().unwrap().track.id, "b");
+        assert!(q.upcoming_is_confirmed());
+        q.play_next(track("next"));
+        assert!(q.upcoming_is_confirmed());
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        assert!(q.upcoming_entry().is_none() && !q.upcoming_is_confirmed());
+        q.enqueue(track("last"));
+        assert!(q.upcoming_is_confirmed());
+        // Autoplay's aren't.
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        q.add_radio("a", vec![track("radio")]);
+        assert_eq!(q.upcoming_entry().unwrap().track.id, "radio");
+        assert!(!q.upcoming_is_confirmed());
+        // Unless someone in a jam added it.
+        let jam = crate::jam::QueueEntry::new("owner".into(), None);
+        q.entries[1] = super::Entry::new(track("radio"), Some(jam));
+        assert!(q.upcoming_is_confirmed());
+        // Nor are Smart shuffle's.
+        let mut q = queue(&["a", "b", "c", "d", "e", "f", "g"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        q.mix_in(vec![track("mix")]);
+        q.index = q.entries.iter().position(|e| e.track.id == "mix").map(|i| i - 1);
+        assert_eq!(q.upcoming_entry().unwrap().track.id, "mix");
+        assert!(!q.upcoming_is_confirmed());
+        // Repeating all, the last song wraps to the first.
+        let q = queue(&["a", "b"], 1, Repeat::All);
+        assert_eq!(q.upcoming_entry().unwrap().track.id, "a");
+        assert!(q.upcoming_is_confirmed());
+        // A playlist's songs still coming in are its own.
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        q.fill = filling("PL1", 1);
+        assert!(!q.upcoming_is_confirmed());
+        q.fill_from("PL1", 1, vec![track("p1")], false, true);
+        assert_eq!(q.upcoming_entry().unwrap().track.id, "p1");
+        assert!(q.upcoming_is_confirmed());
+        // Repeating one song, there's nothing to fetch ahead.
+        let q = queue(&["a", "b"], 0, Repeat::One);
+        assert!(q.upcoming_entry().is_none() && !q.upcoming_is_confirmed());
     }
 
     #[test]

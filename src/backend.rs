@@ -120,11 +120,11 @@ pub enum Req {
     /// The animated cover standing in for a song's cover, if it has one.
     Canvas(Track),
     /// Resolve and download a track ahead of time so skipping to it is instant.
-    Prefetch { video_id: String, song_of: Option<Track> },
+    Prefetch { video_id: String, song_of: Option<Track>, full: bool },
     /// Open and queue the next track's decoder ahead of the current song's end for gapless playback.
     StageNext { video_id: String, after: u64, generation: u64, song_of: Option<Track>, fallback_duration_ms: u64 },
     /// A staged gapless track began playing: promote its buffer to `current` and report the play.
-    GaplessStarted { video_id: String, generation: u64 },
+    GaplessStarted { video_id: String, generation: u64, report: bool },
     Like { video_id: String, like: bool },
     /// Take away the likes of a music video and the song version standing in for it.
     UnlikeBoth { song: String, video: String },
@@ -1675,16 +1675,16 @@ impl Backend {
                 }
                 Req::MusicVideo(song) => Resp::MusicVideo { video: self.music_video(&song).await?, song: song.id },
                 Req::Canvas(track) => Resp::Canvas { clip: crate::canvas::find(&self.http(), &self.data_dir, &track).await, video_id: track.id },
-                Req::Prefetch { video_id, song_of } => {
-                    self.prefetch(video_id, song_of).await?;
+                Req::Prefetch { video_id, song_of, full } => {
+                    self.prefetch(video_id, song_of, full).await?;
                     return Ok(None);
                 }
                 Req::StageNext { video_id, after, generation, song_of, fallback_duration_ms } => {
                     self.stage_next(&video_id, after, generation, song_of.as_ref(), fallback_duration_ms).await?;
                     return Ok(None);
                 }
-                Req::GaplessStarted { video_id, generation } => {
-                    self.gapless_started(video_id, generation);
+                Req::GaplessStarted { video_id, generation, report } => {
+                    self.gapless_started(video_id, generation, report);
                     return Ok(None);
                 }
                 Req::Like { video_id, like } => {
@@ -2004,7 +2004,8 @@ impl Backend {
 
     /// Open the next song's stream ahead of time, once the playing one has downloaded.
     /// `song_of`: the music video it stands for, whose song version is what will play.
-    async fn prefetch(&self, video_id: String, song_of: Option<Track>) -> anyhow::Result<()> {
+    /// `full`: fetch all of it (unless it's too long to keep whole), not just its start.
+    async fn prefetch(&self, video_id: String, song_of: Option<Track>, full: bool) -> anyhow::Result<()> {
         // For the play it was asked during: a skip in the meantime makes it moot, and so
         // does a later prefetch (the queue changed: another song is next now).
         static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2015,32 +2016,49 @@ impl Backend {
             Some(song) => song.id,
             None => video_id,
         };
-        let moot = || {
-            self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation
-                || LATEST.load(Ordering::Relaxed) != ticket
-                || self.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video_id)
+        let stale = || self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation || LATEST.load(Ordering::Relaxed) != ticket;
+        if stale() {
+            return Ok(());
+        }
+        // The same song, fetched ahead already: a stream that's gone bad is replaced.
+        let already = |slot: &Option<(String, Arc<Shared>)>| slot.as_ref().filter(|(id, s)| *id == video_id && self.stream_usable(s)).map(|(_, s)| s.clone());
+        let existing = already(&self.prefetched.lock().unwrap());
+        let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
+        let playing_done = async {
+            if let Some(s) = playing {
+                s.finished().await;
+            }
         };
-        if moot() {
+        if let Some(existing) = existing {
+            if full {
+                // Only its start so far, perhaps: the rest once the playing song is in.
+                playing_done.await;
+                let slot = self.prefetched.lock().unwrap();
+                if !stale() && already(&slot).is_some_and(|s| Arc::ptr_eq(&s, &existing)) {
+                    existing.fetch_all();
+                }
+            }
             return Ok(());
         }
         // The URL is looked up meanwhile, but the playing song finishes downloading
         // first: it gets the whole bandwidth.
         let backup_stream = self.backup_stream.load(Ordering::Relaxed);
-        let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
-        let (found, ()) = tokio::join!(self.find_stream(&video_id), async {
-            if let Some(s) = playing {
-                s.finished().await;
-            }
-        });
-        if moot() {
+        let (found, ()) = tokio::join!(self.find_stream(&video_id), playing_done);
+        let mut prefetched = self.prefetched.lock().unwrap();
+        if stale() || self.backup_stream.load(Ordering::Relaxed) != backup_stream {
             return Ok(());
         }
-        let mut prefetched = self.prefetched.lock().unwrap();
-        if self.backup_stream.load(Ordering::Relaxed) != backup_stream {
+        if let Some(existing) = already(&prefetched) {
+            if full {
+                existing.fetch_all();
+            }
             return Ok(());
         }
         log::debug!("prefetch {video_id}");
         let shared = self.start_stream(&video_id, found?, true);
+        if full {
+            shared.fetch_all();
+        }
         if let Some((_, old)) = prefetched.replace((video_id, shared)) {
             old.cancel();
         }
@@ -2448,7 +2466,7 @@ impl Backend {
         Ok(())
     }
 
-    fn gapless_started(&self, video_id: String, generation: u64) {
+    fn gapless_started(&self, video_id: String, generation: u64, report: bool) {
         let promoted = {
             let mut slot = self.staged.lock().unwrap();
             slot.as_ref().is_some_and(|(g, _, _)| *g == generation).then(|| {
@@ -2459,7 +2477,7 @@ impl Backend {
         if let Some(cur) = promoted {
             *self.current.lock().unwrap() = Some(cur);
         }
-        if self.is_logged_in() && reports_plays() {
+        if report && self.is_logged_in() && reports_plays() {
             self.spawn_report_play(video_id, generation);
         }
     }

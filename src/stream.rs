@@ -34,7 +34,7 @@ const STALL: Duration = Duration::from_secs(20);
 const MAX_REFRESHES: u32 = 2;
 /// A prefetch only fetches this much (~10 s of audio at 256 kbps, two HLS segments)
 /// until playback actually opens it: enough to start at once, without holding a whole
-/// extra song in memory.
+/// extra song in memory. (A settled next song gets all of it: see `fetch_all`.)
 const HEAD_BLOCKS: usize = 2;
 /// Files larger than this (about 20 minutes at 256 kbps: long mixes, whole albums in
 /// one video) aren't kept whole. Each reader keeps a window around where it reads,
@@ -301,6 +301,18 @@ impl Shared {
     pub fn filling(&self) -> bool {
         let inner = self.inner.lock().unwrap();
         !inner.cancelled && inner.error.is_none() && (0..inner.limit).any(|i| inner.blocks[i].is_none() && inner.in_window(i))
+    }
+
+    /// Let a prefetch fetch the whole file before a reader opens it. Not a windowed
+    /// one, which is too long to hold whole.
+    pub fn fetch_all(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.windowed || inner.cancelled || inner.error.is_some() {
+            return;
+        }
+        inner.limit = inner.blocks.len();
+        drop(inner);
+        self.changed.notify_waiters();
     }
 
     /// Stop downloading (e.g. a prefetch that was superseded).
@@ -1399,6 +1411,118 @@ mod tests {
         drop(reader);
         tokio::time::timeout(Duration::from_secs(1), download).await.expect("the windowed download stayed alive").unwrap();
         assert!(shared.error().is_none());
+    }
+
+    /// Serves `data` by its URL's `range=a-b`; ranges starting at `stall_from` or later
+    /// are never answered.
+    async fn serve_ranges(data: &'static [u8], stall_from: usize) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio?test=1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut chunk = [0; 1024];
+                        match socket.read(&mut chunk).await {
+                            Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
+                            _ => return,
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&request);
+                    let range = request.split("range=").nth(1).and_then(|r| r.split_whitespace().next()).unwrap();
+                    let (a, b) = range.split_once('-').unwrap();
+                    let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+                    if a >= stall_from {
+                        return std::future::pending().await;
+                    }
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b + 1 - a);
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(&data[a..=b]).await;
+                });
+            }
+        });
+        (url, server)
+    }
+
+    /// A file of five blocks, no two alike.
+    fn five_blocks() -> &'static [u8] {
+        let len = super::FIRST + 3 * super::BLOCK + 100;
+        (0..len).map(|i| (i % 251) as u8).collect::<Vec<u8>>().leak()
+    }
+
+    fn fetch_ranges(url: String, shared: std::sync::Arc<super::Shared>) -> tokio::task::JoinHandle<()> {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        tokio::spawn(super::download(http, super::Media::File(url), String::new(), shared, None))
+    }
+
+    /// A whole-song prefetch needs no reader to finish, and leaves bytes to cache.
+    #[tokio::test]
+    async fn a_download_nobody_reads_fetches_the_whole_file() {
+        let data = five_blocks();
+        let (url, server) = serve_ranges(data, usize::MAX).await;
+        let shared = super::Shared::new(data.len() as u64, 0, None, false, false);
+        tokio::time::timeout(Duration::from_secs(10), fetch_ranges(url, shared.clone())).await.expect("the download hung").unwrap();
+        server.abort();
+        assert_eq!(shared.error(), None);
+        assert_eq!(shared.bytes().as_deref(), Some(data));
+    }
+
+    #[tokio::test]
+    async fn fetch_all_lifts_a_prefetchs_limit() {
+        let data = five_blocks();
+        let (url, server) = serve_ranges(data, usize::MAX).await;
+        let shared = super::Shared::new(data.len() as u64, 0, None, false, true);
+        let mut download = fetch_ranges(url, shared.clone());
+        // Only its start, then it waits.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while shared.inner.lock().unwrap().fetched < super::HEAD_BLOCKS || shared.filling() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("its start never came");
+        assert!(tokio::time::timeout(Duration::from_millis(50), &mut download).await.is_err());
+        assert!(shared.bytes().is_none());
+        shared.fetch_all();
+        tokio::time::timeout(Duration::from_secs(10), download).await.expect("the rest never came").unwrap();
+        server.abort();
+        assert_eq!(shared.bytes().as_deref(), Some(data));
+    }
+
+    #[test]
+    fn fetch_all_leaves_a_long_stream_at_its_start() {
+        let long_file = super::Shared::new(super::WINDOWED_FROM + 1, 0, None, false, true);
+        let segments = (super::WINDOWED_FROM / super::BLOCK) as usize + 1;
+        let long_hls = super::Shared::segmented(vec![0.0; segments], 0, None, true);
+        for shared in [long_file, long_hls] {
+            shared.fetch_all();
+            assert_eq!(shared.inner.lock().unwrap().limit, super::HEAD_BLOCKS);
+        }
+    }
+
+    /// A superseded whole-song prefetch stops, with nothing to cache.
+    #[tokio::test]
+    async fn a_cancelled_prefetch_has_no_bytes() {
+        let data = five_blocks();
+        let (url, server) = serve_ranges(data, super::FIRST as usize).await;
+        let shared = super::Shared::new(data.len() as u64, 0, None, false, true);
+        shared.fetch_all();
+        let download = fetch_ranges(url, shared.clone());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while shared.inner.lock().unwrap().fetched == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the first block never came");
+        shared.cancel();
+        tokio::time::timeout(Duration::from_secs(1), download).await.expect("the cancelled prefetch kept going").unwrap();
+        server.abort();
+        assert_eq!(shared.bytes(), None);
     }
 
     #[test]

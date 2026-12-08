@@ -669,6 +669,10 @@ pub struct App {
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
+    /// Settings › Playback: bring in the queue another device played last.
+    pick_up_queue: bool,
+    /// Settings › Playback: report this device's plays to YouTube Music.
+    share_playback: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -1237,6 +1241,8 @@ impl App {
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
+            pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
+            share_playback: get("share_playback").is_none_or(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
@@ -3007,6 +3013,8 @@ impl eframe::App for App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
+        storage.set_string("pick_up_queue", b(self.pick_up_queue));
+        storage.set_string("share_playback", b(self.share_playback));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("jam_name", self.jam.name.clone());
         storage.set_string("jam_share", serde_json::to_string(&self.jam_share).unwrap_or_default());

@@ -301,7 +301,7 @@ impl App {
         }
         let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
         let due = self.queue_checked.is_none_or(|t| refocused && now - t > 60.0);
-        if self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
+        if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
             self.queue_checked = Some(now);
             self.backend.request(Req::ServerQueue);
         }
@@ -314,7 +314,7 @@ impl App {
         let idle = !self.playing() && !self.buffering && !self.jam.active();
         // A minute's slack: this app's own plays reach that queue too.
         let hidden = self.hide_explicit && track.explicit;
-        if !idle || hidden || q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
+        if !self.pick_up_queue || !idle || hidden || q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
             return;
         }
         log::info!("picking up {} from another device ({} in its queue)", track.id, q.tracks.len());
@@ -587,7 +587,7 @@ impl App {
         // A kept row uses the current preference even when its play starts partway in.
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report: report && self.share_playback, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
@@ -833,7 +833,7 @@ impl App {
                 track
             }
         };
-        self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
+        self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation, report: self.share_playback });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(Duration::ZERO);
@@ -969,12 +969,13 @@ impl App {
         }
     }
 
-    /// Fetch whatever plays after the current track so skipping is instant.
+    /// Fetch whatever plays after the current track so skipping is instant: all of it when
+    /// it's a settled pick, just its start when autoplay or Smart shuffle chose it.
     pub(super) fn prefetch_next(&self) {
         if let Some(t) = self.queue.upcoming()
             && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
         {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
+            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), full: self.queue.upcoming_is_confirmed() });
         }
     }
 

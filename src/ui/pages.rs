@@ -2794,6 +2794,17 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
+            if toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue")).changed() && app.pick_up_queue {
+                // Asked again, as if it hadn't been yet.
+                app.queue_checked = None;
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-share-playback"), Some(tr!("settings-share-playback-desc")), |ui| {
+            toggle(ui, &mut app.share_playback, tr!("settings-share-playback"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), |ui| {
             if toggle(ui, &mut app.smart_shuffle, tr!("settings-smart-shuffle")).changed() {
                 if app.smart_shuffle {
