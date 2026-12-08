@@ -153,16 +153,12 @@ impl App {
     pub(super) fn play_list_filling(&mut self, tracks: Vec<Track>, start: usize, fill: Option<QueueFill>) {
         // link から開かれた曲など: explicit でない次の曲があれば、それを再生する。
         let hidden = tracks.get(start).is_some_and(|t| self.hide_explicit && t.explicit);
-        // Shuffle は次の list でも on のままにする (#376)。ただし他人の jam ではそうせず、その
-        // shuffle は host のものである。
-        let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
+        // 通常再生・リストからの曲選択では、プレイヤー側の shuffle 設定を引き継がずリスト順で再生する。
+        let played = self.queue.replace(tracks, start, fill);
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
         self.start_queue(played);
-        if played {
-            self.smart_mix();
-        }
     }
 
     /// radio が続くための `t` のみ: radio の順序は独自であるため、shuffle は off になる。

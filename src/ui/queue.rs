@@ -146,17 +146,6 @@ impl Queue {
         true
     }
 
-    /// `replace` で、repeat と同様に shuffle も引き継ぐ: on の場合、選ばれた曲が最初に再生され、
-    /// 残りはその後ろで shuffle される。Shuffle button がそうするのと同様である (#376)。
-    pub fn replace_keeping_shuffle(&mut self, tracks: Vec<Track>, start: usize, fill: Option<QueueFill>) -> bool {
-        let shuffled = self.shuffled();
-        let played = self.replace(tracks, start, fill);
-        if played && shuffled {
-            self.toggle_shuffle();
-        }
-        played
-    }
-
     /// 再生中の曲だけを残し、そこから radio が続くようにする。再開はさせない。
     /// `replace` と異なり、終わらせるために残された explicit な曲の場合も残る。
     pub fn keep_current(&mut self) -> Option<Track> {
@@ -703,28 +692,31 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_carries_over_to_a_song_picked_from_a_list() {
+    fn replace_clears_shuffle_and_plays_in_list_order() {
         let list: Vec<Track> = ["a", "b", "c", "d", "e", "f"].map(track).into();
         let mut q = Queue::new(Repeat::Off);
-        // Off: list をその順序で、選ばれた曲から。
-        assert!(q.replace_keeping_shuffle(list.clone(), 3, None));
+        // シャッフル OFF: list をその順序で、選ばれた曲から再生する。
+        assert!(q.replace(list.clone(), 3, None));
         assert!(!q.shuffled());
         assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(3)));
-        // On: on のまま、選ばれた曲が最初で、list 全体がその後ろに来る。
+        // シャッフル ON（先頭からの通常再生）: シャッフルが解除され、list の順序通り先頭から再生される。
         q.toggle_shuffle();
-        assert!(q.replace_keeping_shuffle(list.clone(), 3, None));
         assert!(q.shuffled());
-        assert_eq!((q.index, q.current().unwrap().id.as_str()), (Some(0), "d"));
-        let mut all = ids(&q);
-        all.sort();
-        assert_eq!(all, ["a", "b", "c", "d", "e", "f"]);
-        // off にすると list が順序に戻り、再生中の曲から続く。
-        q.toggle_shuffle();
-        assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(3)));
-        // 通常の replace (radio) ではやはり off になる。
-        q.toggle_shuffle();
-        q.replace(vec![track("r")], 0, None);
+        assert!(q.replace(list.clone(), 0, None));
         assert!(!q.shuffled());
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(0)));
+        // シャッフル ON（途中の曲を選択）: シャッフルが解除され、list の順序通り選択曲から再生される。
+        q.toggle_shuffle();
+        assert!(q.shuffled());
+        assert!(q.replace(list.clone(), 3, None));
+        assert!(!q.shuffled());
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(3)));
+        // シャッフル再生から通常再生に切り替えた場合もシャッフルが解除される。
+        assert!(q.replace_shuffled(list.clone(), None));
+        assert!(q.shuffled());
+        assert!(q.replace(list, 0, None));
+        assert!(!q.shuffled());
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d", "e", "f"], Some(0)));
     }
 
     #[test]
