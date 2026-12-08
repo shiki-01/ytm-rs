@@ -158,6 +158,11 @@ pub(super) const START_PAGES: [(&str, Page); 11] = [
     ("downloads", Page::Library(LibTab::Downloads)),
 ];
 
+/// 設定をページの上の sheet として開くかどうか。デスクトップは sheet、iOS は通常の page。
+fn settings_as_sheet() -> bool {
+    !shell::ios_ui()
+}
+
 fn start_page_label(page: &Page) -> String {
     match page {
         Page::Explore => crate::tr!("nav-explore").to_owned(),
@@ -836,8 +841,11 @@ pub struct App {
     queue_float: Option<egui::Rect>,
     /// drag 中の曲 row。
     row_drag: Option<row_drag::RowDrag>,
+    /// デスクトップ: 設定が page の上の sheet として開いているか。iOS は通常の page
+    /// (`Page::Settings`) として開くため使わない (`settings_as_sheet`)。
+    settings_open: bool,
     /// Settings: 表示中の category、その search box が探している内容。
-    /// 設定自体は通常の page (`Page::Settings`) として開く。
+    /// iOS は設定自体を通常の page (`Page::Settings`) として開く。
     settings_tab: pages::SettingsTab,
     settings_query: String,
     /// 狭い window では、list ではなく category を表示する。
@@ -1335,6 +1343,7 @@ impl App {
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
+            settings_open: false,
             settings_tab: Default::default(),
             settings_query: String::new(),
             settings_page: false,
@@ -1507,7 +1516,14 @@ impl App {
             p => p,
         };
         self.np_open = false;
-        // Settings も通常の page として遷移する (以前は page の上の sheet だった)。
+        // デスクトップの Settings は page の上に開き、page は現在の位置に留まる。
+        // iOS は通常の page として遷移する。
+        if page == Page::Settings && settings_as_sheet() {
+            self.settings_open = true;
+            self.settings_query.clear();
+            return;
+        }
+        self.settings_open = false;
         if matches!(page, Page::Search(_)) {
             self.search_all = None;
         }
@@ -1540,10 +1556,12 @@ impl App {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
-        } else if self.page == Page::Settings && self.settings_page {
+        } else if (self.page == Page::Settings || self.settings_open) && self.settings_page {
             // まず category の detail から抜ける。その自身の back chevron と同じ:
-            // 設定ページ自体は2回目の back で閉じる (下の back stack の pop)。
+            // 設定自体は2回目の back で閉じる。
             self.settings_page = false;
+        } else if self.settings_open {
+            self.settings_open = false;
         } else if self.search_all_shown().is_some() {
             self.show_search_all(None);
         } else if let Some(p) = self.back.pop() {
@@ -1563,7 +1581,9 @@ impl App {
     /// 設定ボタンのトグル動作です。設定ページを開いている場合は
     /// `leave_settings` で遷移元へ戻り、それ以外は設定ページを開きます。
     fn toggle_settings(&mut self) {
-        if self.page == Page::Settings {
+        if self.settings_open {
+            self.settings_open = false;
+        } else if self.page == Page::Settings {
             self.leave_settings();
         } else {
             self.go(Page::Settings);
@@ -1573,7 +1593,9 @@ impl App {
     /// 設定ページを閉じ、遷移元へ戻る (header の閉じるボタンと Esc 用)。
     /// back stack がない場合は何もしない。
     fn leave_settings(&mut self) {
-        if self.page == Page::Settings
+        if self.settings_open {
+            self.settings_open = false;
+        } else if self.page == Page::Settings
             && let Some(p) = self.back.pop()
         {
             self.forward.push(std::mem::replace(&mut self.page, p));
@@ -2492,13 +2514,13 @@ impl eframe::App for App {
             // 読めて seek knob やボタンが埋もれるため、テーマの表面色の高めの
             // alpha で描く。部分的な透過 (既定テーマの 0.55 等) はテーマの
             // 意図としてそのまま残す。
-            let bar_alpha = if bar_alpha <= 0.0 { 0.88 } else { bar_alpha };
+            let bar_alpha = if shell::ios_ui() && bar_alpha <= 0.0 { 0.88 } else { bar_alpha };
             let frame = if floating {
                 let [x, y] = look.chrome.bar_margin;
                 egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 })
             } else {
                 let fill = match look.chrome.bar_np_alpha.filter(|_| self.np_open) {
-                    Some(a) => theme::shade(a.max(0.88)),
+                    Some(a) => theme::shade(if shell::ios_ui() { a.max(0.88) } else { a }),
                     None => shell::bar_fill(look, bar_alpha),
                 };
                 let mut f = egui::Frame::new().fill(fill);
@@ -2637,7 +2659,7 @@ impl eframe::App for App {
             // glass の sidebar を完全透過 (alpha 0) に指定したテーマでは、背面に
             // ナビのラベルがそのまま重なって読めなくなるため、テーマの表面色の
             // 高めの alpha で描く (部分的な透過はテーマの意図として残す)。
-            let side_fill_alpha = if side_alpha <= 0.0 { 0.88 } else { side_alpha };
+            let side_fill_alpha = if shell::ios_ui() && side_alpha <= 0.0 { 0.88 } else { side_alpha };
             let side_frame = match app_style.sidebar {
                 SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_fill_alpha)).inner_margin(side_margin),
                 SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
@@ -2675,7 +2697,8 @@ impl eframe::App for App {
                             bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                             shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                         }
-                        if side_alpha <= 0.0
+                        if shell::ios_ui()
+                            && side_alpha <= 0.0
                             && matches!(app_style.sidebar, SidebarStyle::Glass)
                             && let Some(g) = look.app.glass.top_bar.filter(|_| crate::shader::glass_ready() && !theme::light())
                         {
@@ -2750,7 +2773,9 @@ impl eframe::App for App {
                         self.page_insets = [0.0, 0.0];
                         shell::top_bar(self, ui);
                         ui.add_space(6.0);
-                        self.stamp_page_change(now);
+                        if shell::ios_ui() {
+                            self.stamp_page_change(now);
+                        }
                         ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
                         return;
                     }
@@ -2763,7 +2788,9 @@ impl eframe::App for App {
                     self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { self.bar_height(ui.ctx()) } else { 0.0 }];
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));
                     page_ui.set_clip_rect(page_rect);
-                    self.stamp_page_change(now);
+                    if shell::ios_ui() {
+                        self.stamp_page_change(now);
+                    }
                     pages::page(self, &mut page_ui, now);
                     if under_top {
                         // そこに scroll されたものの上でも window の dragging は動作する。
@@ -2789,9 +2816,16 @@ impl eframe::App for App {
             shell::floating_bar(self, &mut bar, r, now);
             theme::set_mode(&ctx, pages);
         }
-        // Settings は通常の page (`Page::Settings`) として pages 側で描かれる。
-        // sheet だった頃の不具合 (player bar のノブより上に来る、Now playing から
-        // 戻ると fade が掛かる) は、page の layer で描くことで構造的になくなる。
+        // デスクトップの Settings は pages の上の sheet。下の player bar は届く範囲に残る。
+        // Now playing がその上に開くと sheet は閉じる。iOS は通常の page (`Page::Settings`)
+        // として pages 側で描かれる。
+        if settings_as_sheet() {
+            if self.np_open {
+                self.settings_open = false;
+            }
+            let under_bar = if self.fullscreen { 0.0 } else { self.bar_height(&ctx) };
+            pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        }
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             layout::overlay(self, &ctx, now);

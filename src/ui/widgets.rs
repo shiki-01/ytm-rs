@@ -2385,7 +2385,7 @@ pub fn h_free_scroll<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -
     let rect = out.inner_rect;
     let x = coast.unwrap_or_else(|| out.state.clamped_offset().x);
     let fade_w = 22.0_f32.min(rect.width() / 4.0);
-    if fade_w > 0.0 {
+    if fade_w > 0.0 && super::shell::ios_ui() {
         // 縁のフェードはマスク方式: 背景色を上に塗るのではなく、内容自体の
         // alpha を端で減衰させる。端まで来ている側には付けない。
         fade_h_edges(ui.ctx(), layer, first_shape, rect, fade_w, x > 0.5, x < max_scroll - 0.5);
@@ -2524,7 +2524,7 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // 実際のスクロール位置で行い、端まで来ている側には付けない。
     let rect = out.inner_rect;
     let fade_w = 22.0_f32.min(rect.width() / 4.0);
-    if fade_w > 0.0 {
+    if fade_w > 0.0 && super::shell::ios_ui() {
         let shown_offset = out.state.clamped_offset().x;
         fade_h_edges(ui.ctx(), layer, first_shape, rect, fade_w, shown_offset > 0.5, shown_offset < max_scroll - 0.5);
     }

@@ -38,7 +38,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         arrive::set_rise(ui.ctx(), false);
         let clip = ui.max_rect();
         let dx = clip.width() * (1.0 - t) * if app.page_back { -1.0 } else { 1.0 };
-        if app.page == Page::Settings {
+        if app.page == Page::Settings && super::shell::ios_ui() {
             // 設定ページの土台は左右の端まで届かせる。page 領域は
             // CentralPanel の frame 余白 (狭い幅では左 16 等) の内側から
             // 始まるため、`settings_page` が自領域だけを塗ると左右に
@@ -2097,7 +2097,123 @@ const SETTINGS_NARROW: f32 = 860.0;
 /// sheet の最大 size です。大きな monitor 用です。
 const SETTINGS_NAV: f32 = 236.0;
 const SETTINGS_HEAD: f32 = 56.0;
+const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
+
+const SETTINGS_MAX: Vec2 = vec2(1180.0, 860.0);
+/// Settings です。app の上に sheet として表示され、その category が側面に、選んだものが
+/// その横にあります。`region` は player bar の上の window で、その下でも使用可能なままです。
+pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
+    // 線形に fade します。ease すると、消える途中の大部分で画面に残ってしまいます。
+    let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
+    if e <= 0.001 {
+        // 再度開いた場合、狭い window は category の list から始まります。
+        app.settings_page = false;
+        return;
+    }
+    let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    FILTER.set(SettingsFilter { words, ..Default::default() });
+    let narrow = region.width() < SETTINGS_NARROW;
+    // narrow mode です。sheet ではなく、window chrome の下でページ全体を満たします。
+    let safe = super::safe_area::insets(ctx);
+    let top = (if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0_f32 } else { 16.0_f32 }).max(safe.top + 8.0);
+    
+    // narrow (任意の platform) または iOS では、settings は chrome の下の window 領域全体を占め、
+    // popup sheet ではなくページ全体となります。
+    let fullscreen = narrow;
+    let sheet = if fullscreen {
+        // chrome の下で全幅・全高です。fade animation はありません。
+        region.with_min_y(region.top() + top)
+    } else {
+        let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
+        Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
+    };
+    let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
+    // 下の content の上です (fullscreen の場合はまったくありません)。
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet")));
+    let mut scrim_clicked = false;
+    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle)
+        .fixed_pos(region.min).constrain(fullscreen).show(ctx, |ui| {
+        ui.set_clip_rect(region);
+
+        // app が透けて見え、暗くなります (fullscreen の場合はまったくありません)。
+        if !fullscreen {
+            scrim_clicked = ui.allocate_rect(region, Sense::click()).clicked();
+            ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
+            super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
+        } else {
+            // iOS/narrow の fullscreen では、sheet は header title bar で drag できます。
+            let drag_top = if cfg!(target_os = "ios") { 34.0 } else { top.max(44.0) };
+            super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_top)), "settings-full-scrim");
+        }
+        // fullscreen と sheet の両 mode に opacity を適用します (macOS 用)。
+        if !fullscreen || cfg!(target_os = "macos") {
+            ui.multiply_opacity(e);
+        }
+        let frame = super::notes::surface();
+        let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
+        // fullscreen は端から端までで、その角を過ぎてページが見えることはありません。そのため、
+        // popup sheet の丸い角ではなく、そこでは四角くなります。
+        let radius = if fullscreen { egui::CornerRadius::ZERO } else { frame.corner_radius };
+        let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
+        // fullscreen は `sheet` だけでなく region 全体を描画し (click も受け付けます)
+        // (header 自体の safe-area clearance のために上部から inset されています)。そうしないと、
+        // `sheet` の上の strip からページが透けて見え、narrow な top bar 自体の
+        // その下にある ☰ が tap を受け続けてしまいます。
+        let backing = if fullscreen { region } else { sheet };
+        ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(backing));
+        // sheet 上の click は sheet 自体のものです。
+        ui.interact(backing, ui.scope_id().with("sheet"), Sense::click());
+        let line = egui::Stroke::new(1.0, theme::glass(0.07));
+        if narrow {
+            settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
+            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
+            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
+            if filtering() {
+                let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                settings_search(app, &mut search);
+                let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
+                settings_body(app, ui, rest);
+            } else {
+                // 選んだ category は、list の上を右からそのページを押し込み、
+                // list は左へ slide out します。back chevron または edge swipe
+                // (`edge_swipe::back`、drawer がこの端で使ったのと同じ gesture) で
+                // 逆方向に戻ります。`0` は list、`1` はページです。
+                let slide = theme::anim_bool(ctx, "settings-page-slide", app.settings_page, 0.3);
+                let w = below.width();
+                ui.set_clip_rect(below.intersect(ui.clip_rect()));
+                if slide < 0.999 {
+                    let nav_rect = below.translate(vec2(-w * slide, 0.0));
+                    let mut search = ui.new_child(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                    settings_search(app, &mut search);
+                    let rest = nav_rect.with_min_y(search.min_rect().bottom() + 6.0);
+                    settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
+                }
+                if slide > 0.001 {
+                    let body_rect = below.translate(vec2(w * (1.0 - slide), 0.0));
+                    settings_body(app, ui, body_rect);
+                }
+            }
+        } else {
+            let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
+            let rr = egui::CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 };
+            ui.painter().rect_filled(nav, rr, theme::glass(0.03));
+            ui.painter().vline(nav.right(), nav.y_range(), line);
+            let mut side = ui.new_child(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(12.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+            settings_search(app, &mut side);
+            side.add_space(6.0);
+            settings_nav(app, &mut side, false);
+            let main = sheet.with_min_x(nav.right() + 1.0);
+            settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false);
+            ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
+            settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
+        }
+        if scrim_clicked {
+            app.settings_open = false;
+        }
+    });
+    FILTER.take();
+}
 
 /// Settings のページ本体です。通常のページ遷移 (`Page::Settings`) で開き、
 /// ページの領域全体を使います。以前はページの上の sheet として表示されて
@@ -2144,7 +2260,7 @@ fn settings_page(app: &mut App, ui: &mut Ui) {
                 // 従来の縮小を掛けます。背景塗りの範囲は変えません。
                 let viewport = ui.ctx().viewport_rect();
                 let left_gap = below.left() - viewport.left();
-                let list = if below.right() >= viewport.right() - 0.5 && left_gap > 0.0 && left_gap <= 40.0 { below.with_max_x(below.right() - left_gap) } else { below };
+                let list = if super::shell::ios_ui() && below.right() >= viewport.right() - 0.5 && left_gap > 0.0 && left_gap <= 40.0 { below.with_max_x(below.right() - left_gap) } else { below };
                 let nav_rect = list.translate(vec2(-w * slide, 0.0));
                 let mut search = ui.new_child(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
                 settings_search(app, &mut search);
@@ -2259,7 +2375,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let viewport = ui.ctx().viewport_rect();
     let over = rect.right() - viewport.right();
     let left_gap = (rect.left() - viewport.left()) - over.max(0.0);
-    let rect = if over >= -0.5 && left_gap > 0.0 && left_gap <= 40.0 { rect.with_max_x(rect.right() - left_gap) } else { rect };
+    let rect = if super::shell::ios_ui() && over >= -0.5 && left_gap > 0.0 && left_gap <= 40.0 { rect.with_max_x(rect.right() - left_gap) } else { rect };
     let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
     // 開発用 hook です。YTM_SCROLL=<px> でページの scroll を固定し、下部 section の screenshot 用に使います。
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
@@ -2268,10 +2384,10 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
     area.show_viewport(&mut column, |ui, viewport| {
-        // 設定ページは与えられた領域の幅全体を使います (左右の余白は
-        // `settings_body` の冒頭で揃えてあります)。以前は最大幅を持つ
-        // 中央寄せの column に収めていたため、左に余白が残って見えました。
-        ui.set_width(ui.available_width());
+        // iOS は与えられた領域の幅全体を使います (左右の余白は `settings_body` の
+        // 冒頭で揃えてあります)。デスクトップは従来どおり最大幅を持つ中央寄せの column です。
+        let w = ui.available_width();
+        let mut content = |ui: &mut Ui| {
         if filtering() {
             for tab in SettingsTab::ALL.into_iter().filter(|t| !t.hidden_on_mobile()) {
                 FILTER.with_borrow_mut(|f| f.tab = tab.label());
@@ -2286,6 +2402,19 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
             settings_tab(app, ui, app.settings_tab);
         }
         ui.add_space(32.0);
+        };
+        if super::shell::ios_ui() {
+            ui.set_width(w);
+            content(ui);
+        } else {
+            let margin = if w < 480.0 { 28.0 } else { 48.0 };
+            let col = (w - margin).clamp(0.0, SETTINGS_COLUMN);
+            let side = ((w - col) / 2.0).min(127.0) as i8;
+            egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
+                ui.set_width(col);
+                content(ui);
+            });
+        }
         // search の結果は入力されたものに従います。
         if !filtering() {
             // room 自体の spacing が占める分も数えられます。短いページは scroll しません。
@@ -2695,6 +2824,7 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-sound"), None, None, |ui| {
         // マスター音量です。player bar の slider と同じ値 (`audio` の volume) を
         // 読み書きするため、どちらで変えても相互に反映されます。
+        if super::shell::ios_ui() {
         setting_row(ui, tr!("settings-master-volume"), None, |ui| {
             let mut v = (app.audio.volume() * 100.0).round();
             if step_slider_home(ui, &mut v, (0.0, 100.0, 1.0), Some(0.0), None, |v| format!("{v}%"), tr!("settings-master-volume")).changed() {
@@ -2702,6 +2832,7 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        }
         let desc = normalization_desc(app);
         setting_row(ui, tr!("settings-volume-normalization"), Some(&desc), |ui| {
             use crate::audio::Normalize;
@@ -3000,6 +3131,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-lyrics-full-frame-rate"), Some(tr!("settings-lyrics-full-frame-rate-desc")), |ui| {
             toggle(ui, &mut app.lyrics_full_rate, tr!("settings-lyrics-full-frame-rate"));
         });
+        if super::shell::ios_ui() {
         divider(ui);
         // スマホの歌詞ドロワー専用の表示設定 (左右余白と文字サイズ)。
         setting_row(ui, tr!("settings-drawer-lyrics-padding"), Some(tr!("settings-drawer-lyrics-padding-desc")), |ui| {
@@ -3025,6 +3157,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-drawer-lyrics-size"), Some(tr!("settings-drawer-lyrics-size-desc")), |ui| {
             px_stepper(ui, &mut app.lyric_prefs.drawer_size, super::lyric_prefs::DRAWER_SIZE, tr!("settings-larger"), tr!("settings-smaller"));
         });
+        }
     });
     settings_section(ui, tr!("settings-lyrics-timing"), None, None, |ui| {
         // offset です。extension の dock が設定するように、lyrics clock から差し引かれる秒数です。
@@ -3105,7 +3238,9 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
     });
-    settings_lyricslide(app, ui);
+    if super::shell::ios_ui() {
+        settings_lyricslide(app, ui);
+    }
 }
 
 /// picker で行われた LyricSlide file の選択です。import する file、または
@@ -3983,7 +4118,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
     app.remote_enabled = remote_enabled;
     // 一緒に聴くで一緒になった端末ごとの共有設定。room の参加者一覧でも同じ
     // 設定を変えられる。相手がいない間も、次回のためにここで見直せる。
-    if !app.jam_share.is_empty() {
+    if super::shell::ios_ui() && !app.jam_share.is_empty() {
         let mut names: Vec<String> = app.jam_share.keys().cloned().collect();
         names.sort();
         settings_section(ui, tr!("settings-jam-sharing"), None, Some(tr!("settings-jam-sharing-desc")), |ui| {

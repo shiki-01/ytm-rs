@@ -87,7 +87,7 @@ void main() {
     // space — x measured in units of the rect's height — and bring the
     // displacement back by the same factor. `u_resolution` is this draw's
     // own rect in pixels, so the correction follows the rect, not the window.
-    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+    float aspect = @ASPECT_GLSL@;
     vec2 cuv = (uv - 0.5) * vec2(aspect, 1.0);
     // Centre falloff over the corrected radius, normalised so a square rect
     // keeps the old 0.7 reach (corner distance 0.5·√2 ≈ 0.7071).
@@ -115,6 +115,17 @@ void main() {
   FRAG = vec4(color * u_alpha, u_alpha);
 }
 "#;
+
+/// warp 場の縦横比補正。iOS は描画 rect 自身の縦横比で補正し、デスクトップは
+/// 補正しない (`1.0`、従来の挙動)。
+#[cfg(target_os = "ios")]
+const ASPECT_GLSL: &str = "u_resolution.x / max(u_resolution.y, 1.0)";
+#[cfg(not(target_os = "ios"))]
+const ASPECT_GLSL: &str = "1.0";
+#[cfg(target_os = "ios")]
+const ASPECT_WGSL: &str = "u.resolution.x / max(u.resolution.y, 1.0)";
+#[cfg(not(target_os = "ios"))]
+const ASPECT_WGSL: &str = "1.0";
 
 const VERTEX: &str = r#"
 OUT vec2 v_uv;
@@ -206,7 +217,7 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
     // Same aspect correction as the GLSL twin: the warp field is built in a
     // space whose x is measured in units of the rect's height, so its
     // features and its displacement stay isotropic in pixels on any rect.
-    let aspect = u.resolution.x / max(u.resolution.y, 1.0);
+    let aspect = @ASPECT_WGSL@;
     let cuv = (uv - 0.5) * vec2<f32>(aspect, 1.0);
     let corner = 0.5 * sqrt(aspect * aspect + 1.0);
     let centerWeight = 1.0 - smoothstep(0.0, 0.7, length(cuv) / corner * 0.7071);
@@ -304,7 +315,7 @@ pub struct Background {
 impl Background {
     pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.replace("@ASPECT_WGSL@", ASPECT_WGSL).into()) });
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -415,7 +426,7 @@ impl Background {
             let mut shaders = Vec::new();
             for (kind, src) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
                 let s = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
-                gl.shader_source(s, &format!("{header}{src}"));
+                gl.shader_source(s, &format!("{header}{src}").replace("@ASPECT_GLSL@", ASPECT_GLSL));
                 gl.compile_shader(s);
                 anyhow::ensure!(gl.get_shader_compile_status(s), "shader: {}", gl.get_shader_info_log(s));
                 gl.attach_shader(program, s);

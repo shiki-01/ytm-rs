@@ -532,6 +532,12 @@ pub fn phone_layout(ctx: &egui::Context) -> bool {
     (sidebar_narrow(ctx) || cfg!(target_os = "ios")) && !landscape(ctx)
 }
 
+/// iOS（または `YTM_SIMULATE_IOS`）かどうか。デスクトップの見た目を変えずに
+/// iOS だけへ適用する UI 変更のガードに使う。
+pub(super) fn ios_ui() -> bool {
+    cfg!(target_os = "ios") || super::dev::simulate_ios()
+}
+
 /// iOS（または `YTM_SIMULATE_IOS`）で横向きかどうか。
 pub(super) fn ios_landscape(ctx: &egui::Context) -> bool {
     (cfg!(target_os = "ios") || super::dev::simulate_ios()) && landscape(ctx)
@@ -874,8 +880,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         // 設定はトグルです: 設定を開いているときに押すと閉じて遷移元へ戻ります
         // (header の gear と同じ `toggle_settings`)。
         let before = go_to.clone();
-        nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.page == Page::Settings, &mut go_to);
-        if go_to == Some(Page::Settings) && before != go_to && app.page == Page::Settings {
+        let settings_shown = app.page == Page::Settings || app.settings_open;
+        nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, settings_shown, &mut go_to);
+        if go_to == Some(Page::Settings) && before != go_to && settings_shown {
             app.toggle_settings();
             go_to = None;
         }
@@ -1746,7 +1753,8 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     // 読めるほどは透かさない: テーマ自身の表面色で高めの alpha を下限とし、
     // 背面は glass の frost でぼかす (直後の frost 描画)。NP を開いた状態の
     // 塗り (bar_np_alpha) も同じ下限を適用する。
-    let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0).max(0.88);
+    let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
+    let bar_alpha = if ios_ui() { bar_alpha.max(0.88) } else { bar_alpha };
     let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light());
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
@@ -1754,7 +1762,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     // 本物の blur がない場合: その art の色が透ける。ページの blur が表示するもの。
     let fill = if glass.is_some() { bar_fill(look, bar_alpha) } else { bar_fill(look, (bar_alpha + 0.07).min(1.0)) };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
-        Some(a) => theme::shade(a.max(0.88)),
+        Some(a) => theme::shade(if ios_ui() { a.max(0.88) } else { a }),
         None => fill,
     };
     ui.painter().rect_filled(r, radius, fill);

@@ -587,7 +587,7 @@ impl App {
                 // drag のみを対象とする。
             } else if self.fullscreen {
                 self.set_fullscreen(ctx, false);
-            } else if self.page == Page::Settings && !self.np_open {
+            } else if (self.page == Page::Settings || self.settings_open) && !self.np_open {
                 // まず検索、次に Settings 自体を対象とする。
                 if self.settings_query.is_empty() {
                     self.leave_settings();
