@@ -1262,29 +1262,121 @@ pub async fn lyrics(api: &Api, video_id: &str) -> anyhow::Result<Option<String>>
     Ok(Some(text).filter(|t| !t.trim().is_empty()))
 }
 
-/// The `browseId` of a song's Related tab (`MPTR…`) from a `next` response.
-fn related_browse_id(watch: &Value) -> Option<&str> {
+/// Where a song's Related tab lives in a `next` response: a page to `browse`, or its
+/// shelves inline in the tab itself.
+enum RelatedTab<'a> {
+    Browse(&'a str),
+    Inline(&'a Value),
+}
+
+/// A song's Related tab (`MPTR…`) from a `next` response. Found by its page rather than its
+/// title, so the language doesn't matter.
+fn related_tab(watch: &Value) -> Option<RelatedTab<'_>> {
     let tabs = arr(&watch["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"]);
-    tabs.iter()
-        .filter_map(|t| {
-            let tr = &t["tabRenderer"];
-            let id = tr["endpoint"]["browseEndpoint"]["browseId"].as_str()?;
-            (id.starts_with("MPTR") || tr["title"] == "Related").then_some(id)
-        })
-        .next()
+    tabs.iter().find_map(|t| {
+        let tr = &t["tabRenderer"];
+        let id = tr["endpoint"]["browseEndpoint"]["browseId"].as_str().filter(|id| !id.is_empty());
+        let is_related = id.is_some_and(|id| id.starts_with("MPTR"))
+            || tr["title"] == "Related"
+            || tr["tabIdentifier"] == "MUSIC_PAGE_TYPE_TRACK_RELATED"
+            || page_type(&tr["endpoint"]) == Some("MUSIC_PAGE_TYPE_TRACK_RELATED");
+        if !is_related {
+            return None;
+        }
+        id.map(RelatedTab::Browse).or_else(|| (!tr["content"].is_null()).then_some(RelatedTab::Inline(&tr["content"])))
+    })
 }
 
 /// Parses shelves from a `browse` response for a song's Related tab.
 fn parse_related(page: &Value) -> Vec<Shelf> {
-    shelves(&page["contents"]["sectionListRenderer"]["contents"])
+    related_shelves(&page["contents"])
+}
+
+/// The shelves under `root`, wherever the response layout puts its section list: the page's
+/// `contents`, or an inline tab's `content`.
+fn related_shelves(root: &Value) -> Vec<Shelf> {
+    section_list(root).iter().filter_map(|s| shelf(s).or_else(|| list_shelf(&s["musicShelfRenderer"]))).collect()
+}
+
+/// The sections under `root`, in whichever of the layouts a Related response uses.
+fn section_list(root: &Value) -> &[Value] {
+    let lists = [
+        &root["sectionListRenderer"]["contents"],
+        &root["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"],
+        &root["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]["contents"],
+    ];
+    arr(lists.into_iter().find(|c| !c.is_null()).unwrap_or(&Value::Null))
+}
+
+/// The renderer names of the sections under `root`, for the log.
+fn section_names(root: &Value) -> Vec<String> {
+    section_list(root).iter().flat_map(|s| s.as_object().into_iter().flat_map(|o| o.keys().cloned())).collect()
+}
+
+/// A vertical list of songs (`musicShelfRenderer`) as a songs shelf.
+fn list_shelf(r: &Value) -> Option<Shelf> {
+    let title = text(&r["title"])?;
+    let tracks: Vec<Track> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect();
+    (!tracks.is_empty()).then_some(Shelf { title, strapline: None, strap_thumb: None, own: false, kind: ShelfKind::Songs { tracks, rows: 4 } })
+}
+
+/// Names only (no titles, ids or account data) of what a response holds, for the log.
+fn related_shape(v: &Value) -> String {
+    let keys = |v: &Value| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let tabs = arr(&v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"]);
+    let tab_info: Vec<String> = tabs
+        .iter()
+        .map(|t| {
+            let e = &t["tabRenderer"]["endpoint"];
+            let id: String = e["browseEndpoint"]["browseId"].as_str().unwrap_or("").chars().take(4).collect();
+            format!("{}:{id}", page_type(e).unwrap_or("-"))
+        })
+        .collect();
+    format!("tabs={} [{}] contents={:?} sections={:?}", tabs.len(), tab_info.join(", "), keys(&v["contents"]), section_names(&v["contents"]))
+}
+
+/// One attempt at a song's related shelves: its `next` response, then its Related tab.
+async fn related_once(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Vec<Shelf>> {
+    let watch = api.call("next", json!({ "videoId": video_id, "enablePersistentPlaylistPanel": true, "isAudioOnly": true }), auth).await?;
+    let shelves = match related_tab(&watch) {
+        None => {
+            log::debug!("related (auth {auth}): no Related tab: {}", related_shape(&watch));
+            return Ok(Vec::new());
+        }
+        Some(RelatedTab::Inline(content)) => {
+            let shelves = related_shelves(content);
+            if shelves.is_empty() {
+                log::debug!("related (auth {auth}): empty inline Related tab: sections={:?}", section_names(content));
+            }
+            shelves
+        }
+        Some(RelatedTab::Browse(id)) => {
+            let page = api.call("browse", json!({ "browseId": id }), auth).await?;
+            let shelves = parse_related(&page);
+            if shelves.is_empty() {
+                log::debug!("related (auth {auth}): empty Related page: {}", related_shape(&page));
+            }
+            shelves
+        }
+    };
+    Ok(shelves)
 }
 
 /// Related songs, playlists, and artists for `video_id`, from its Related tab (`MPTR…`).
+/// Signed in, an empty answer is retried signed out so the tab isn't left blank.
 pub async fn related(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Vec<Shelf>> {
-    let watch = api.call("next", json!({ "videoId": video_id }), auth).await?;
-    let Some(id) = related_browse_id(&watch) else { return Ok(Vec::new()) };
-    let page = api.call("browse", json!({ "browseId": id }), auth).await?;
-    Ok(parse_related(&page))
+    let signed_in = auth && api.account().is_some();
+    match related_once(api, video_id, auth).await {
+        Ok(shelves) if shelves.is_empty() && signed_in => {
+            log::info!("related: nothing signed in; retrying signed out");
+            related_once(api, video_id, false).await
+        }
+        Err(e) if signed_in && crate::ytmapi::session_refused(&e) => {
+            log::warn!("related signed in: {e:#}; asking signed out");
+            related_once(api, video_id, false).await
+        }
+        r => r,
+    }
 }
 
 /// What to look a song's lyrics up by where only names match (LRCLib): its title without
@@ -4478,7 +4570,93 @@ mod podcast_tests {
                 }
             }
         });
-        assert_eq!(related_browse_id(&watch), Some("MPTRt_xyz"));
+        assert!(matches!(related_tab(&watch), Some(RelatedTab::Browse("MPTRt_xyz"))));
+    }
+
+    fn related_watch(tab: Value) -> Value {
+        json!({"contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": [tab]}}}}})
+    }
+
+    fn song_row(id: &str) -> Value {
+        json!({"musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": id},
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Track"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+            ]
+        }})
+    }
+
+    #[test]
+    fn related_tab_found_by_page_type() {
+        let watch = related_watch(json!({"tabRenderer": {"title": "x", "endpoint": {"browseEndpoint": {
+            "browseId": "FEother",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_TRACK_RELATED"}}
+        }}}}));
+        assert!(matches!(related_tab(&watch), Some(RelatedTab::Browse("FEother"))));
+    }
+
+    #[test]
+    fn related_tab_found_inline() {
+        let watch = related_watch(json!({"tabRenderer": {"title": "Related", "content": {"sectionListRenderer": {"contents": []}}}}));
+        assert!(matches!(related_tab(&watch), Some(RelatedTab::Inline(c)) if c["sectionListRenderer"]["contents"].is_array()));
+    }
+
+    #[test]
+    fn parse_related_reads_wrapped_page_and_music_shelf() {
+        let page = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Songs"}]}, "contents": [song_row("vid9")]}}
+        ]}}}}]}}});
+        let shelves = parse_related(&page);
+        assert_eq!(shelves.len(), 1);
+        assert_eq!(shelves[0].title, "Songs");
+        assert!(matches!(&shelves[0].kind, ShelfKind::Songs { tracks, .. } if tracks.len() == 1 && tracks[0].id == "vid9"));
+    }
+
+    #[test]
+    fn related_tab_ignores_comments_tab() {
+        let watch = related_watch(json!({"tabRenderer": {"title": "Comments", "content": {"sectionListRenderer": {"contents": []}}}}));
+        assert!(related_tab(&watch).is_none());
+    }
+
+    #[test]
+    fn related_tab_empty_browse_id_falls_to_inline() {
+        let watch = related_watch(json!({"tabRenderer": {"title": "Related", "endpoint": {"browseEndpoint": {"browseId": ""}}, "content": {"sectionListRenderer": {"contents": []}}}}));
+        assert!(matches!(related_tab(&watch), Some(RelatedTab::Inline(_))));
+    }
+
+    #[test]
+    fn related_tab_found_by_tab_identifier() {
+        let watch = related_watch(json!({"tabRenderer": {"title": "x", "tabIdentifier": "MUSIC_PAGE_TYPE_TRACK_RELATED", "content": {"sectionListRenderer": {"contents": []}}}}));
+        assert!(matches!(related_tab(&watch), Some(RelatedTab::Inline(_))));
+    }
+
+    #[test]
+    fn parse_related_reads_two_column_layout() {
+        let page = json!({"contents": {"twoColumnBrowseResultsRenderer": {"secondaryContents": {"sectionListRenderer": {"contents": [
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Songs"}]}, "contents": [song_row("vid3")]}}
+        ]}}}}});
+        let shelves = parse_related(&page);
+        assert!(matches!(&shelves[..], [s] if matches!(&s.kind, ShelfKind::Songs { tracks, .. } if tracks[0].id == "vid3")));
+    }
+
+    #[test]
+    fn list_shelf_drops_videos_untitled_and_video_only_shelves() {
+        let video = |id: &str, ty: &str| {
+            let mut row = song_row(id);
+            row["musicResponsiveListItemRenderer"]["flexColumns"][0]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0]["navigationEndpoint"] =
+                json!({"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": ty}}}});
+            row
+        };
+        let page = json!({"contents": {"sectionListRenderer": {"contents": [
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Mixed"}]}, "contents": [song_row("song"), video("omv", "MUSIC_VIDEO_TYPE_OMV"), video("ugc", "MUSIC_VIDEO_TYPE_UGC")]}},
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Videos"}]}, "contents": [video("omv2", "MUSIC_VIDEO_TYPE_OMV")]}},
+            {"musicShelfRenderer": {"contents": [song_row("untitled")]}}
+        ]}}});
+        let shelves = parse_related(&page);
+        assert_eq!(shelves.len(), 1);
+        assert_eq!(shelves[0].title, "Mixed");
+        assert!(matches!(&shelves[0].kind, ShelfKind::Songs { tracks, .. } if tracks.len() == 1 && tracks[0].id == "song"));
     }
 
     #[test]
