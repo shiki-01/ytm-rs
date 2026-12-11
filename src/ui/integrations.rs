@@ -574,7 +574,7 @@ impl App {
             .await;
             match res {
                 Ok(path) => {
-                    *slot.lock().unwrap() = Some((video_id, format!("file://{}", path.display())));
+                    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((video_id, format!("file://{}", path.display())));
                     b.wake();
                 }
                 Err(e) => log::debug!("media cover: {e:#}"),

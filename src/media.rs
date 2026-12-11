@@ -557,7 +557,7 @@ mod ios {
     static HANDLER: Mutex<Option<EventHandler>> = Mutex::new(None);
 
     pub(super) fn attach(handler: impl Fn(MediaControlEvent) + Send + Sync + 'static) {
-        *HANDLER.lock().unwrap() = Some(Arc::new(handler));
+        *HANDLER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(handler));
     }
 
     fn c_string(s: &str) -> CString {
@@ -565,7 +565,7 @@ mod ios {
     }
 
     pub(super) fn set_metadata(t: &Track) {
-        let cb = CALLBACKS.lock().unwrap().set_metadata;
+        let cb = CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).set_metadata;
         let Some(cb) = cb else { return };
         let title = c_string(&t.title);
         let artist = c_string(&t.artist);
@@ -577,14 +577,14 @@ mod ios {
     }
 
     pub(super) fn set_playback(playing: bool, pos: Duration) {
-        let cb = CALLBACKS.lock().unwrap().set_playback;
+        let cb = CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).set_playback;
         if let Some(cb) = cb {
             cb(u8::from(playing), pos.as_secs_f64());
         }
     }
 
     pub(super) fn ensure_active() {
-        let cb = CALLBACKS.lock().unwrap().ensure_active;
+        let cb = CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ensure_active;
         if let Some(cb) = cb {
             cb();
         }
@@ -596,7 +596,7 @@ mod ios {
         set_playback_fn: Option<SetPlaybackFn>,
         ensure_active_fn: Option<EnsureActiveFn>,
     ) {
-        *CALLBACKS.lock().unwrap() = Callbacks {
+        *CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Callbacks {
             set_metadata: set_metadata_fn,
             set_playback: set_playback_fn,
             ensure_active: ensure_active_fn,
@@ -610,7 +610,7 @@ mod ios {
             return;
         };
         // Cloned under the lock, invoked outside it.
-        let handler = HANDLER.lock().unwrap().clone();
+        let handler = HANDLER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if let Some(handler) = handler {
             handler(ev);
         }

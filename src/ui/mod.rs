@@ -491,6 +491,9 @@ pub struct App {
     /// device has played since. When the cross-device queue was last asked for (`now`).
     listened_at: u64,
     queue_checked: Option<f64>,
+    /// When the window last came back into focus, until the work that waits for the
+    /// system to settle after it (see `REFOCUS_SETTLE`) has been started.
+    refocus_pending: Option<f64>,
     was_focused: bool,
     /// 前 frame の `shell::phone_layout`。横向き (`false`) から縦画面 (`true`) への
     /// 遷移を検出してドロワー自動展開を行うために保持する。
@@ -1159,6 +1162,7 @@ impl App {
             listenbrainz_busy: Default::default(),
             listenbrainz_result: Default::default(),
             queue_checked: None,
+            refocus_pending: None,
             was_focused: false,
             was_phone_layout: None,
             narrow: false,
@@ -2045,7 +2049,8 @@ impl App {
 
 }
 
-
+/// Seconds the refreshes wait after the window comes back into focus.
+const REFOCUS_SETTLE: f64 = 3.0;
 
 fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     let previous = std::mem::replace(was_focused, focused);
@@ -2273,7 +2278,27 @@ impl eframe::App for App {
         let focused = ctx.input(|i| i.focused);
         let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
-        if refocused && self.ratings.refresh_if_stale(now) {
+        // Coming back from the background (iOS can hold the app suspended for hours) is
+        // when the system is busiest with it: the network, audio session and surface are
+        // being brought back. The refreshes wait a moment instead of all landing in the
+        // first frames, while the main thread has little time before the system gives up.
+        if refocused {
+            self.refocus_pending = Some(now);
+        } else if lost_focus {
+            self.refocus_pending = None;
+        }
+        let settled = match self.refocus_pending {
+            Some(t) if now - t >= REFOCUS_SETTLE => {
+                self.refocus_pending = None;
+                true
+            }
+            Some(t) => {
+                ctx.request_repaint_after(Duration::from_secs_f64(REFOCUS_SETTLE - (now - t)));
+                false
+            }
+            None => false,
+        };
+        if settled && self.ratings.refresh_if_stale(now) {
             // Refresh Liked Music too. Its entries stand in for individual rating reads.
             self.request_liked(false);
         }
@@ -2414,7 +2439,7 @@ impl eframe::App for App {
         // Typing a URL must not send the token to each half-typed host.
         let editing = self.sync_editing.is_some_and(|pass| ctx.cumulative_pass_nr() <= pass + 1);
         if !editing {
-            self.sync_server_queue(refocused, now);
+            self.sync_server_queue(settled, now);
         }
         // Up next counts as seen only where it's actually on screen.
         let queue_seen = self.queue_shown()
