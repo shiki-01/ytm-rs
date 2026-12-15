@@ -39,7 +39,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "src/{appicon,art,backdrop,bidi,canvas,file_picker,fullscreen,hotkeys,images,preset,renderer,rtss,shader,theme,tray,tray_ios}.rs"
-          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,edge_swipe,hotkeys,layout,mini,nowplaying,pace,palette,row_drag,safe_area,shell,titlebar,vector,wheel}.rs"
+          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,edge_swipe,hotkeys,layout,mini,nowplaying,pace,palette,row_drag,safe_area,shell,titlebar,vector,watchdog,wheel}.rs"
           - assets/themes/**
 
 "area: library":
