@@ -4,6 +4,7 @@
 //! content → player bar → now-playing overlay (slides up) → toasts.
 
 mod ab_loop;
+mod watchdog;
 mod account;
 mod actions;
 mod arrive;
@@ -2276,6 +2277,7 @@ impl eframe::App for App {
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
+        watchdog::beat(focused);
         let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
         // Coming back from the background (iOS can hold the app suspended for hours) is
@@ -2283,6 +2285,7 @@ impl eframe::App for App {
         // being brought back. The refreshes wait a moment instead of all landing in the
         // first frames, while the main thread has little time before the system gives up.
         if refocused {
+            log::info!("window refocused");
             self.refocus_pending = Some(now);
         } else if lost_focus {
             self.refocus_pending = None;

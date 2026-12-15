@@ -466,7 +466,12 @@ fn init_logging() {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     } else if !cfg!(debug_assertions) {
-        let dir = data_dir();
+        // iOS: Documents, which the Files app shows (nothing else on the phone can read a log).
+        let dir = if cfg!(target_os = "ios") {
+            std::env::var_os("HOME").map_or_else(data_dir, |h| std::path::PathBuf::from(h).join("Documents"))
+        } else {
+            data_dir()
+        };
         let _ = std::fs::create_dir_all(&dir);
         // The last run's log too: reopening the app after a problem would otherwise wipe it.
         let _ = std::fs::rename(dir.join("ytm-rs.log"), dir.join("ytm-rs.prev.log"));

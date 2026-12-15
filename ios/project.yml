@@ -52,6 +52,10 @@ targets:
         CFBundleDisplayName: YT Music
         CFBundleShortVersionString: "0.4.0"
         CFBundleVersion: "1"
+        # Documents shows up in the Files app: the run log and MetricKit crash/hang reports
+        # are written there, since Settings > Privacy has no Analytics list to read from.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         LSApplicationCategoryType: public.app-category.music
         UILaunchScreen: {}
         # No scene manifest: `winit`'s iOS backend (vendor/winit/src/platform_impl/ios/
