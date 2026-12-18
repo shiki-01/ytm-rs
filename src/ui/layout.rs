@@ -458,7 +458,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, sheet: Rect) {
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
-    let lyrics_menu = app.np_tab == NpTab::Lyrics && !no_lyrics;
+    let lyrics_menu = (app.np_tab == NpTab::Lyrics || phone) && !no_lyrics;
     // With the app's own title bar these go in the notches. While now playing closes the
     // notch is the page's again (the account button): they don't come back to the header
     // meanwhile.
@@ -974,7 +974,7 @@ fn lyrics_drawer(app: &mut App, ctx: &egui::Context, content: Rect, sheet: Rect,
         }
         // タブ列 (閉じるボタン付き)。
         let tabs = Rect::from_min_size(pos2(drawer.left(), drawer.top() + 55.0), vec2(drawer.width(), 38.0));
-        drawer_tabs(app, ui, tabs);
+        drawer_tabs(app, ui, tabs, track.as_ref());
         // 本体: 左右 16 のパディング付き。
         let body = Rect::from_min_max(pos2(drawer.left() + 16.0, drawer.top() + 124.0), pos2(drawer.right() - 16.0, drawer.bottom()));
         match app.np_tab {
@@ -1053,11 +1053,15 @@ fn drawer_mini_player(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::mod
 
 /// ドロワーのタブ列: 左端の閉じるボタンと、Lyrics / Up Next / Related / Comments のチップ。
 /// 選択中のタブのクリックでは閉じない (閉じるのは左端の chevron)。
-fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect) {
+fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&crate::model::Track>) {
     if !app.show_comments && app.np_tab == NpTab::Comments {
         app.np_tab = NpTab::Art;
     }
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let heard = track.map(|t| app.playing_track().cloned().unwrap_or_else(|| t.clone()));
+    let has_menu = heard.is_some();
+    let menu_reserve = if has_menu { 54.0 } else { 0.0 };
+    let tabs_rect = Rect::from_min_max(rect.min, pos2((rect.right() - menu_reserve).max(rect.left()), rect.bottom()));
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(tabs_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     row.add_space(16.0);
     row.spacing_mut().item_spacing.x = 8.0;
     let (cr, cresp) = row.allocate_exact_size(Vec2::splat(38.0), Sense::click());
@@ -1090,9 +1094,16 @@ fn drawer_tabs(app: &mut App, ui: &mut Ui, rect: Rect) {
                 if app.show_comments && widgets::chip(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments).clicked() {
                     app.np_tab = NpTab::Comments;
                 }
-                ui.add_space(16.0);
+                ui.add_space(8.0);
             });
         });
+    if let Some(heard) = heard {
+        let has_lyrics = app.lyrics.as_ref().is_some_and(|(id, set)| app.lyric_prefs.choose(id, set).is_some());
+        let menu_rect = Rect::from_min_max(pos2(tabs_rect.right(), rect.top()), rect.max);
+        let mut mui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("drawer-options")).max_rect(menu_rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        mui.add_space(16.0);
+        options_menu(app, &mut mui, &heard, app.np_tab == NpTab::Lyrics && has_lyrics, false);
+    }
 }
 
 /// header の下にあるもの: cover (動画モードではその領域に video) とその横の panel。
@@ -3329,7 +3340,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         heard_action_icons(app, ui, track);
         menu_divider(ui);
         if lyrics {
-            lyric_options(app, ui);
+            lyric_options(app, ui, track);
             menu_divider(ui);
         }
         if app.shown_video().is_some() {
@@ -3387,13 +3398,16 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn lyric_options(app: &mut App, ui: &mut Ui) {
+fn lyric_options(app: &mut App, ui: &mut Ui, track: &crate::model::Track) {
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let id = id.clone();
     let available = app.lyric_prefs.available(set);
     let Some(shown) = app.lyric_prefs.choose(&id, set) else { return };
+    let shown_sync = set.get(shown).map(|l| l.sync);
+    let has_exportable = set.get(shown).is_some_and(|l| l.lines.iter().any(|line| !line.instrumental && !line.text.trim().is_empty()));
     let n = available.len();
     let mut pick = None;
+    let mut export_format = None;
     // One row, the source shown on it; the others open beside the menu.
     // With only one, the row says so in its tip, so the label stays short.
     let kind_of = |p: crate::lyrics::Provider| {
@@ -3432,6 +3446,23 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     }
     if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked() {
         app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
+    }
+    if has_exportable && let Some(sync) = shown_sync {
+        submenu_row(ui, crate::tr!("player-download-lyrics"), "", None, None, true, |ui| {
+            widgets::menu_body(ui, 220.0);
+            for fmt in crate::lyrics_export::ExportFormat::ALL {
+                if !fmt.supports(sync) {
+                    continue;
+                }
+                if widgets::menu_choice(ui, fmt.label(), false) {
+                    export_format = Some(fmt);
+                    ui.close();
+                }
+            }
+        });
+    }
+    if let Some(fmt) = export_format {
+        app.start_lyrics_export(ui.ctx(), track, fmt);
     }
     if let Some(p) = pick.filter(|p| *p != shown) {
         app.lyric_prefs.pick(&id, set, p);

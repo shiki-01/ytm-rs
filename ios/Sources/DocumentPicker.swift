@@ -2,26 +2,40 @@ import ObjectiveC
 import UIKit
 import UniformTypeIdentifiers
 
-/// Presents `UIDocumentPickerViewController` for Rust's file picker (src/file_picker.rs).
-/// Every request id is answered with `ytm_rs_ios_file_picker_result` exactly once, on
-/// every path (picked, cancelled, swiped away, nothing to present on, already busy).
+/// Presents `UIDocumentPickerViewController` for Rust's file picker / exporter (`src/file_picker.rs`).
+/// Every request id is answered with `ytm_rs_ios_file_picker_result` or
+/// `ytm_rs_ios_file_exporter_result` exactly once, on every path (picked/exported,
+/// cancelled, swiped away, nothing to present on, already busy).
 final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    private enum Mode {
+        case open
+        case export
+    }
+
     /// The picker currently on screen; kept alive here since the delegate is weak.
     private static var current: IosDocumentPicker?
 
     private let requestId: UInt64
+    private let mode: Mode
     private var answered = false
 
-    private init(requestId: UInt64) {
+    private init(requestId: UInt64, mode: Mode) {
         self.requestId = requestId
+        self.mode = mode
     }
 
-    /// Hands the entry point to Rust. Call before `ytm_rs_main()`.
+    /// Hands the entry points to Rust. Call before `ytm_rs_main()`.
     static func register() {
         ytm_rs_register_ios_file_picker { requestId, allowMultiple, extensionsCsv in
             let csv = extensionsCsv.map { String(cString: $0) } ?? ""
             DispatchQueue.main.async {
                 IosDocumentPicker.present(requestId: requestId, allowMultiple: allowMultiple != 0, extensionsCsv: csv)
+            }
+        }
+        ytm_rs_register_ios_file_exporter { requestId, filePath in
+            let path = filePath.map { String(cString: $0) } ?? ""
+            DispatchQueue.main.async {
+                IosDocumentPicker.presentExport(requestId: requestId, filePath: path)
             }
         }
     }
@@ -44,7 +58,7 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.allowsMultipleSelection = allowMultiple
         picker.modalPresentationStyle = .formSheet
-        let owner = IosDocumentPicker(requestId: requestId)
+        let owner = IosDocumentPicker(requestId: requestId, mode: .open)
         picker.delegate = owner
         picker.presentationController?.delegate = owner
         objc_setAssociatedObject(picker, &sentinelKey, DeinitSentinel(owner: owner), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -53,6 +67,30 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         // No synchronous presentingViewController check: on iOS 16+ the remote
         // picker presents asynchronously, so it is still nil here. If UIKit
         // refuses, the picker is released and DeinitSentinel reports failure.
+    }
+
+    private static func presentExport(requestId: UInt64, filePath: String) {
+        guard current == nil else {
+            ytm_rs_ios_file_exporter_result(requestId, 0, "file picker already open")
+            return
+        }
+        guard !filePath.isEmpty, FileManager.default.fileExists(atPath: filePath) else {
+            ytm_rs_ios_file_exporter_result(requestId, 0, "staged export file does not exist")
+            return
+        }
+        guard let host = topViewController() else {
+            ytm_rs_ios_file_exporter_result(requestId, 0, "no active view controller to present file exporter")
+            return
+        }
+        let url = URL(fileURLWithPath: filePath)
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        picker.modalPresentationStyle = .formSheet
+        let owner = IosDocumentPicker(requestId: requestId, mode: .export)
+        picker.delegate = owner
+        picker.presentationController?.delegate = owner
+        objc_setAssociatedObject(picker, &sentinelKey, DeinitSentinel(owner: owner), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        current = owner
+        host.present(picker, animated: true)
     }
 
     /// The frontmost view controller: winit makes a plain `UIWindow` (no scene
@@ -109,12 +147,33 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
         }
     }
 
+    private func finishExport(saved: Bool, error: String?) {
+        guard !answered else { return }
+        answered = true
+        IosDocumentPicker.current = nil
+        if let error = error {
+            error.withCString { ytm_rs_ios_file_exporter_result(self.requestId, 0, $0) }
+        } else {
+            ytm_rs_ios_file_exporter_result(self.requestId, saved ? 1 : 0, nil)
+        }
+    }
+
     fileprivate func cancel() {
-        finish(paths: [], error: nil)
+        switch mode {
+        case .open:
+            finish(paths: [], error: nil)
+        case .export:
+            finishExport(saved: false, error: nil)
+        }
     }
 
     fileprivate func fail(_ message: String) {
-        finish(paths: [], error: message)
+        switch mode {
+        case .open:
+            finish(paths: [], error: message)
+        case .export:
+            finishExport(saved: false, error: message)
+        }
     }
 
     /// Copies each picked file into an app-owned staging directory *before* returning from
@@ -164,7 +223,16 @@ final class IosDocumentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePre
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        stage(urls)
+        switch mode {
+        case .open:
+            stage(urls)
+        case .export:
+            if urls.isEmpty {
+                fail("iOS document exporter returned no destination")
+            } else {
+                finishExport(saved: true, error: nil)
+            }
+        }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -190,7 +258,7 @@ private final class DeinitSentinel {
 
     deinit {
         let owner = self.owner
-        DispatchQueue.main.async { owner.fail("file picker dismissed without delegate callback") }
+        DispatchQueue.main.async { owner.fail("document picker dismissed without delegate callback") }
     }
 }
 

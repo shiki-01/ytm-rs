@@ -30,6 +30,17 @@ void ytm_rs_register_ios_file_picker(ytm_rs_file_picker_open_fn open_fn);
 
 void ytm_rs_ios_file_picker_result(uint64_t request_id, const char *const *paths, size_t count, const char *error_message);
 
+// File exporter (src/file_picker.rs). Swift registers `export_fn` once before
+// ytm_rs_main(); Rust writes a temporary file and passes its path. Swift presents
+// UIDocumentPickerViewController(forExporting:asCopy:) and answers every request_id
+// exactly once with ytm_rs_ios_file_exporter_result (saved: non-zero on export,
+// 0 on cancel or error).
+typedef void (*ytm_rs_file_exporter_open_fn)(uint64_t request_id, const char *file_path);
+
+void ytm_rs_register_ios_file_exporter(ytm_rs_file_exporter_open_fn export_fn);
+
+void ytm_rs_ios_file_exporter_result(uint64_t request_id, uint8_t saved, const char *error_message);
+
 // Background audio session and lock-screen / Control Center media controls
 // (src/media.rs, Sources/MediaSession.swift). Swift registers the callbacks once before
 // calling ytm_rs_main(), and forwards remote-command / audio-session events back through

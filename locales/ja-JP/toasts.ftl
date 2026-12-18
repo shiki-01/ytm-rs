@@ -49,3 +49,5 @@ recognize-play = 再生
 recognize-playlist = プレイリストに追加
 recognize-cancel = キャンセル
 recognize-dismiss = 閉じる
+toast-lyrics-saved = 歌詞を保存しました
+toast-lyrics-save-failed = 歌詞を保存できませんでした: { $error }

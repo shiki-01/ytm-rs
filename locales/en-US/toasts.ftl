@@ -61,3 +61,5 @@ recognize-play = Play
 recognize-playlist = Add to playlist
 recognize-cancel = Cancel
 recognize-dismiss = Dismiss
+toast-lyrics-saved = Lyrics saved
+toast-lyrics-save-failed = Couldn't save lyrics: { $error }

@@ -621,6 +621,10 @@ pub struct App {
     picked_lyricslide: Arc<std::sync::Mutex<Option<pages::LyricSlidePick>>>,
     /// Set while that picker is open, so a second click doesn't open another.
     lyricslide_picking: Arc<std::sync::atomic::AtomicBool>,
+    /// Result of an async lyrics export dialog (`file_picker::save`).
+    lyrics_export_result: Arc<std::sync::Mutex<Option<crate::file_picker::SaveOutcome>>>,
+    /// Set while the lyrics export dialog is open.
+    lyrics_exporting: Arc<std::sync::atomic::AtomicBool>,
     liked: HashSet<String>,
     /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
     download_liked: bool,
@@ -1225,6 +1229,8 @@ impl App {
             picked_cover: Default::default(),
             picked_lyricslide: Default::default(),
             lyricslide_picking: Default::default(),
+            lyrics_export_result: Default::default(),
+            lyrics_exporting: Default::default(),
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
             kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
@@ -2033,6 +2039,39 @@ impl App {
         self.toast = Some((msg, -1.0));
     }
 
+    pub(super) fn start_lyrics_export(&self, ctx: &egui::Context, track: &Track, format: crate::lyrics_export::ExportFormat) {
+        use std::sync::atomic::Ordering;
+        let Some((id, set)) = self.lyrics.as_ref() else { return };
+        let Some(provider) = self.lyric_prefs.choose(id, set) else { return };
+        let Some(lyrics) = set.get(provider) else { return };
+        if self.lyrics_exporting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let shift_ms = (self.lyric_prefs.song_offset(id, provider) * 1000.0).round() as i32;
+        let meta = crate::lyrics_export::ExportMeta::from_track(track, shift_ms);
+        let content = crate::lyrics_export::format_lyrics(lyrics, &meta, format);
+        let suggested = crate::lyrics_export::suggested_filename(&meta, format);
+        let title = crate::tr!("player-download-lyrics").to_owned();
+        let (slot, busy, ctx) = (self.lyrics_export_result.clone(), self.lyrics_exporting.clone(), ctx.clone());
+        crate::file_picker::save(title, suggested, format.filter_name(), format.extension(), content.into_bytes(), Box::new(move |outcome| {
+            *slot.lock().unwrap() = Some(outcome);
+            busy.store(false, Ordering::Release);
+            ctx.request_repaint();
+        }));
+    }
+
+    fn apply_lyrics_export(&mut self) {
+        let Some(outcome) = self.lyrics_export_result.lock().unwrap().take() else { return };
+        match outcome {
+            crate::file_picker::SaveOutcome::Saved => self.toast(crate::tr!("toast-lyrics-saved")),
+            crate::file_picker::SaveOutcome::Cancelled => {}
+            crate::file_picker::SaveOutcome::Failed(error) => {
+                log::warn!("lyrics export failed: {error}");
+                self.toast(crate::tr!("toast-lyrics-save-failed", error = error));
+            }
+        }
+    }
+
     /// How long the toast stays before it fades: long enough to reach its Undo, if it has one.
     fn toast_hold(&self) -> f32 {
         let secs = self.look().app.toast_look.secs.max(1.5);
@@ -2354,6 +2393,7 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         self.apply_lyricslide_pick();
+        self.apply_lyrics_export();
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.

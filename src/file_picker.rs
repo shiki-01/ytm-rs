@@ -31,6 +31,20 @@ pub enum PickOutcome {
 /// What to do with the outcome of a picker request.
 pub type Callback = Box<dyn FnOnce(PickOutcome) + Send>;
 
+/// How a save/export request ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaveOutcome {
+    /// The file was written / exported.
+    Saved,
+    /// The user dismissed the save dialog without saving.
+    Cancelled,
+    /// The dialog could not be shown, or writing the file failed.
+    Failed(String),
+}
+
+/// What to do with the outcome of a save request.
+pub type SaveCallback = Box<dyn FnOnce(SaveOutcome) + Send>;
+
 /// One outstanding request at a time, matched by id. (Only the iOS bridge uses it
 /// outside tests.)
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
@@ -82,10 +96,37 @@ pub fn pick(title: String, filter_name: &'static str, extensions: &'static [&'st
     }
 }
 
+/// Lets the user save `bytes` to a file (`suggested_name`, e.g. `"Song.lrc"`).
+/// `done` is always called exactly once: on desktop from the dialog's own thread;
+/// on iOS from the UI thread when Swift reports back (or immediately on failure).
+pub fn save(title: String, suggested_name: String, filter_name: &'static str, extension: &'static str, bytes: Vec<u8>, done: SaveCallback) {
+    #[cfg(not(target_os = "ios"))]
+    std::thread::spawn(move || {
+        let dialog = rfd::FileDialog::new()
+            .set_title(title)
+            .set_file_name(suggested_name)
+            .add_filter(filter_name, &[extension]);
+        let outcome = match dialog.save_file() {
+            None => SaveOutcome::Cancelled,
+            Some(path) => match std::fs::write(&path, &bytes) {
+                Ok(()) => SaveOutcome::Saved,
+                Err(e) => SaveOutcome::Failed(e.to_string()),
+            },
+        };
+        done(outcome);
+    });
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (title, filter_name, extension);
+        ios::save(&suggested_name, &bytes, done);
+    }
+}
+
 #[cfg(any(target_os = "ios", all(test, unix)))]
 mod ios {
-    use super::{Callback, PickOutcome, Tracker};
+    use super::{Callback, PickOutcome, SaveCallback, SaveOutcome, Tracker};
     use std::ffi::{CStr, CString, c_char};
+    use std::os::unix::ffi::OsStrExt;
     use std::path::PathBuf;
     use std::sync::Mutex;
 
@@ -94,8 +135,41 @@ mod ios {
     /// with the same id exactly once.
     type OpenFn = extern "C" fn(u64, u8, *const c_char);
 
+    /// The Swift entry that presents the export picker (`request_id`, staged file path);
+    /// it must later call `ytm_rs_ios_file_exporter_result` with the same id exactly once.
+    type ExportFn = extern "C" fn(u64, *const c_char);
+
+    struct SaveTracker {
+        next_id: u64,
+        active: Option<(u64, SaveCallback, PathBuf)>,
+    }
+
+    impl SaveTracker {
+        const fn new() -> Self {
+            Self { next_id: 0, active: None }
+        }
+
+        fn begin(&mut self, cb: SaveCallback, staging_dir: PathBuf) -> Result<u64, SaveCallback> {
+            if self.active.is_some() {
+                return Err(cb);
+            }
+            self.next_id += 1;
+            self.active = Some((self.next_id, cb, staging_dir));
+            Ok(self.next_id)
+        }
+
+        fn finish(&mut self, id: u64) -> Option<(SaveCallback, PathBuf)> {
+            match self.active {
+                Some((active, _, _)) if active == id => self.active.take().map(|(_, cb, dir)| (cb, dir)),
+                _ => None,
+            }
+        }
+    }
+
     static OPEN: Mutex<Option<OpenFn>> = Mutex::new(None);
     static TRACKER: Mutex<Tracker> = Mutex::new(Tracker { next_id: 0, active: None });
+    static EXPORT: Mutex<Option<ExportFn>> = Mutex::new(None);
+    static SAVE_TRACKER: Mutex<SaveTracker> = Mutex::new(SaveTracker::new());
 
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub fn pick(extensions: &[&str], multiple: bool, done: Callback) {
@@ -114,6 +188,42 @@ mod ios {
         open(id, multiple as u8, csv.as_ptr());
     }
 
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub fn save(suggested_name: &str, bytes: &[u8], done: SaveCallback) {
+        let export = *EXPORT.lock().unwrap();
+        let Some(export) = export else {
+            log::error!("file exporter: no exporter registered by the Swift side");
+            return done(SaveOutcome::Failed("iOS file exporter is not registered".into()));
+        };
+        let staging_dir = std::env::temp_dir().join(format!(
+            "ytm-rs-export-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let id = match SAVE_TRACKER.lock().unwrap().begin(done, staging_dir.clone()) {
+            Ok(id) => id,
+            Err(done) => return done(SaveOutcome::Failed("file exporter is already open".into())),
+        };
+        let safe_name = suggested_name
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+            .unwrap_or("lyrics.txt");
+        if let Err(e) = std::fs::create_dir_all(&staging_dir) {
+            return complete_save(id, SaveOutcome::Failed(e.to_string()));
+        }
+        let file_path = staging_dir.join(safe_name);
+        if let Err(e) = std::fs::write(&file_path, bytes) {
+            return complete_save(id, SaveOutcome::Failed(e.to_string()));
+        }
+        let Ok(c_path) = CString::new(file_path.as_os_str().as_bytes()) else {
+            return complete_save(id, SaveOutcome::Failed("invalid export path".into()));
+        };
+        export(id, c_path.as_ptr());
+    }
+
     fn complete(id: u64, outcome: PickOutcome) {
         // Taken under the lock, run outside it.
         let cb = TRACKER.lock().unwrap().finish(id);
@@ -123,9 +233,26 @@ mod ios {
         }
     }
 
+    fn complete_save(id: u64, outcome: SaveOutcome) {
+        // Taken under the lock, cleaned up and run outside it.
+        let finished = SAVE_TRACKER.lock().unwrap().finish(id);
+        match finished {
+            Some((cb, staging_dir)) => {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                cb(outcome);
+            }
+            None => log::debug!("file exporter: ignoring a result for request {id}"),
+        }
+    }
+
     #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
     pub extern "C" fn ytm_rs_register_ios_file_picker(open_fn: Option<OpenFn>) {
         *OPEN.lock().unwrap() = open_fn;
+    }
+
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub extern "C" fn ytm_rs_register_ios_file_exporter(export_fn: Option<ExportFn>) {
+        *EXPORT.lock().unwrap() = export_fn;
     }
 
     /// # Safety
@@ -134,7 +261,6 @@ mod ios {
     /// only read during this call.
     #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
     pub unsafe extern "C" fn ytm_rs_ios_file_picker_result(request_id: u64, paths: *const *const c_char, count: usize, error_message: *const c_char) {
-        use std::os::unix::ffi::OsStrExt;
         let mut out = Vec::new();
         if !paths.is_null() {
             for i in 0..count {
@@ -153,6 +279,21 @@ mod ios {
             PickOutcome::Picked(out)
         };
         complete(request_id, outcome);
+    }
+
+    /// # Safety
+    /// `error_message` is null or a valid NUL-terminated string, only read during this call.
+    #[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+    pub unsafe extern "C" fn ytm_rs_ios_file_exporter_result(request_id: u64, saved: u8, error_message: *const c_char) {
+        let error = if error_message.is_null() { String::new() } else { unsafe { CStr::from_ptr(error_message) }.to_string_lossy().into_owned() };
+        let outcome = if !error.is_empty() {
+            SaveOutcome::Failed(error)
+        } else if saved != 0 {
+            SaveOutcome::Saved
+        } else {
+            SaveOutcome::Cancelled
+        };
+        complete_save(request_id, outcome);
     }
 }
 
@@ -279,5 +420,66 @@ mod ios_tests {
         unsafe { ytm_rs_ios_file_picker_result(id, paths.as_ptr(), paths.len(), msg.as_ptr()) };
         assert_eq!(*got.lock().unwrap(), vec![PickOutcome::Failed("copy failed".into())]);
         ytm_rs_register_ios_file_picker(None);
+    }
+
+    static LAST_EXPORT: Mutex<Option<(u64, PathBuf)>> = Mutex::new(None);
+
+    extern "C" fn fake_export(id: u64, path: *const c_char) {
+        let path = PathBuf::from(unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned());
+        *LAST_EXPORT.lock().unwrap() = Some((id, path));
+    }
+
+    fn capture_save() -> (Arc<Mutex<Vec<super::SaveOutcome>>>, super::SaveCallback) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        (got, Box::new(move |o| g.lock().unwrap().push(o)))
+    }
+
+    #[test]
+    fn export_bridge_round_trips_and_cleans_up() {
+        use super::SaveOutcome;
+
+        ytm_rs_register_ios_file_exporter(None);
+        let (got, cb) = capture_save();
+        save("song.lrc", b"[00:00.00]hi", cb);
+        assert_eq!(*got.lock().unwrap(), vec![SaveOutcome::Failed("iOS file exporter is not registered".into())]);
+
+        ytm_rs_register_ios_file_exporter(Some(fake_export));
+        let (got, cb) = capture_save();
+        save("song.lrc", b"[00:00.00]hi", cb);
+        let (id, staged) = LAST_EXPORT.lock().unwrap().take().unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"[00:00.00]hi");
+        assert_eq!(staged.file_name().unwrap(), "song.lrc");
+
+        // Busy second request is refused.
+        let (busy, cb2) = capture_save();
+        save("other.lrc", b"x", cb2);
+        assert_eq!(*busy.lock().unwrap(), vec![SaveOutcome::Failed("file exporter is already open".into())]);
+
+        // Stale id ignored; real id finishes once and cleans up temp dir.
+        unsafe { ytm_rs_ios_file_exporter_result(id + 99, 1, std::ptr::null()) };
+        assert!(got.lock().unwrap().is_empty());
+        unsafe { ytm_rs_ios_file_exporter_result(id, 1, std::ptr::null()) };
+        unsafe { ytm_rs_ios_file_exporter_result(id, 1, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![SaveOutcome::Saved]);
+        assert!(!staged.exists());
+
+        // Cancel and error paths also clean up.
+        let (got, cb) = capture_save();
+        save("cancel.txt", b"hello", cb);
+        let (id, staged) = LAST_EXPORT.lock().unwrap().take().unwrap();
+        unsafe { ytm_rs_ios_file_exporter_result(id, 0, std::ptr::null()) };
+        assert_eq!(*got.lock().unwrap(), vec![SaveOutcome::Cancelled]);
+        assert!(!staged.exists());
+
+        let (got, cb) = capture_save();
+        save("fail.txt", b"hello", cb);
+        let (id, staged) = LAST_EXPORT.lock().unwrap().take().unwrap();
+        let err = CString::new("disk full").unwrap();
+        unsafe { ytm_rs_ios_file_exporter_result(id, 1, err.as_ptr()) };
+        assert_eq!(*got.lock().unwrap(), vec![SaveOutcome::Failed("disk full".into())]);
+        assert!(!staged.exists());
+
+        ytm_rs_register_ios_file_exporter(None);
     }
 }

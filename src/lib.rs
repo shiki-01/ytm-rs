@@ -51,6 +51,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod lyrics_export;
 mod m4a;
 mod media;
 mod model;
