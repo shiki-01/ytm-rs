@@ -11,7 +11,7 @@ use core_foundation::base::CFRelease;
 use core_foundation::date::CFAbsoluteTimeGetCurrent;
 use core_foundation::runloop::{
     kCFRunLoopCommonModes, CFRunLoopAddTimer, CFRunLoopGetMain, CFRunLoopRef, CFRunLoopTimerCreate,
-    CFRunLoopTimerInvalidate, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate,
+    CFRunLoopTimerInvalidate, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate, CFRunLoopWakeUp,
 };
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -800,6 +800,7 @@ fn get_view_and_screen_frame(window: &WinitUIWindow) -> (Retained<UIView>, CGRec
 }
 
 struct EventLoopWaker {
+    run_loop: CFRunLoopRef,
     timer: CFRunLoopTimerRef,
 }
 
@@ -814,15 +815,21 @@ impl Drop for EventLoopWaker {
 
 impl EventLoopWaker {
     fn new(rl: CFRunLoopRef) -> EventLoopWaker {
-        extern "C" fn wakeup_main_loop(_timer: CFRunLoopTimerRef, _info: *mut c_void) {}
+        extern "C" fn wakeup_main_loop(timer: CFRunLoopTimerRef, _info: *mut c_void) {
+            // Disarm immediately on fire so a past-due fire date (e.g. after hours of
+            // iOS background suspension) can never trap `__CFRunLoopRun` in a tight
+            // 100% CPU timer loop that starves `kCFRunLoopBeforeWaiting` and triggers
+            // an iOS `0x8BADF00D` watchdog kill.
+            unsafe { CFRunLoopTimerSetNextFireDate(timer, f64::MAX) };
+        }
         unsafe {
-            // Create a timer with a 0.1µs interval (1ns does not work) to mimic polling.
-            // It is initially setup with a first fire time really far into the
-            // future, but that gets changed to fire immediately in did_finish_launching
+            // Use a large non-zero repeating interval (0.0 would auto-invalidate a
+            // one-shot CFRunLoopTimer; 0.1µs would spin CoreFoundation at 100% CPU
+            // whenever nextFireDate falls in the past).
             let timer = CFRunLoopTimerCreate(
                 ptr::null_mut(),
                 f64::MAX,
-                0.000_000_1,
+                1_000_000_000.0,
                 0,
                 0,
                 wakeup_main_loop,
@@ -830,7 +837,7 @@ impl EventLoopWaker {
             );
             CFRunLoopAddTimer(rl, timer, kCFRunLoopCommonModes);
 
-            EventLoopWaker { timer }
+            EventLoopWaker { run_loop: rl, timer }
         }
     }
 
@@ -839,7 +846,10 @@ impl EventLoopWaker {
     }
 
     fn start(&mut self) {
-        unsafe { CFRunLoopTimerSetNextFireDate(self.timer, f64::MIN) }
+        unsafe {
+            CFRunLoopTimerSetNextFireDate(self.timer, CFAbsoluteTimeGetCurrent());
+            CFRunLoopWakeUp(self.run_loop);
+        }
     }
 
     fn start_at(&mut self, instant: Instant) {
@@ -852,7 +862,7 @@ impl EventLoopWaker {
                 let duration = instant - now;
                 let fsecs =
                     duration.subsec_nanos() as f64 / 1_000_000_000.0 + duration.as_secs() as f64;
-                CFRunLoopTimerSetNextFireDate(self.timer, current + fsecs)
+                CFRunLoopTimerSetNextFireDate(self.timer, current + fsecs);
             }
         }
     }

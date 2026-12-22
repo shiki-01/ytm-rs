@@ -28,13 +28,13 @@ final class IosDiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
 
             let fm = FileManager.default
             let dir = fm.urls(for: .documentDirectory, in: .userDomainMask).first
-            var urls: [URL] = []
+            var sourceUrls: [URL] = []
 
             if let dir = dir {
                 for name in ["ytm-rs.log", "ytm-rs.prev.log"] {
                     let url = dir.appendingPathComponent(name)
                     if fm.fileExists(atPath: url.path) {
-                        urls.append(url)
+                        sourceUrls.append(url)
                     }
                 }
                 if let entries = try? fm.contentsOfDirectory(
@@ -44,8 +44,7 @@ final class IosDiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
                 ) {
                     let diagnostics = entries.filter { url in
                         let name = url.lastPathComponent
-                        return name.hasSuffix(".json")
-                            && (name.hasPrefix("ytm-rs-diagnostic-") || name.hasPrefix("ytm-rs-metric-"))
+                        return name.hasSuffix(".json") && name.hasPrefix("ytm-rs-diagnostic-")
                     }.sorted { lhs, rhs in
                         let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                         let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -54,18 +53,31 @@ final class IosDiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
                         }
                         return lhs.lastPathComponent > rhs.lastPathComponent
                     }
-                    urls.append(contentsOf: diagnostics.prefix(20))
+                    sourceUrls.append(contentsOf: diagnostics.prefix(3))
                 }
             }
 
-            if !urls.isEmpty {
-                let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
-                if let popover = activity.popoverPresentationController {
-                    popover.sourceView = host.view
-                    popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
-                    popover.permittedArrowDirections = []
+            if !sourceUrls.isEmpty {
+                DispatchQueue.global(qos: .utility).async {
+                    let reportUrl = buildCombinedReport(from: sourceUrls)
+                    DispatchQueue.main.async {
+                        guard let host = topViewController(),
+                              !(host is UIActivityViewController),
+                              !(host is UIAlertController)
+                        else { return }
+                        if let reportUrl = reportUrl {
+                            let activity = UIActivityViewController(activityItems: [reportUrl], applicationActivities: nil)
+                            if let popover = activity.popoverPresentationController {
+                                popover.sourceView = host.view
+                                popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
+                                popover.permittedArrowDirections = []
+                            }
+                            host.present(activity, animated: true)
+                        } else {
+                            presentNoLogsAlert(on: host)
+                        }
+                    }
                 }
-                host.present(activity, animated: true)
                 return
             }
 
@@ -84,6 +96,44 @@ final class IosDiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
             }
 
             presentNoLogsAlert(on: host)
+        }
+    }
+
+    /// Combines run logs and recent crash/hang diagnostics into a single temporary `.txt`
+    /// file so `UIActivityViewController` shares one clean item (avoids `OSStatus -43` on
+    /// multi-file Save to Files and makes Copy include everything).
+    private static func buildCombinedReport(from urls: [URL]) -> URL? {
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory
+        if let oldFiles = try? fm.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil) {
+            for old in oldFiles where old.lastPathComponent.hasPrefix("ytm-rs-logs-") && old.pathExtension == "txt" {
+                try? fm.removeItem(at: old)
+            }
+        }
+        let maxBytesPerFile = 2 * 1024 * 1024
+        var sections: [String] = []
+        for url in urls {
+            guard var data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+            var truncated = false
+            if data.count > maxBytesPerFile {
+                data = data.suffix(maxBytesPerFile)
+                truncated = true
+            }
+            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+            let header = truncated
+                ? "===== \(url.lastPathComponent) (last 2 MB) ====="
+                : "===== \(url.lastPathComponent) ====="
+            sections.append("\(header)\n\(text)")
+        }
+        guard !sections.isEmpty else { return nil }
+        let body = sections.joined(separator: "\n\n")
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let outUrl = tmpDir.appendingPathComponent("ytm-rs-logs-\(stamp).txt")
+        do {
+            try body.write(to: outUrl, atomically: true, encoding: .utf8)
+            return outUrl
+        } catch {
+            return nil
         }
     }
 
