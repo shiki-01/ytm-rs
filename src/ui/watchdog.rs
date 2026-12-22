@@ -19,20 +19,38 @@ fn elapsed_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-/// Called once per frame by the UI thread.
-pub(super) fn beat(focused: bool) {
+fn ensure_started() {
     static SPAWN: Once = Once::new();
     SPAWN.call_once(|| {
         let _ = std::thread::Builder::new()
             .name("watchdog".into())
             .spawn(watch);
     });
-    let now = elapsed_ms();
-    let gap = now.saturating_sub(LAST_FRAME_MS.swap(now, Ordering::Relaxed));
-    if FOCUSED.swap(focused, Ordering::Relaxed) != focused {
-        log::info!("window focus: {focused}");
+}
+
+/// Called from `App::logic()` to track window focus and visibility changes.
+pub(super) fn set_focused(focused: bool) {
+    ensure_started();
+    if focused {
+        if !FOCUSED.load(Ordering::Acquire) {
+            // Reset the timer before publishing focus so long background periods don't
+            // immediately trip the stall check before the first foreground draw completes.
+            LAST_FRAME_MS.store(elapsed_ms(), Ordering::Relaxed);
+            STALLED.store(false, Ordering::Release);
+            FOCUSED.store(true, Ordering::Release);
+            log::info!("window focus: true");
+        }
+    } else if FOCUSED.swap(false, Ordering::AcqRel) {
+        log::info!("window focus: false");
     }
-    if STALLED.swap(false, Ordering::Relaxed) {
+}
+
+/// Called once per drawn frame from `App::ui()`.
+pub(super) fn beat() {
+    ensure_started();
+    let now = elapsed_ms();
+    let gap = now.saturating_sub(LAST_FRAME_MS.swap(now, Ordering::Release));
+    if STALLED.swap(false, Ordering::AcqRel) {
         log::warn!("frames back after {:.1}s", gap as f64 / 1000.0);
     }
 }
@@ -40,11 +58,13 @@ pub(super) fn beat(focused: bool) {
 fn watch() {
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        if !FOCUSED.load(Ordering::Acquire) {
+            continue;
+        }
         let gap = Duration::from_millis(
-            elapsed_ms().saturating_sub(LAST_FRAME_MS.load(Ordering::Relaxed)),
+            elapsed_ms().saturating_sub(LAST_FRAME_MS.load(Ordering::Acquire)),
         );
-        if gap >= QUIET && FOCUSED.load(Ordering::Relaxed) && !STALLED.swap(true, Ordering::Relaxed)
-        {
+        if gap >= QUIET && !STALLED.swap(true, Ordering::AcqRel) {
             log::warn!(
                 "no frame for {:.1}s while focused (process alive)",
                 gap.as_secs_f64()

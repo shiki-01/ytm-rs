@@ -505,6 +505,8 @@ settings-whats-new-in = { $version } の新機能
 ## About
 
 settings-about-tagline = 高速なネイティブ YouTube Music クライアント。
+settings-log-files = ログファイル
+settings-log-files-desc = 今回の実行ログ（ytm-rs.log）と前回の実行ログ（ytm-rs.prev.log）。不具合報告に添付できます。
 settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou、Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics のテーマ ストアから移植。各カードに作者を記載しています。
 settings-background = 背景

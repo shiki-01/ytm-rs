@@ -4,10 +4,8 @@ use std::collections::VecDeque;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{class, declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
-use objc2_foundation::{
-    CGFloat, CGRect, CGSize, MainThreadBound, MainThreadMarker, NSObjectProtocol,
-};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
+use objc2_foundation::{CGFloat, CGRect, CGSize, MainThreadBound, MainThreadMarker};
 use objc2_ui_kit::{
     UICoordinateSpace, UIResponder, UIScreen, UIScreenOverscanCompensation, UIViewController,
     UIWindow,
@@ -526,8 +524,11 @@ impl Window {
 
         let view = WinitView::new(mtm, &window_attributes, frame);
 
-        let gl_or_metal_backed =
-            view.isKindOfClass(class!(CAMetalLayer)) || view.isKindOfClass(class!(CAEAGLLayer));
+        // `view` is a `WinitView` (`UIView` subclass), never a `CAMetalLayer`/`CAEAGLLayer`
+        // itself, so checking `view.isKindOfClass(class!(CAMetalLayer))` always returned `false`
+        // and fell back to `UIView.setNeedsDisplay()` instead of `queue_gl_or_metal_redraw`.
+        // Always route redraws through `queue_gl_or_metal_redraw` for Metal/wgpu surfaces.
+        let gl_or_metal_backed = true;
 
         let view_controller = WinitViewController::new(mtm, &window_attributes, &view);
         let window = WinitUIWindow::new(mtm, &window_attributes, frame, &view_controller);

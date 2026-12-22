@@ -4487,7 +4487,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), |ui| {
             if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
-                crate::downloads::open_dir(&crate::data_dir());
+                crate::downloads::open_logs();
             }
         });
         for (title, desc) in [

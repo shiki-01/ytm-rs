@@ -6,8 +6,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use core_foundation::base::{CFIndex, CFRelease};
 use core_foundation::runloop::{
-    kCFRunLoopAfterWaiting, kCFRunLoopBeforeWaiting, kCFRunLoopCommonModes, kCFRunLoopDefaultMode,
-    kCFRunLoopExit, CFRunLoopActivity, CFRunLoopAddObserver, CFRunLoopAddSource, CFRunLoopGetMain,
+    kCFRunLoopAfterWaiting, kCFRunLoopBeforeWaiting, kCFRunLoopCommonModes, kCFRunLoopExit,
+    CFRunLoopActivity, CFRunLoopAddObserver, CFRunLoopAddSource, CFRunLoopGetMain,
     CFRunLoopObserverCreate, CFRunLoopObserverRef, CFRunLoopSourceContext, CFRunLoopSourceCreate,
     CFRunLoopSourceInvalidate, CFRunLoopSourceRef, CFRunLoopSourceSignal, CFRunLoopWakeUp,
 };
@@ -206,28 +206,30 @@ impl<T: 'static> EventLoop<T> {
                 // documented to be `UIApplication`.
                 let app: Retained<UIApplication> = unsafe { Retained::cast(app) };
                 send_occluded_event_for_all_windows(&app, false);
+                app_state::queue_redraw_for_all_windows(&app);
             },
         );
         let _will_resign_active_observer = create_observer(
             &center,
             // `applicationWillResignActive:`
             unsafe { UIApplicationWillResignActiveNotification },
-            move |_| {
+            move |notification| {
                 app_state::handle_nonuser_event(mtm, EventWrapper::StaticEvent(Event::Suspended));
+                let app = unsafe { notification.object() }
+                    .expect("UIApplicationWillResignActiveNotification to have application object");
+                // SAFETY: The `object` in `UIApplicationWillResignActiveNotification` is
+                // documented to be `UIApplication`.
+                let app: Retained<UIApplication> = unsafe { Retained::cast(app) };
+                send_occluded_event_for_all_windows(&app, true);
             },
         );
         let _will_enter_foreground_observer = create_observer(
             &center,
             // `applicationWillEnterForeground:`
             unsafe { UIApplicationWillEnterForegroundNotification },
-            move |notification| {
-                let app = unsafe { notification.object() }.expect(
-                    "UIApplicationWillEnterForegroundNotification to have application object",
-                );
-                // SAFETY: The `object` in `UIApplicationWillEnterForegroundNotification` is
-                // documented to be `UIApplication`.
-                let app: Retained<UIApplication> = unsafe { Retained::cast(app) };
-                send_occluded_event_for_all_windows(&app, false);
+            move |_| {
+                // `Occluded(false)` is sent in `UIApplicationDidBecomeActiveNotification` instead,
+                // avoiding premature Metal `nextDrawable()` calls before the app is active.
             },
         );
         let _did_enter_background_observer = create_observer(
@@ -483,7 +485,7 @@ fn setup_control_flow_observers() {
             control_flow_begin_handler,
             ptr::null_mut(),
         );
-        CFRunLoopAddObserver(main_loop, begin_observer, kCFRunLoopDefaultMode);
+        CFRunLoopAddObserver(main_loop, begin_observer, kCFRunLoopCommonModes);
 
         let main_end_observer = CFRunLoopObserverCreate(
             ptr::null_mut(),
@@ -493,7 +495,7 @@ fn setup_control_flow_observers() {
             control_flow_main_end_handler,
             ptr::null_mut(),
         );
-        CFRunLoopAddObserver(main_loop, main_end_observer, kCFRunLoopDefaultMode);
+        CFRunLoopAddObserver(main_loop, main_end_observer, kCFRunLoopCommonModes);
 
         let end_observer = CFRunLoopObserverCreate(
             ptr::null_mut(),
@@ -503,6 +505,6 @@ fn setup_control_flow_observers() {
             control_flow_end_handler,
             ptr::null_mut(),
         );
-        CFRunLoopAddObserver(main_loop, end_observer, kCFRunLoopDefaultMode);
+        CFRunLoopAddObserver(main_loop, end_observer, kCFRunLoopCommonModes);
     }
 }

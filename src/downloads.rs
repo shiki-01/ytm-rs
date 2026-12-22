@@ -428,6 +428,38 @@ pub fn open_dir(dir: &Path) {
     let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
 }
 
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+type OpenLogsFn = extern "C" fn();
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+static OPEN_LOGS: Mutex<Option<OpenLogsFn>> = Mutex::new(None);
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(target_os = "ios", unsafe(no_mangle))]
+pub extern "C" fn ytm_rs_register_ios_open_logs(open_fn: Option<OpenLogsFn>) {
+    *OPEN_LOGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = open_fn;
+}
+
+/// Flush logs and open or share the log files (native share sheet on iOS, log directory elsewhere).
+pub fn open_logs() {
+    log::logger().flush();
+    #[cfg(target_os = "ios")]
+    {
+        let open = *OPEN_LOGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(open) = open {
+            open();
+        } else {
+            log::error!("open_logs: no opener registered by the Swift side");
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let dir = crate::log_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        open_dir(&dir);
+    }
+}
+
 /// Open the song's folder in Explorer with the file selected.
 pub fn show_file(path: &Path) {
     #[cfg(windows)]

@@ -2316,7 +2316,10 @@ impl eframe::App for App {
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
-        watchdog::beat(focused);
+        let watch_active = focused
+            && !self.in_tray
+            && ctx.input(|i| i.viewport().occluded != Some(true) && i.viewport().minimized != Some(true));
+        watchdog::set_focused(watch_active);
         let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
         // Coming back from the background (iOS can hold the app suspended for hours) is
@@ -2573,6 +2576,7 @@ impl eframe::App for App {
         if self.window_hidden {
             return;
         }
+        watchdog::beat();
         let screen = ctx.viewport_rect();
 
         self.sync_look();

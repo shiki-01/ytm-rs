@@ -92,4 +92,11 @@ void ytm_rs_register_ios_turnstile(ytm_rs_ios_turnstile_open_fn open_fn);
 // status: 0 = Token (payload = Turnstile token), 1 = Cancelled (payload = NULL), 2 = Failed (payload = error message)
 void ytm_rs_ios_turnstile_result(uint64_t request_id, uint8_t status, const char *payload);
 
+// Log sharing (src/downloads.rs, Sources/DiagnosticsReporter.swift). Swift registers
+// `open_fn` once before calling ytm_rs_main() to present a share sheet for the log and
+// MetricKit diagnostic files in Documents.
+typedef void (*ytm_rs_ios_open_logs_fn)(void);
+
+void ytm_rs_register_ios_open_logs(ytm_rs_ios_open_logs_fn open_fn);
+
 #endif
