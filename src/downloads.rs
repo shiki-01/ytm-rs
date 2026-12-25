@@ -100,12 +100,40 @@ impl State {
 static STATE: LazyLock<RwLock<State>> =
     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new() }));
 
-/// Music\ytm-rs.
+/// Music\ytm-rs (on iOS: Documents/Downloads inside the app sandbox, since $HOME/Music
+/// is read-only and returns EPERM).
 pub fn default_folder() -> PathBuf {
-    let base = directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("ytm-rs")
+    #[cfg(target_os = "ios")]
+    {
+        return crate::log_dir().join("Downloads");
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let base = directories::UserDirs::new()
+            .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("ytm-rs")
+    }
+}
+
+/// On iOS, app updates (e.g. TestFlight) move the sandbox container to a new UUID path.
+/// If a stored download path points to an old container's `Documents/Downloads/...`,
+/// rebase it onto the current `root` so downloaded songs survive updates.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn rebase_ios_download_path(path: &Path, root: &Path) -> Option<PathBuf> {
+    let mut parts = path.components();
+    while let Some(c) = parts.next() {
+        if c.as_os_str() == "Documents"
+            && let Some(next) = parts.next()
+            && next.as_os_str() == "Downloads"
+        {
+            let tail = parts.as_path();
+            if !tail.as_os_str().is_empty() {
+                return Some(root.join(tail));
+            }
+        }
+    }
+    None
 }
 
 /// What a downloaded file's lyrics tag holds.
@@ -172,14 +200,36 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
         Err(_) => HashMap::new(),
     };
     let mut st = STATE.write().unwrap();
+    #[cfg(target_os = "ios")]
+    let mut index = index;
+    #[cfg(target_os = "ios")]
+    let (target_folder, rebased) = {
+        let root = default_folder();
+        let mut rebased = false;
+        for entry in index.values_mut() {
+            if !entry.path.is_file()
+                && let Some(candidate) = rebase_ios_download_path(&entry.path, &root)
+                && candidate.is_file()
+            {
+                entry.path = candidate;
+                rebased = true;
+            }
+        }
+        (root, rebased)
+    };
+    #[cfg(not(target_os = "ios"))]
+    let (target_folder, rebased) = (if folder.is_empty() { default_folder() } else { PathBuf::from(folder) }, false);
     st.index = index;
     st.relink();
     st.file = file;
-    st.folder = if folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
+    st.folder = target_folder;
     st.per_list = per_list;
     st.file_lyrics = file_lyrics;
     (st.format, st.opus_only) = (format, opus_only);
     drop(st);
+    if rebased {
+        write_index();
+    }
     // Which files are gone: disk work, off the UI thread.
     std::thread::spawn(|| {
         let (entries, since) = {
@@ -1610,5 +1660,19 @@ mod tests {
         assert_eq!(tag_text(&set, None, FileLyrics::Synced, 0), None);
         assert_eq!(FileLyrics::from_key(""), FileLyrics::Synced);
         assert!(FileLyrics::ALL.iter().all(|m| FileLyrics::from_key(m.key()) == *m));
+    }
+
+    #[test]
+    fn ios_download_paths_rebase_across_container_updates() {
+        let new_root = Path::new("/var/mobile/Containers/Data/Application/NEW-UUID/Documents/Downloads");
+        assert_eq!(
+            rebase_ios_download_path(
+                Path::new("/var/mobile/Containers/Data/Application/OLD-UUID/Documents/Downloads/Playlist/song.m4a"),
+                new_root,
+            ),
+            Some(new_root.join("Playlist/song.m4a")),
+        );
+        assert_eq!(rebase_ios_download_path(Path::new("/var/mobile/Documents/Downloads"), new_root), None);
+        assert_eq!(rebase_ios_download_path(Path::new("/tmp/other/song.m4a"), new_root), None);
     }
 }
