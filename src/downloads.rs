@@ -190,7 +190,7 @@ impl FileFormat {
 /// the format ones.
 pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyrics, format: FileFormat, opus_only: bool) {
     let file = data_dir.join("downloads.json");
-    let index = match std::fs::read(&file) {
+    let index: HashMap<String, Entry> = match std::fs::read(&file) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
             // Kept aside: the next save would overwrite the only record of these songs.
             log::warn!("downloads index unreadable, starting a new one: {e}");
